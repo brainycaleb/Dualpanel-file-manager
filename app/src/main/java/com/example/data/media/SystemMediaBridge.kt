@@ -37,10 +37,10 @@ class SystemMediaBridge(
     companion object {
         const val CHANNEL_ID = "panevault_media_playback"
         const val NOTIFICATION_ID = 4071
-        private const val ACTION_PREV = "com.aistudio.panevault.ACTION_PREV"
-        private const val ACTION_PLAY_PAUSE = "com.aistudio.panevault.ACTION_PLAY_PAUSE"
-        private const val ACTION_NEXT = "com.aistudio.panevault.ACTION_NEXT"
-        private const val ACTION_STOP = "com.aistudio.panevault.ACTION_STOP"
+        private const val ACTION_PREV = "com.zen.dualpanel.ACTION_PREV"
+        private const val ACTION_PLAY_PAUSE = "com.zen.dualpanel.ACTION_PLAY_PAUSE"
+        private const val ACTION_NEXT = "com.zen.dualpanel.ACTION_NEXT"
+        private const val ACTION_STOP = "com.zen.dualpanel.ACTION_STOP"
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager

@@ -133,7 +133,7 @@ object ArchiveEngine {
             "gz", "gzip" -> ArchiveFormat.GZIP
             "bz2", "bzip2" -> ArchiveFormat.BZIP2
             "xz" -> ArchiveFormat.XZ
-            "lzma" -> ArchiveFormat.LZMA
+            "lzma" -> if (looksLikeCompressedTar(magicFile, ArchiveFormat.LZMA)) ArchiveFormat.TAR_LZMA else ArchiveFormat.LZMA
             "rar", "cbr" -> ArchiveFormat.RAR
             "iso" -> ArchiveFormat.ISO
             "img" -> ArchiveFormat.IMG
@@ -861,7 +861,7 @@ object ArchiveEngine {
 
         val effectiveFormat = if (
             options.format.category == ArchiveCategory.COMPRESSION_ONLY &&
-            (sources.size > 1 || sources.first().isDirectory)
+            (sources.isEmpty() || sources.size > 1 || sources.first().isDirectory)
         ) {
             when (options.format) {
                 ArchiveFormat.GZIP -> ArchiveFormat.TAR_GZ
@@ -923,6 +923,11 @@ object ArchiveEngine {
                     } else {
                         z4j.createSplitZipFile(sources, params, true, splitBytes)
                         sources.forEach { onProgress?.invoke(it.name, it.length(), 1) }
+                    }
+                } else if (sources.isEmpty()) {
+                    // Write valid empty ZIP central directory header
+                    java.util.zip.ZipOutputStream(BufferedOutputStream(FileOutputStream(outputFile), BUFFER_SIZE)).use {
+                        // empty valid ZIP archive
                     }
                 } else {
                     for (src in sources) {
@@ -1182,12 +1187,22 @@ object ArchiveEngine {
                 for (src in sources) {
                     ctx.ensureActive()
                     if (src.isDirectory) {
-                        src.walkTopDown().filter { it.isFile }.forEach { f ->
+                        val baseParent = src.parentFile ?: src
+                        val rootRel = src.relativeTo(baseParent).path.replace('\\', '/').trim('/')
+                        val dirParams = ZipParameters(params).apply { fileNameInZip = "$prefix$rootRel/" }
+                        z4j.addStream(ByteArrayInputStream(ByteArray(0)), dirParams)
+                        src.walkTopDown().forEach { entry ->
                             ctx.ensureActive()
-                            val rel = f.relativeTo(src.parentFile ?: src).path.replace('\\', '/')
-                            params.fileNameInZip = "$prefix$rel"
-                            z4j.addFile(f, params)
-                            onProgress?.invoke(f.name, f.length(), 1)
+                            if (entry == src) return@forEach
+                            val rel = entry.relativeTo(baseParent).path.replace('\\', '/').trim('/')
+                            if (entry.isDirectory) {
+                                val subParams = ZipParameters(params).apply { fileNameInZip = "$prefix$rel/" }
+                                z4j.addStream(ByteArrayInputStream(ByteArray(0)), subParams)
+                            } else {
+                                params.fileNameInZip = "$prefix$rel"
+                                z4j.addFile(entry, params)
+                                onProgress?.invoke(entry.name, entry.length(), 1)
+                            }
                         }
                     } else {
                         params.fileNameInZip = "$prefix${src.name}"
@@ -1198,7 +1213,7 @@ object ArchiveEngine {
             }
             ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR, ArchiveFormat.TAR_GZ,
             ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZMA,
-            ArchiveFormat.AR, ArchiveFormat.CPIO -> {
+            ArchiveFormat.AR, ArchiveFormat.CPIO, ArchiveFormat.ISO -> {
                 rebuildArchiveWithMutation(
                     archiveFile = archiveFile,
                     format = fmt,
@@ -1211,7 +1226,27 @@ object ArchiveEngine {
                     onProgress = onProgress
                 )
             }
-            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, or TAR to edit.")
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ, ArchiveFormat.LZMA -> {
+                val targetFormat = when (fmt) {
+                    ArchiveFormat.GZIP -> ArchiveFormat.TAR_GZ
+                    ArchiveFormat.BZIP2 -> ArchiveFormat.TAR_BZ2
+                    ArchiveFormat.XZ -> ArchiveFormat.TAR_XZ
+                    ArchiveFormat.LZMA -> ArchiveFormat.TAR_LZMA
+                    else -> ArchiveFormat.TAR_GZ
+                }
+                rebuildArchiveWithMutation(
+                    archiveFile = archiveFile,
+                    format = targetFormat,
+                    password = password,
+                    addFiles = sources.map { it to prefix },
+                    deleteNames = emptySet(),
+                    renameMap = emptyMap(),
+                    newFolders = emptyList(),
+                    ctx = ctx,
+                    onProgress = onProgress
+                )
+            }
+            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, ISO, or TAR to edit.")
         }
     }
 
@@ -1227,14 +1262,23 @@ object ArchiveEngine {
                 val z4j = if (password.isNotEmpty()) Zip4jFile(archiveFile, password.toCharArray()) else Zip4jFile(archiveFile)
                 for (name in entryNames) {
                     ctx.ensureActive()
-                    val header = z4j.getFileHeader(name)
-                    if (header != null) z4j.removeFile(header)
-                    else runCatching { z4j.removeFile(name) }
+                    val clean = name.trimEnd('/')
+                    val matchingHeaders = z4j.fileHeaders.filter { hdr ->
+                        val hClean = hdr.fileName.replace('\\', '/').trimEnd('/')
+                        hClean == clean || hClean.startsWith("$clean/")
+                    }
+                    if (matchingHeaders.isNotEmpty()) {
+                        matchingHeaders.sortedByDescending { it.fileName.length }.forEach { hdr ->
+                            runCatching { z4j.removeFile(hdr) }
+                        }
+                    } else {
+                        runCatching { z4j.removeFile(name) }
+                    }
                 }
             }
             ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR, ArchiveFormat.TAR_GZ,
             ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZMA,
-            ArchiveFormat.AR, ArchiveFormat.CPIO -> {
+            ArchiveFormat.AR, ArchiveFormat.CPIO, ArchiveFormat.ISO -> {
                 rebuildArchiveWithMutation(
                     archiveFile = archiveFile,
                     format = fmt,
@@ -1246,7 +1290,26 @@ object ArchiveEngine {
                     ctx = ctx
                 )
             }
-            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, or TAR to edit.")
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ, ArchiveFormat.LZMA -> {
+                val targetFormat = when (fmt) {
+                    ArchiveFormat.GZIP -> ArchiveFormat.TAR_GZ
+                    ArchiveFormat.BZIP2 -> ArchiveFormat.TAR_BZ2
+                    ArchiveFormat.XZ -> ArchiveFormat.TAR_XZ
+                    ArchiveFormat.LZMA -> ArchiveFormat.TAR_LZMA
+                    else -> ArchiveFormat.TAR_GZ
+                }
+                rebuildArchiveWithMutation(
+                    archiveFile = archiveFile,
+                    format = targetFormat,
+                    password = password,
+                    addFiles = emptyList(),
+                    deleteNames = entryNames,
+                    renameMap = emptyMap(),
+                    newFolders = emptyList(),
+                    ctx = ctx
+                )
+            }
+            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, ISO, or TAR to edit.")
         }
     }
 
@@ -1264,12 +1327,16 @@ object ArchiveEngine {
         when (fmt) {
             ArchiveFormat.ZIP, ArchiveFormat.ZIP_STORE, ArchiveFormat.JAR -> {
                 val z4j = if (password.isNotEmpty()) Zip4jFile(archiveFile, password.toCharArray()) else Zip4jFile(archiveFile)
-                val header = z4j.getFileHeader(oldName) ?: error("Entry not found: $oldName")
+                val cleanOld = oldName.trimEnd('/')
+                val header = z4j.getFileHeader(oldName)
+                    ?: z4j.getFileHeader("$cleanOld/")
+                    ?: z4j.fileHeaders.firstOrNull { it.fileName.replace('\\', '/').trimEnd('/') == cleanOld }
+                    ?: error("Entry not found: $oldName")
                 z4j.renameFile(header, finalNew)
             }
             ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR, ArchiveFormat.TAR_GZ,
             ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZMA,
-            ArchiveFormat.AR, ArchiveFormat.CPIO -> {
+            ArchiveFormat.AR, ArchiveFormat.CPIO, ArchiveFormat.ISO -> {
                 rebuildArchiveWithMutation(
                     archiveFile = archiveFile,
                     format = fmt,
@@ -1281,7 +1348,26 @@ object ArchiveEngine {
                     ctx = ctx
                 )
             }
-            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, or TAR to edit.")
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ, ArchiveFormat.LZMA -> {
+                val targetFormat = when (fmt) {
+                    ArchiveFormat.GZIP -> ArchiveFormat.TAR_GZ
+                    ArchiveFormat.BZIP2 -> ArchiveFormat.TAR_BZ2
+                    ArchiveFormat.XZ -> ArchiveFormat.TAR_XZ
+                    ArchiveFormat.LZMA -> ArchiveFormat.TAR_LZMA
+                    else -> ArchiveFormat.TAR_GZ
+                }
+                rebuildArchiveWithMutation(
+                    archiveFile = archiveFile,
+                    format = targetFormat,
+                    password = password,
+                    addFiles = emptyList(),
+                    deleteNames = emptySet(),
+                    renameMap = mapOf(oldName to finalNew),
+                    newFolders = emptyList(),
+                    ctx = ctx
+                )
+            }
+            else -> throw IllegalArgumentException("${fmt.displayName} is read-only. Convert it to ZIP, 7Z, ISO, or TAR to edit.")
         }
     }
 
@@ -1303,10 +1389,29 @@ object ArchiveEngine {
             }
             ArchiveFormat.SEVEN_Z, ArchiveFormat.TAR, ArchiveFormat.TAR_GZ,
             ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ, ArchiveFormat.TAR_LZMA,
-            ArchiveFormat.CPIO -> {
+            ArchiveFormat.CPIO, ArchiveFormat.ISO -> {
                 rebuildArchiveWithMutation(
                     archiveFile = archiveFile,
                     format = fmt,
+                    password = password,
+                    addFiles = emptyList(),
+                    deleteNames = emptySet(),
+                    renameMap = emptyMap(),
+                    newFolders = listOf(dirEntry),
+                    ctx = ctx
+                )
+            }
+            ArchiveFormat.GZIP, ArchiveFormat.BZIP2, ArchiveFormat.XZ, ArchiveFormat.LZMA -> {
+                val targetFormat = when (fmt) {
+                    ArchiveFormat.GZIP -> ArchiveFormat.TAR_GZ
+                    ArchiveFormat.BZIP2 -> ArchiveFormat.TAR_BZ2
+                    ArchiveFormat.XZ -> ArchiveFormat.TAR_XZ
+                    ArchiveFormat.LZMA -> ArchiveFormat.TAR_LZMA
+                    else -> ArchiveFormat.TAR_GZ
+                }
+                rebuildArchiveWithMutation(
+                    archiveFile = archiveFile,
+                    format = targetFormat,
                     password = password,
                     addFiles = emptyList(),
                     deleteNames = emptySet(),
@@ -1353,7 +1458,9 @@ object ArchiveEngine {
         val workDir = File(parent, ".pv_edit_${System.currentTimeMillis()}").apply { mkdirs() }
         val tmpOut = File(parent, ".pv_out_${System.currentTimeMillis()}.${format.extension}")
         try {
-            extract(archiveFile, workDir, null, password, ctx, onProgress)
+            if (archiveFile.exists() && archiveFile.length() > 0L) {
+                runCatching { extract(archiveFile, workDir, null, password, ctx, onProgress) }
+            }
             // Apply deletes
             for (del in deleteNames) {
                 val target = resolveSafeChild(workDir, del)
@@ -1382,8 +1489,12 @@ object ArchiveEngine {
                 }
             }
             val topLevel = workDir.listFiles()?.toList().orEmpty()
+            if (topLevel.isEmpty() && format == ArchiveFormat.ISO) {
+                val emptyKeep = File(workDir, ".empty")
+                emptyKeep.createNewFile()
+            }
             createArchive(
-                sources = topLevel,
+                sources = workDir.listFiles()?.toList().orEmpty(),
                 outputFile = tmpOut,
                 options = ArchiveCreateOptions(
                     archiveName = archiveFile.name,

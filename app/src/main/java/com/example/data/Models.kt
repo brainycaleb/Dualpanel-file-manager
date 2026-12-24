@@ -170,7 +170,35 @@ data class FilePropertiesInfo(
     val sha256: String,
     val hexPreview: String,
     val itemCount: Int? = null,
-    val totalDirSize: Long? = null
+    val totalDirSize: Long? = null,
+    val sha1: String = "",
+    val crc32: String = "",
+    val magicDescription: String = "",
+    val folderCount: Int? = null,
+    val fileCount: Int? = null,
+    val largestItemName: String? = null,
+    val largestItemBytes: Long? = null,
+    val categoryBreakdown: Map<FileCategory, Pair<Int, Long>> = emptyMap()
+)
+
+enum class OpenAsMode(val label: String) {
+    TEXT_CODE("Text / Source Code"),
+    HEX("Hex Binary Editor"),
+    ARCHIVE("Archive Container"),
+    IMAGE("Image Viewer"),
+    VIDEO("Video Player"),
+    AUDIO("Audio Player"),
+    PDF("PDF Document"),
+    APK_PACKAGE("Android Package"),
+    EXTERNAL("Open With System App")
+}
+
+@Immutable
+data class ContextMenuRequest(
+    val paneId: PaneId,
+    val node: FileNode,
+    val anchorX: Int? = null,
+    val anchorY: Int? = null
 )
 
 @Immutable
@@ -217,6 +245,7 @@ sealed interface ViewerTarget {
         val playlistLabel: String = ""
     ) : ViewerTarget
     data class TextEditor(val node: FileNode, val content: String, val isReadOnly: Boolean) : ViewerTarget
+    data class HexEditor(val node: FileNode, val isReadOnly: Boolean) : ViewerTarget
     data class PdfViewer(val node: FileNode) : ViewerTarget
     data class ArchiveInspector(
         val node: FileNode,

@@ -32,15 +32,15 @@ enum class ArchiveFormat(
     // Archival Only (Bundle, no compression)
     TAR("TAR", "tar", ArchiveCategory.ARCHIVAL_ONLY, true, true, false, true, false, true),
     ZIP_STORE("ZIP (Store)", "zip", ArchiveCategory.ARCHIVAL_ONLY, true, true, true, true, false, true),
-    ISO("ISO-9660", "iso", ArchiveCategory.ARCHIVAL_ONLY, true, false, false, true, false, false),
+    ISO("ISO-9660", "iso", ArchiveCategory.ARCHIVAL_ONLY, true, true, false, true, false, false),
     CPIO("CPIO", "cpio", ArchiveCategory.ARCHIVAL_ONLY, true, true, false, true, false, false),
     AR("AR", "ar", ArchiveCategory.ARCHIVAL_ONLY, true, true, false, true, false, false),
 
     // Compression Only (Single stream)
-    GZIP("GZIP", "gz", ArchiveCategory.COMPRESSION_ONLY, true, false, false, true, true, true),
-    BZIP2("BZIP2", "bz2", ArchiveCategory.COMPRESSION_ONLY, true, false, false, true, true, true),
-    XZ("XZ", "xz", ArchiveCategory.COMPRESSION_ONLY, true, false, false, true, true, true),
-    LZMA("LZMA", "lzma", ArchiveCategory.COMPRESSION_ONLY, true, false, false, true, false, true),
+    GZIP("GZIP", "gz", ArchiveCategory.COMPRESSION_ONLY, true, true, false, true, true, true),
+    BZIP2("BZIP2", "bz2", ArchiveCategory.COMPRESSION_ONLY, true, true, false, true, true, true),
+    XZ("XZ", "xz", ArchiveCategory.COMPRESSION_ONLY, true, true, false, true, true, true),
+    LZMA("LZMA", "lzma", ArchiveCategory.COMPRESSION_ONLY, true, true, false, true, false, true),
 
     // Read-only / Specialized containers
     RAR("RAR", "rar", ArchiveCategory.ARCHIVAL_AND_COMPRESSION, false, false, true, false, false, true),

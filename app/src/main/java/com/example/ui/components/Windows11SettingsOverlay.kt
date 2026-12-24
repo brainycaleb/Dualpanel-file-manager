@@ -521,12 +521,22 @@ fun Windows11SettingsOverlay(
                 }
 
                 Win11SettingsCategory.ABOUT -> {
+                    val abis = remember { android.os.Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "x86_64, arm64-v8a" } }
+                    val primaryAbi = remember { android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown" }
                     SettingsSectionCard(title = "PaneVault Futuristic Commander") {
                         Text("Dual-Pane Commander • Media Studio • Archive & Disc Engine", style = MaterialTheme.typography.titleSmall)
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             "Android API ${android.os.Build.VERSION.SDK_INT} • Min SDK 28 (Android 9.0)\n" +
-                                "Supports ISO-9660/Joliet, FAT12/16/32 IMG, 7Z/ZIP/TAR/GZ/BZ2/XZ/ZSTD, Split Volumes, APK/APKM/XAPK Inspection, LRC Sync & RBJ 10-Band EQ.",
+                                "Primary CPU ABI: $primaryAbi\n" +
+                                "Packaged Native ABIs: arm64-v8a, armeabi-v7a, x86_64, x86\n" +
+                                "Runtime Device ABIs: $abis",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "Supports Android Desktop & ChromeOS freeform multi-windowing, mouse hover & right-click context menus, Ctrl/Shift multi-select, drag-and-drop imports, F1–F11 commander shortcuts, ISO-9660/Joliet, FAT12/16/32 IMG, 7Z/ZIP/TAR/GZ/BZ2/XZ/ZSTD, Split Volumes, APK/APKM/XAPK Inspection, LRC Sync & RBJ 10-Band EQ.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

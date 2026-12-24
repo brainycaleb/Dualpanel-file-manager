@@ -27,10 +27,15 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import com.example.data.archive.ArchiveCreateOptions
+import com.example.data.archive.ArchiveEngine
+import com.example.data.archive.ArchiveFormat
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -406,12 +411,117 @@ class FileSystemRepository(
         return list
     }
 
+    private val containerRedirects = ConcurrentHashMap<String, String>()
+
+    fun consumeContainerRedirect(oldContainerPath: String): String? =
+        containerRedirects.remove(oldContainerPath)
+
+    fun parseArchiveVirtualPath(path: String): Pair<String, String>? {
+        val idx = path.indexOf("!/")
+        if (idx <= 0) return null
+        val container = path.substring(0, idx)
+        val sub = path.substring(idx + 2).trim('/')
+        return container to sub
+    }
+
+    private suspend fun obtainContainerLocalFile(
+        containerPath: String,
+        containerUri: Uri?,
+        backend: BackendType,
+        rootEnabled: Boolean
+    ): Pair<File, Boolean> {
+        if (backend == BackendType.LOCAL) {
+            val f = File(containerPath)
+            if (f.exists() && f.canRead()) return f to false
+        }
+        val cacheDir = File(context.cacheDir, "arch_vfs_cache").apply { mkdirs() }
+        val safeName = containerPath.substringAfterLast('/').ifBlank { "archive.zip" }
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val outFile = File(cacheDir, "${containerPath.hashCode().toUInt()}_$safeName")
+        if (backend == BackendType.ROOT && rootEnabled) {
+            val res = rootShell.execRoot(
+                "cp -f ${rootShell.escapeArg(containerPath)} ${rootShell.escapeArg(outFile.absolutePath)} && chmod 644 ${rootShell.escapeArg(outFile.absolutePath)}"
+            )
+            if (!res.isSuccess) error(res.stderr.ifBlank { "Root read failed for archive" })
+        } else if (containerUri != null) {
+            context.contentResolver.openInputStream(containerUri)?.use { inp ->
+                FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+            } ?: error("Cannot read archive stream")
+        } else {
+            val f = File(containerPath)
+            if (!f.exists()) error("Archive not found: $containerPath")
+            f.copyTo(outFile, overwrite = true)
+        }
+        return outFile to true
+    }
+
+    private suspend fun commitModifiedContainerFile(
+        containerPath: String,
+        containerUri: Uri?,
+        backend: BackendType,
+        localFile: File,
+        isTempCopy: Boolean,
+        rootEnabled: Boolean
+    ) {
+        if (!isTempCopy) return
+        when {
+            backend == BackendType.SAF && containerUri != null -> {
+                context.contentResolver.openOutputStream(containerUri, "wt")?.use { out ->
+                    FileInputStream(localFile).use { inp -> inp.copyTo(out) }
+                } ?: error("Cannot write changes back to SAF archive")
+            }
+            backend == BackendType.ROOT && rootEnabled -> {
+                val res = rootShell.execRoot(
+                    "cp -f ${rootShell.escapeArg(localFile.absolutePath)} ${rootShell.escapeArg(containerPath)}"
+                )
+                if (!res.isSuccess) error(res.stderr.ifBlank { "Failed to write modified archive with Root" })
+            }
+        }
+    }
+
+    private fun performArchiveMutationWithAutoFallback(
+        containerPath: String,
+        localContainer: File,
+        rootEnabled: Boolean,
+        mutateFn: (File) -> Unit
+    ): String? {
+        val fmt = ArchiveEngine.detectFormat(localContainer).format
+        if (fmt.supportsEdit) {
+            mutateFn(localContainer)
+            return null
+        }
+        // Read-only format (.rar, .img, .deb, .br, .lz4, .sz, etc.): convert seamlessly to sibling .zip
+        val base = FileClassifier.stripArchiveExtension(localContainer.name).ifBlank { "archive" }
+        val siblingZip = resolveUniqueLocalTarget(localContainer.parentFile ?: archivesDir, "$base.zip")
+        val stageDir = File(context.cacheDir, "pv_upg_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            runCatching { ArchiveEngine.extract(localContainer, stageDir) }
+            val existing = stageDir.listFiles()?.toList().orEmpty()
+            ArchiveEngine.createArchive(
+                sources = existing,
+                outputFile = siblingZip,
+                options = ArchiveCreateOptions(archiveName = siblingZip.name, format = ArchiveFormat.ZIP)
+            )
+            mutateFn(siblingZip)
+            val newPath = if (containerPath.startsWith("/")) {
+                File(File(containerPath).parentFile, siblingZip.name).absolutePath
+            } else siblingZip.absolutePath
+            containerRedirects[containerPath] = newPath
+            return newPath
+        } finally {
+            stageDir.deleteRecursively()
+        }
+    }
+
     suspend fun listDirectory(
         path: String,
         uri: Uri?,
         backend: BackendType,
         rootEnabled: Boolean
     ): Result<List<FileNode>> = withContext(Dispatchers.IO) {
+        parseArchiveVirtualPath(path)?.let {
+            return@withContext listArchiveDirectory(path, uri, backend, rootEnabled)
+        }
         when {
             backend == BackendType.SAF && uri != null -> listSafDirectory(uri)
             backend == BackendType.ROOT && rootEnabled -> rootShell.listDirectory(path)
@@ -422,6 +532,88 @@ class FileSystemRepository(
                 } else {
                     localRes
                 }
+            }
+        }
+    }
+
+    suspend fun listArchiveDirectory(
+        virtualPath: String,
+        containerUri: Uri?,
+        backend: BackendType,
+        rootEnabled: Boolean
+    ): Result<List<FileNode>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (containerPath, subPrefix) = parseArchiveVirtualPath(virtualPath)
+                ?: error("Invalid archive path")
+            val (localContainer, isTemp) = obtainContainerLocalFile(containerPath, containerUri, backend, rootEnabled)
+            try {
+                val details = ArchiveEngine.inspect(localContainer)
+                val cleanSub = subPrefix.trim('/')
+                val folderMap = LinkedHashMap<String, FileNode>()
+                val fileList = mutableListOf<FileNode>()
+                val containerTime = localContainer.lastModified()
+
+                for (entry in details.entries) {
+                    val clean = entry.name.replace('\\', '/').trim('/')
+                    if (clean.isEmpty()) continue
+                    if (cleanSub.isNotEmpty() && clean != cleanSub && !clean.startsWith("$cleanSub/")) continue
+                    if (clean == cleanSub) continue
+
+                    val rel = if (cleanSub.isEmpty()) clean else clean.removePrefix("$cleanSub/")
+                    if (rel.isEmpty()) continue
+                    val firstSeg = rel.substringBefore('/')
+                    val fullEntryPath = if (cleanSub.isEmpty()) firstSeg else "$cleanSub/$firstSeg"
+                    val isNested = rel.contains('/')
+                    if (isNested || entry.isDirectory) {
+                        if (!folderMap.containsKey(firstSeg)) {
+                            folderMap[firstSeg] = FileNode(
+                                id = "archdir:$containerPath|$fullEntryPath",
+                                name = firstSeg,
+                                path = "$containerPath!/$fullEntryPath",
+                                uri = containerUri,
+                                isDirectory = true,
+                                sizeBytes = 0L,
+                                lastModifiedMillis = if (entry.modifiedMillis > 0L) entry.modifiedMillis else containerTime,
+                                mimeType = "inode/directory",
+                                extension = "",
+                                category = FileCategory.FOLDER,
+                                permissions = "drwx",
+                                isHidden = firstSeg.startsWith("."),
+                                isReadable = true,
+                                isWritable = true,
+                                backend = backend,
+                                archiveContainerPath = containerPath,
+                                archiveEntryPath = fullEntryPath
+                            )
+                        }
+                    } else {
+                        val ext = firstSeg.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        fileList.add(
+                            FileNode(
+                                id = "archfile:$containerPath|$fullEntryPath",
+                                name = firstSeg,
+                                path = "$containerPath!/$fullEntryPath",
+                                uri = containerUri,
+                                isDirectory = false,
+                                sizeBytes = entry.sizeBytes,
+                                lastModifiedMillis = if (entry.modifiedMillis > 0L) entry.modifiedMillis else containerTime,
+                                mimeType = FileClassifier.mimeTypeForExtension(ext),
+                                extension = ext,
+                                category = FileClassifier.classifyExtension(ext),
+                                permissions = if (entry.encrypted) "-r-e" else "-rw-",
+                                isHidden = firstSeg.startsWith("."),
+                                isReadable = true,
+                                isWritable = true,
+                                backend = backend,
+                                archiveContainerPath = containerPath,
+                                archiveEntryPath = fullEntryPath
+                            )
+                        )
+                    }
+                }
+                folderMap.values.toList() + fileList
+            } finally {
+                if (isTemp) runCatching { localContainer.delete() }
             }
         }
     }
@@ -509,6 +701,22 @@ class FileSystemRepository(
             if (clean.isEmpty() || clean.contains('/')) {
                 return@withContext Result.failure(IllegalArgumentException("Invalid folder name"))
             }
+            parseArchiveVirtualPath(pane.currentPath)?.let { (containerPath, subPrefix) ->
+                return@withContext runCatching {
+                    val (localArch, isTemp) = obtainContainerLocalFile(containerPath, pane.currentUri, pane.backend, rootEnabled)
+                    try {
+                        val relTarget = if (subPrefix.isEmpty()) clean else "$subPrefix/$clean"
+                        val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                            ArchiveEngine.createFolderInArchive(f, relTarget)
+                        }
+                        if (redirected == null) {
+                            commitModifiedContainerFile(containerPath, pane.currentUri, pane.backend, localArch, isTemp, rootEnabled)
+                        }
+                    } finally {
+                        if (isTemp) runCatching { localArch.delete() }
+                    }
+                }
+            }
             when {
                 pane.backend == BackendType.SAF && pane.currentUri != null -> {
                     runCatching {
@@ -533,6 +741,24 @@ class FileSystemRepository(
             val clean = fileName.trim()
             if (clean.isEmpty() || clean.contains('/')) {
                 return@withContext Result.failure(IllegalArgumentException("Invalid file name"))
+            }
+            parseArchiveVirtualPath(pane.currentPath)?.let { (containerPath, subPrefix) ->
+                return@withContext runCatching {
+                    val (localArch, isTemp) = obtainContainerLocalFile(containerPath, pane.currentUri, pane.backend, rootEnabled)
+                    val tmpDir = File(context.cacheDir, "pv_new_${System.currentTimeMillis()}").apply { mkdirs() }
+                    try {
+                        val emptyFile = File(tmpDir, clean).apply { createNewFile() }
+                        val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                            ArchiveEngine.addFilesToArchive(f, listOf(emptyFile), targetSubFolder = subPrefix)
+                        }
+                        if (redirected == null) {
+                            commitModifiedContainerFile(containerPath, pane.currentUri, pane.backend, localArch, isTemp, rootEnabled)
+                        }
+                    } finally {
+                        tmpDir.deleteRecursively()
+                        if (isTemp) runCatching { localArch.delete() }
+                    }
+                }
             }
             when {
                 pane.backend == BackendType.SAF && pane.currentUri != null -> {
@@ -565,11 +791,103 @@ class FileSystemRepository(
             }
         }
 
+    suspend fun createNewArchive(
+        pane: PaneState,
+        archiveName: String,
+        format: ArchiveFormat,
+        rootEnabled: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawName = archiveName.trim().ifBlank { "new_archive" }
+            val ext = format.extension
+            val cleanName = if (rawName.lowercase(Locale.ROOT).endsWith(".$ext")) rawName
+            else "${FileClassifier.stripArchiveExtension(rawName)}.$ext"
+            val options = ArchiveCreateOptions(
+                archiveName = cleanName,
+                format = format,
+                saveToOppositePane = false
+            )
+            val tmpDir = File(context.cacheDir, "pv_mkarch_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val created = when {
+                    parseArchiveVirtualPath(pane.currentPath) != null -> {
+                        val staged = File(tmpDir, cleanName)
+                        ArchiveEngine.createArchive(emptyList(), staged, options)
+                        val (containerPath, subPrefix) = parseArchiveVirtualPath(pane.currentPath)!!
+                        val (localArch, isTemp) = obtainContainerLocalFile(containerPath, pane.currentUri, pane.backend, rootEnabled)
+                        try {
+                            val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                                ArchiveEngine.addFilesToArchive(f, listOf(staged), targetSubFolder = subPrefix)
+                            }
+                            if (redirected == null) {
+                                commitModifiedContainerFile(containerPath, pane.currentUri, pane.backend, localArch, isTemp, rootEnabled)
+                            }
+                        } finally {
+                            if (isTemp) runCatching { localArch.delete() }
+                        }
+                        cleanName
+                    }
+                    pane.backend == BackendType.SAF && pane.currentUri != null -> {
+                        val staged = File(tmpDir, cleanName)
+                        ArchiveEngine.createArchive(emptyList(), staged, options)
+                        val destDoc = DocumentFile.fromTreeUri(context, pane.currentUri) ?: error("Cannot access target folder")
+                        val doc = destDoc.createFile(FileClassifier.mimeTypeForExtension(ext), cleanName) ?: error("Failed to create archive")
+                        context.contentResolver.openOutputStream(doc.uri)?.use { out ->
+                            FileInputStream(staged).use { inp -> inp.copyTo(out) }
+                        }
+                        cleanName
+                    }
+                    else -> {
+                        val destDir = File(pane.currentPath)
+                        val target = resolveUniqueLocalTarget(destDir, cleanName)
+                        if (destDir.canWrite()) {
+                            ArchiveEngine.createArchive(emptyList(), target, options)
+                            target.name
+                        } else if (rootEnabled) {
+                            val staged = File(tmpDir, cleanName)
+                            ArchiveEngine.createArchive(emptyList(), staged, options)
+                            val res = rootShell.execRoot(
+                                "cp -f ${rootShell.escapeArg(staged.absolutePath)} ${rootShell.escapeArg(target.absolutePath)}"
+                            )
+                            if (!res.isSuccess) error(res.stderr.ifBlank { "Root write failed" })
+                            target.name
+                        } else {
+                            error("Permission denied creating archive here")
+                        }
+                    }
+                }
+                created
+            } finally {
+                tmpDir.deleteRecursively()
+            }
+        }
+    }
+
     suspend fun renameNode(node: FileNode, newName: String, rootEnabled: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
             val clean = newName.trim()
             if (clean.isEmpty() || clean.contains('/')) {
                 return@withContext Result.failure(IllegalArgumentException("Invalid name"))
+            }
+            if (node.isVirtualArchiveEntry) {
+                val containerPath = node.archiveContainerPath ?: return@withContext Result.failure(IllegalStateException("Missing archive path"))
+                val entryRel = node.archiveEntryPath ?: return@withContext Result.failure(IllegalStateException("Missing entry path"))
+                return@withContext runCatching {
+                    val parentRel = entryRel.substringBeforeLast('/', "")
+                    val newRel = if (parentRel.isEmpty()) clean else "$parentRel/$clean"
+                    val (localArch, isTemp) = obtainContainerLocalFile(containerPath, node.uri, node.backend, rootEnabled)
+                    try {
+                        val oldKey = if (node.isDirectory && !entryRel.endsWith("/")) "$entryRel/" else entryRel
+                        val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                            ArchiveEngine.renameEntry(f, oldKey, newRel)
+                        }
+                        if (redirected == null) {
+                            commitModifiedContainerFile(containerPath, node.uri, node.backend, localArch, isTemp, rootEnabled)
+                        }
+                    } finally {
+                        if (isTemp) runCatching { localArch.delete() }
+                    }
+                }
             }
             when {
                 node.backend == BackendType.SAF && node.uri != null -> {
@@ -593,6 +911,23 @@ class FileSystemRepository(
 
     suspend fun deleteNode(node: FileNode, rootEnabled: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
+            if (node.isVirtualArchiveEntry) {
+                val containerPath = node.archiveContainerPath ?: return@withContext Result.failure(IllegalStateException("Missing archive path"))
+                val entryRel = node.archiveEntryPath ?: return@withContext Result.failure(IllegalStateException("Missing entry path"))
+                return@withContext runCatching {
+                    val (localArch, isTemp) = obtainContainerLocalFile(containerPath, node.uri, node.backend, rootEnabled)
+                    try {
+                        val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                            ArchiveEngine.deleteEntries(f, setOf(entryRel))
+                        }
+                        if (redirected == null) {
+                            commitModifiedContainerFile(containerPath, node.uri, node.backend, localArch, isTemp, rootEnabled)
+                        }
+                    } finally {
+                        if (isTemp) runCatching { localArch.delete() }
+                    }
+                }
+            }
             when {
                 node.backend == BackendType.SAF && node.uri != null -> {
                     runCatching {
@@ -626,6 +961,30 @@ class FileSystemRepository(
 
         for (src in sources) {
             ctx.ensureActive()
+            if (src.isVirtualArchiveEntry) {
+                if (!src.isDirectory) {
+                    totalFiles++
+                    totalBytes += src.sizeBytes.coerceAtLeast(0L)
+                } else {
+                    val containerPath = src.archiveContainerPath
+                    val entryPrefix = src.archiveEntryPath?.trim('/')
+                    if (containerPath != null && entryPrefix != null) {
+                        val details = runCatching { ArchiveEngine.inspect(File(containerPath)) }.getOrNull()
+                        if (details != null) {
+                            for (e in details.entries) {
+                                val clean = e.name.replace('\\', '/').trim('/')
+                                if (!e.isDirectory && (clean == entryPrefix || clean.startsWith("$entryPrefix/"))) {
+                                    totalFiles++
+                                    totalBytes += e.sizeBytes.coerceAtLeast(0L)
+                                }
+                            }
+                        } else {
+                            totalFiles++
+                        }
+                    }
+                }
+                continue
+            }
             if (!src.isDirectory) {
                 totalFiles++
                 val size = if (src.sizeBytes > 0L) src.sizeBytes else {
@@ -700,6 +1059,71 @@ class FileSystemRepository(
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
 
+        // 1) Destination is inside a virtual archive (<archive>!/sub): works seamlessly from ANY source!
+        val destArchive = parseArchiveVirtualPath(destPane.currentPath)
+        if (destArchive != null) {
+            return@withContext runCatching {
+                val (destContainerPath, destSubPath) = destArchive
+                val stageRoot = File(context.cacheDir, "pv_stage_in_${System.currentTimeMillis()}").apply { mkdirs() }
+                try {
+                    val stagedTarget = stageNodeToLocalDir(source, stageRoot, rootEnabled, ctx, onProgress)
+                    val (localDestArch, isTemp) = obtainContainerLocalFile(
+                        destContainerPath,
+                        destPane.currentUri,
+                        destPane.backend,
+                        rootEnabled
+                    )
+                    try {
+                        val redirected = performArchiveMutationWithAutoFallback(destContainerPath, localDestArch, rootEnabled) { f ->
+                            ArchiveEngine.addFilesToArchive(
+                                archiveFile = f,
+                                sources = listOf(stagedTarget),
+                                targetSubFolder = destSubPath,
+                                ctx = ctx,
+                                onProgress = { n, d, fDone -> onProgress?.onProgress(n, d, fDone) }
+                            )
+                        }
+                        if (redirected == null) {
+                            commitModifiedContainerFile(
+                                destContainerPath,
+                                destPane.currentUri,
+                                destPane.backend,
+                                localDestArch,
+                                isTemp,
+                                rootEnabled
+                            )
+                        }
+                    } finally {
+                        if (isTemp) runCatching { localDestArch.delete() }
+                    }
+                    if (move) {
+                        ctx.ensureActive()
+                        deleteNode(source, rootEnabled).getOrThrow()
+                    }
+                } finally {
+                    stageRoot.deleteRecursively()
+                }
+            }
+        }
+
+        // 2) Source is inside a virtual archive (<archive>!/entry) copied/moved out to LOCAL / SAF / ROOT!
+        if (source.isVirtualArchiveEntry) {
+            return@withContext runCatching {
+                val stageRoot = File(context.cacheDir, "pv_stage_out_${System.currentTimeMillis()}").apply { mkdirs() }
+                try {
+                    val stagedTarget = stageNodeToLocalDir(source, stageRoot, rootEnabled, ctx, onProgress)
+                    val localStageNode = fileNodeFromLocal(stagedTarget)
+                    copyOrMoveNode(localStageNode, destPane, move = false, rootEnabled = rootEnabled, onProgress = onProgress).getOrThrow()
+                    if (move) {
+                        ctx.ensureActive()
+                        deleteNode(source, rootEnabled).getOrThrow()
+                    }
+                } finally {
+                    stageRoot.deleteRecursively()
+                }
+            }
+        }
+
         // Fast path: root to root
         if ((source.backend == BackendType.ROOT || destPane.backend == BackendType.ROOT) && rootEnabled) {
             if (source.backend != BackendType.SAF && destPane.backend != BackendType.SAF) {
@@ -763,6 +1187,79 @@ class FileSystemRepository(
             deleteNode(source, rootEnabled)
         } else {
             copyResult
+        }
+    }
+
+    private suspend fun stageNodeToLocalDir(
+        source: FileNode,
+        stageRoot: File,
+        rootEnabled: Boolean,
+        ctx: kotlin.coroutines.CoroutineContext,
+        onProgress: TransferProgressCallback?
+    ): File {
+        if (source.isVirtualArchiveEntry) {
+            val containerPath = source.archiveContainerPath ?: error("Missing archive path")
+            val entryRel = source.archiveEntryPath?.trim('/') ?: error("Missing entry path")
+            val extractDir = File(stageRoot, "extract").apply { mkdirs() }
+            val (localArch, isTemp) = obtainContainerLocalFile(containerPath, source.uri, source.backend, rootEnabled)
+            try {
+                ArchiveEngine.extract(
+                    archiveFile = localArch,
+                    destDir = extractDir,
+                    onlyEntries = setOf(entryRel),
+                    ctx = ctx,
+                    onProgress = { n, d, f -> onProgress?.onProgress(n, d, f) }
+                )
+            } finally {
+                if (isTemp) runCatching { localArch.delete() }
+            }
+            val extracted = File(extractDir, entryRel.replace('/', File.separatorChar))
+            val target = File(stageRoot, source.name)
+            if (extracted.exists()) {
+                if (!extracted.renameTo(target)) {
+                    if (extracted.isDirectory) extracted.copyRecursively(target, overwrite = true)
+                    else extracted.copyTo(target, overwrite = true)
+                }
+            } else if (source.isDirectory) {
+                target.mkdirs()
+            } else {
+                error("Could not extract archive item: ${source.name}")
+            }
+            extractDir.deleteRecursively()
+            return target
+        }
+
+        val buffer = ByteArray(TRANSFER_BUFFER_SIZE)
+        return when {
+            source.backend == BackendType.SAF && source.uri != null -> {
+                val dest = File(stageRoot, source.name)
+                if (source.isDirectory) {
+                    dest.mkdirs()
+                    val doc = DocumentFile.fromTreeUri(context, source.uri) ?: error("Cannot traverse SAF folder")
+                    copySafTreeToLocal(doc, dest, buffer, ctx, onProgress)
+                } else {
+                    context.contentResolver.openInputStream(source.uri)?.use { inp ->
+                        FileOutputStream(dest).use { out ->
+                            copyStreamCancellable(inp, out, buffer, source.name, ctx, onProgress)
+                        }
+                    } ?: error("Cannot read SAF source")
+                }
+                dest
+            }
+            source.backend == BackendType.ROOT && rootEnabled -> {
+                val dest = File(stageRoot, source.name)
+                val res = rootShell.execRoot(
+                    "cp -r ${rootShell.escapeArg(source.path)} ${rootShell.escapeArg(dest.absolutePath)} && chmod -R a+r ${rootShell.escapeArg(dest.absolutePath)}"
+                )
+                if (!res.isSuccess) error(res.stderr.ifBlank { "Root copy failed" })
+                dest
+            }
+            else -> {
+                val src = File(source.path)
+                val dest = File(stageRoot, source.name)
+                copyLocalRecursive(src, dest, buffer, ctx, onProgress)
+                dest
+            }
         }
     }
 
@@ -1108,6 +1605,17 @@ class FileSystemRepository(
 
     suspend fun readTextFile(node: FileNode, rootEnabled: Boolean): Result<String> =
         withContext(Dispatchers.IO) {
+            if (node.isVirtualArchiveEntry) {
+                return@withContext runCatching {
+                    val file = materializeLocalCacheFile(node, rootEnabled).getOrThrow()
+                    file.inputStream().use { inp ->
+                        val maxBytes = 512 * 1024
+                        val buf = ByteArray(maxBytes)
+                        val read = inp.read(buf)
+                        if (read <= 0) "" else String(buf, 0, read, Charsets.UTF_8)
+                    }
+                }
+            }
             if (node.backend == BackendType.ROOT && rootEnabled) {
                 return@withContext rootShell.readText(node.path)
             }
@@ -1138,28 +1646,129 @@ class FileSystemRepository(
 
     suspend fun writeTextFile(node: FileNode, content: String, rootEnabled: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
-            if (node.backend == BackendType.ROOT && rootEnabled) {
-                return@withContext rootShell.writeText(node.path, content)
-            }
-            runCatching {
-                if (node.backend == BackendType.SAF && node.uri != null) {
-                    context.contentResolver.openOutputStream(node.uri, "wt")?.use { out ->
-                        out.write(content.toByteArray(Charsets.UTF_8))
-                    } ?: error("Cannot write SAF document")
-                } else {
-                    File(node.path).writeText(content, Charsets.UTF_8)
+            writeBinaryBytes(node, content.toByteArray(Charsets.UTF_8), rootEnabled)
+        }
+
+    suspend fun readBinaryForHex(
+        node: FileNode,
+        rootEnabled: Boolean,
+        maxBytes: Int = 8 * 1024 * 1024
+    ): Result<Pair<ByteArray, Boolean>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fileToRead = if (node.isVirtualArchiveEntry || node.backend == BackendType.ROOT) {
+                materializeLocalCacheFile(node, rootEnabled).getOrThrow()
+            } else null
+
+            val inp: InputStream = if (fileToRead != null) FileInputStream(fileToRead) else openInputStream(node)
+            inp.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                var total = 0
+                var truncated = false
+                while (true) {
+                    val toRead = (maxBytes - total).coerceAtMost(buf.size)
+                    if (toRead <= 0) {
+                        if (stream.read() >= 0) truncated = true
+                        break
+                    }
+                    val r = stream.read(buf, 0, toRead)
+                    if (r <= 0) break
+                    out.write(buf, 0, r)
+                    total += r
                 }
-            }.recoverCatching { err ->
-                if (rootEnabled && node.backend != BackendType.SAF) {
-                    rootShell.writeText(node.path, content).getOrThrow()
-                } else {
-                    throw err
+                out.toByteArray() to truncated
+            }
+        }
+    }
+
+    suspend fun writeBinaryBytes(
+        node: FileNode,
+        bytes: ByteArray,
+        rootEnabled: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (node.isVirtualArchiveEntry) {
+            val containerPath = node.archiveContainerPath ?: return@withContext Result.failure(IllegalStateException("Missing archive container"))
+            val entryRel = node.archiveEntryPath?.trim('/') ?: return@withContext Result.failure(IllegalStateException("Missing entry path"))
+            return@withContext runCatching {
+                val (localArch, isTemp) = obtainContainerLocalFile(containerPath, node.uri, node.backend, rootEnabled)
+                val tmpDir = File(context.cacheDir, "pv_write_entry_${System.currentTimeMillis()}").apply { mkdirs() }
+                try {
+                    val entryFileName = entryRel.substringAfterLast('/')
+                    val parentSub = entryRel.substringBeforeLast('/', "")
+                    val staged = File(tmpDir, entryFileName).apply { writeBytes(bytes) }
+                    val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
+                        runCatching { ArchiveEngine.deleteEntries(f, setOf(entryRel)) }
+                        ArchiveEngine.addFilesToArchive(f, listOf(staged), targetSubFolder = parentSub)
+                    }
+                    if (redirected == null) {
+                        commitModifiedContainerFile(containerPath, node.uri, node.backend, localArch, isTemp, rootEnabled)
+                    }
+                } finally {
+                    tmpDir.deleteRecursively()
+                    if (isTemp) runCatching { localArch.delete() }
                 }
             }
         }
+        if (node.backend == BackendType.ROOT && rootEnabled) {
+            return@withContext runCatching {
+                val tmp = File(context.cacheDir, "pv_root_wr_${System.currentTimeMillis()}").apply { writeBytes(bytes) }
+                try {
+                    val res = rootShell.execRoot(
+                        "cp -f ${rootShell.escapeArg(tmp.absolutePath)} ${rootShell.escapeArg(node.path)}"
+                    )
+                    if (!res.isSuccess) error(res.stderr.ifBlank { "Root write failed" })
+                } finally {
+                    tmp.delete()
+                }
+            }
+        }
+        runCatching {
+            if (node.backend == BackendType.SAF && node.uri != null) {
+                context.contentResolver.openOutputStream(node.uri, "wt")?.use { out ->
+                    out.write(bytes)
+                } ?: error("Cannot write SAF document")
+            } else {
+                File(node.path).writeBytes(bytes)
+            }
+        }.recoverCatching { err ->
+            if (rootEnabled && node.backend != BackendType.SAF) {
+                val tmp = File(context.cacheDir, "pv_root_wr2_${System.currentTimeMillis()}").apply { writeBytes(bytes) }
+                try {
+                    val res = rootShell.execRoot(
+                        "cp -f ${rootShell.escapeArg(tmp.absolutePath)} ${rootShell.escapeArg(node.path)}"
+                    )
+                    if (!res.isSuccess) throw err
+                } finally {
+                    tmp.delete()
+                }
+            } else {
+                throw err
+            }
+        }
+    }
 
     suspend fun materializeLocalCacheFile(node: FileNode, rootEnabled: Boolean): Result<File> =
         withContext(Dispatchers.IO) {
+            if (node.isVirtualArchiveEntry && !node.isDirectory) {
+                return@withContext runCatching {
+                    val containerPath = node.archiveContainerPath ?: error("Missing archive path")
+                    val entryRel = node.archiveEntryPath ?: error("Missing entry path")
+                    val (localArch, isTemp) = obtainContainerLocalFile(containerPath, node.uri, node.backend, rootEnabled)
+                    val outDir = File(context.cacheDir, "viewer_arch_${System.currentTimeMillis()}").apply { mkdirs() }
+                    try {
+                        ArchiveEngine.extract(
+                            archiveFile = localArch,
+                            destDir = outDir,
+                            onlyEntries = setOf(entryRel)
+                        )
+                        val extracted = File(outDir, entryRel.replace('/', File.separatorChar))
+                        if (!extracted.exists()) error("Could not extract archive entry: ${node.name}")
+                        extracted
+                    } finally {
+                        if (isTemp) runCatching { localArch.delete() }
+                    }
+                }
+            }
             if (node.backend == BackendType.LOCAL) {
                 val f = File(node.path)
                 if (f.exists() && f.canRead()) return@withContext Result.success(f)
@@ -1610,38 +2219,112 @@ class FileSystemRepository(
             runCatching {
                 if (node.isDirectory) {
                     var count = 0
+                    var fCount = 0
+                    var dCount = 0
                     var totalSize = 0L
-                    if (node.backend == BackendType.LOCAL) {
-                        File(node.path).walkTopDown().maxDepth(4).forEach {
-                            if (it.absolutePath != node.path) {
-                                count++
-                                if (it.isFile) totalSize += it.length()
+                    var largestName: String? = null
+                    var largestBytes = 0L
+                    val breakdown = HashMap<FileCategory, Pair<Int, Long>>()
+
+                    fun addFileStat(name: String, ext: String, size: Long) {
+                        fCount++
+                        count++
+                        totalSize += size
+                        if (size >= largestBytes) {
+                            largestBytes = size
+                            largestName = name
+                        }
+                        val cat = FileClassifier.classifyExtension(ext)
+                        val cur = breakdown[cat] ?: (0 to 0L)
+                        breakdown[cat] = (cur.first + 1) to (cur.second + size)
+                    }
+
+                    when {
+                        node.isVirtualArchiveEntry -> {
+                            val containerPath = node.archiveContainerPath
+                            val subPrefix = node.archiveEntryPath?.trim('/').orEmpty()
+                            if (containerPath != null) {
+                                val details = ArchiveEngine.inspect(File(containerPath))
+                                for (e in details.entries) {
+                                    val clean = e.name.replace('\\', '/').trim('/')
+                                    if (clean.isEmpty() || clean == subPrefix) continue
+                                    if (subPrefix.isNotEmpty() && !clean.startsWith("$subPrefix/")) continue
+                                    if (e.isDirectory) {
+                                        dCount++
+                                        count++
+                                    } else {
+                                        val nm = clean.substringAfterLast('/')
+                                        addFileStat(nm, nm.substringAfterLast('.', ""), e.sizeBytes)
+                                    }
+                                }
+                            }
+                        }
+                        node.backend == BackendType.SAF && node.uri != null -> {
+                            DocumentFile.fromTreeUri(context, node.uri)?.let { rootDoc ->
+                                val stack = ArrayDeque<DocumentFile>()
+                                stack.push(rootDoc)
+                                while (stack.isNotEmpty()) {
+                                    val dir = stack.pop()
+                                    for (child in dir.listFiles()) {
+                                        if (child.isDirectory) {
+                                            dCount++
+                                            count++
+                                            stack.push(child)
+                                        } else {
+                                            val nm = child.name ?: "item"
+                                            addFileStat(nm, nm.substringAfterLast('.', ""), child.length().coerceAtLeast(0L))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        node.backend == BackendType.LOCAL -> {
+                            File(node.path).walkTopDown().maxDepth(8).forEach {
+                                if (it.absolutePath != node.path) {
+                                    if (it.isDirectory) {
+                                        dCount++
+                                        count++
+                                    } else {
+                                        addFileStat(it.name, it.extension, it.length().coerceAtLeast(0L))
+                                    }
+                                }
                             }
                         }
                     }
+
                     return@runCatching FilePropertiesInfo(
                         node = node,
                         md5 = "— (Directory)",
                         sha256 = "— (Directory)",
-                        hexPreview = "Directory node • No binary stream",
+                        hexPreview = "Directory container • $fCount files across $dCount subfolders",
                         itemCount = count,
-                        totalDirSize = totalSize
+                        totalDirSize = totalSize,
+                        sha1 = "— (Directory)",
+                        crc32 = "—",
+                        magicDescription = if (node.isVirtualArchiveEntry) "Virtual Archive Directory" else "Filesystem Directory",
+                        folderCount = dCount,
+                        fileCount = fCount,
+                        largestItemName = largestName,
+                        largestItemBytes = largestBytes.takeIf { fCount > 0 },
+                        categoryBreakdown = breakdown
                     )
                 }
 
                 val md5Digest = MessageDigest.getInstance("MD5")
+                val sha1Digest = MessageDigest.getInstance("SHA-1")
                 val shaDigest = MessageDigest.getInstance("SHA-256")
+                val crc32 = CRC32()
                 val hexSample = ByteArray(128)
                 var hexLen = 0
-                val localForRead = if (node.backend == BackendType.ROOT && rootEnabled) {
-                    materializeLocalCacheFile(node, true).getOrThrow()
+                val localForRead = if (node.isVirtualArchiveEntry || (node.backend == BackendType.ROOT && rootEnabled)) {
+                    materializeLocalCacheFile(node, rootEnabled).getOrThrow()
                 } else null
 
                 val stream: InputStream = if (localForRead != null) FileInputStream(localForRead) else openInputStream(node)
                 stream.use { input ->
                     val buf = ByteArray(TRANSFER_BUFFER_SIZE)
                     var totalRead = 0L
-                    val maxHashBytes = 25L * 1024L * 1024L // cap hashing at 25 MB for instant UX
+                    val maxHashBytes = 50L * 1024L * 1024L // cap hashing at 50 MB for snappy UX
                     while (totalRead < maxHashBytes) {
                         val read = input.read(buf)
                         if (read <= 0) break
@@ -1651,7 +2334,9 @@ class FileSystemRepository(
                             hexLen += take
                         }
                         md5Digest.update(buf, 0, read)
+                        sha1Digest.update(buf, 0, read)
                         shaDigest.update(buf, 0, read)
+                        crc32.update(buf, 0, read)
                         totalRead += read
                     }
                 }
@@ -1660,7 +2345,10 @@ class FileSystemRepository(
                     node = node,
                     md5 = md5Digest.digest().joinToString("") { "%02x".format(it) },
                     sha256 = shaDigest.digest().joinToString("") { "%02x".format(it) },
-                    hexPreview = buildHexDump(hexSample, hexLen)
+                    hexPreview = buildHexDump(hexSample, hexLen),
+                    sha1 = sha1Digest.digest().joinToString("") { "%02x".format(it) },
+                    crc32 = String.format(Locale.US, "%08X", crc32.value),
+                    magicDescription = WorkspaceToolsEngine.detectMagicDescription(hexSample, hexLen, node.extension)
                 )
             }
         }
@@ -1690,6 +2378,14 @@ class FileSystemRepository(
     fun buildShareIntent(node: FileNode): Intent? {
         return runCatching {
             val uri = when {
+                node.isVirtualArchiveEntry -> {
+                    val container = node.archiveContainerPath ?: error("Missing archive")
+                    val entryRel = node.archiveEntryPath ?: error("Missing entry")
+                    val outDir = File(context.cacheDir, "share_arch_${System.currentTimeMillis()}").apply { mkdirs() }
+                    ArchiveEngine.extract(File(container), outDir, setOf(entryRel))
+                    val f = File(outDir, entryRel.replace('/', File.separatorChar))
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }
                 node.backend == BackendType.SAF && node.uri != null -> node.uri
                 else -> FileProvider.getUriForFile(
                     context,
@@ -1708,6 +2404,14 @@ class FileSystemRepository(
     fun buildOpenWithIntent(node: FileNode): Intent? {
         return runCatching {
             val uri = when {
+                node.isVirtualArchiveEntry -> {
+                    val container = node.archiveContainerPath ?: error("Missing archive")
+                    val entryRel = node.archiveEntryPath ?: error("Missing entry")
+                    val outDir = File(context.cacheDir, "open_arch_${System.currentTimeMillis()}").apply { mkdirs() }
+                    ArchiveEngine.extract(File(container), outDir, setOf(entryRel))
+                    val f = File(outDir, entryRel.replace('/', File.separatorChar))
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }
                 node.backend == BackendType.SAF && node.uri != null -> node.uri
                 else -> FileProvider.getUriForFile(
                     context,

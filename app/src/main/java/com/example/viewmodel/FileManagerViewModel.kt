@@ -10,15 +10,23 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import com.example.data.AdvancedSearchCriteria
+import com.example.data.AdvancedSearchProgress
 import com.example.data.AppPreferences
 import com.example.data.BackendType
 import com.example.data.BreadcrumbSegment
+import com.example.data.ContextMenuRequest
+import com.example.data.DiskMapAnalysis
+import com.example.data.DuplicateFinderEngine
+import com.example.data.DuplicateProgress
+import com.example.data.DuplicateScanReport
 import com.example.data.FileCategory
 import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.FileSystemRepository
 import com.example.data.HistoryEntry
 import com.example.data.LayoutMode
+import com.example.data.OpenAsMode
 import com.example.data.PaneId
 import com.example.data.PaneState
 import com.example.data.PaneViewMode
@@ -33,6 +41,7 @@ import com.example.data.ThemeMode
 import com.example.data.TransferProgress
 import com.example.data.TreeRow
 import com.example.data.ViewerTarget
+import com.example.data.WorkspaceToolsEngine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,6 +85,10 @@ import com.example.data.archive.ArchiveRepairReport
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+
+enum class DuplicateSelectionMode {
+    KEEP_OLDEST, KEEP_NEWEST, KEEP_SHORTEST_PATH, CLEAR
+}
 
 sealed interface UiEvent {
     data class Snackbar(val message: String, val isError: Boolean = false) : UiEvent
@@ -216,8 +229,47 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val _inspectingPackage = MutableStateFlow<PackageInspectResult?>(null)
     val inspectingPackage: StateFlow<PackageInspectResult?> = _inspectingPackage.asStateFlow()
 
-    private val _contextMenuTarget = MutableStateFlow<Pair<PaneId, FileNode>?>(null)
-    val contextMenuTarget: StateFlow<Pair<PaneId, FileNode>?> = _contextMenuTarget.asStateFlow()
+    private val _contextMenuTarget = MutableStateFlow<ContextMenuRequest?>(null)
+    val contextMenuTarget: StateFlow<ContextMenuRequest?> = _contextMenuTarget.asStateFlow()
+
+    private val _showDiskMap = MutableStateFlow(false)
+    val showDiskMap: StateFlow<Boolean> = _showDiskMap.asStateFlow()
+
+    private val _diskMapLoading = MutableStateFlow(false)
+    val diskMapLoading: StateFlow<Boolean> = _diskMapLoading.asStateFlow()
+
+    private val _diskMapAnalysis = MutableStateFlow<DiskMapAnalysis?>(null)
+    val diskMapAnalysis: StateFlow<DiskMapAnalysis?> = _diskMapAnalysis.asStateFlow()
+
+    private val _diskMapStatus = MutableStateFlow("")
+    val diskMapStatus: StateFlow<String> = _diskMapStatus.asStateFlow()
+
+    private val _showAdvancedSearch = MutableStateFlow(false)
+    val showAdvancedSearch: StateFlow<Boolean> = _showAdvancedSearch.asStateFlow()
+
+    private val _advSearchRunning = MutableStateFlow(false)
+    val advSearchRunning: StateFlow<Boolean> = _advSearchRunning.asStateFlow()
+
+    private val _advSearchProgress = MutableStateFlow<AdvancedSearchProgress?>(null)
+    val advSearchProgress: StateFlow<AdvancedSearchProgress?> = _advSearchProgress.asStateFlow()
+
+    private val _advSearchResults = MutableStateFlow<List<FileNode>>(emptyList())
+    val advSearchResults: StateFlow<List<FileNode>> = _advSearchResults.asStateFlow()
+
+    private val _showDuplicateFinder = MutableStateFlow(false)
+    val showDuplicateFinder: StateFlow<Boolean> = _showDuplicateFinder.asStateFlow()
+
+    private val _dupRunning = MutableStateFlow(false)
+    val dupRunning: StateFlow<Boolean> = _dupRunning.asStateFlow()
+
+    private val _dupProgress = MutableStateFlow<DuplicateProgress?>(null)
+    val dupProgress: StateFlow<DuplicateProgress?> = _dupProgress.asStateFlow()
+
+    private val _dupReport = MutableStateFlow<DuplicateScanReport?>(null)
+    val dupReport: StateFlow<DuplicateScanReport?> = _dupReport.asStateFlow()
+
+    private val _dupSelectedPaths = MutableStateFlow<Set<String>>(emptySet())
+    val dupSelectedPaths: StateFlow<Set<String>> = _dupSelectedPaths.asStateFlow()
 
     private val _clipboard = MutableStateFlow<ClipboardState?>(null)
     val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
@@ -257,6 +309,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private var leftTreeRebuildJob: Job? = null
     private var rightTreeRebuildJob: Job? = null
     private var transferJob: Job? = null
+    private var diskMapJob: Job? = null
+    private var advSearchJob: Job? = null
+    private var duplicateScanJob: Job? = null
 
     val storageLocations: StateFlow<List<StorageLocation>> = combine(
         preferences,
@@ -505,7 +560,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val isCurrentlyExpanded = row.key in flow.value.expandedKeys
         val locs = currentLocations()
 
-        // Virtual folders inside an already-expanded archive use cached children directly
+        // Update the active folder target so Create / Copy / Paste also work inside expanded archives!
         if (!node.isVirtualArchiveEntry && !isExpandableArchiveNode(node)) {
             val targetSafTree = if (node.backend == BackendType.SAF) row.safTreeUri ?: node.uri else null
             flow.update { state ->
@@ -522,9 +577,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
         } else {
+            val targetVirtualPath = if (isExpandableArchiveNode(node)) "${node.path}!/" else node.path
+            val targetSafTree = if (node.backend == BackendType.SAF) row.safTreeUri ?: node.uri else null
             flow.update { state ->
                 val nextExpanded = if (isCurrentlyExpanded) state.expandedKeys - row.key else state.expandedKeys + row.key
-                state.copy(expandedKeys = nextExpanded, focusedDirKey = row.key)
+                state.copy(
+                    expandedKeys = nextExpanded,
+                    focusedDirKey = row.key,
+                    currentPath = targetVirtualPath,
+                    currentUri = node.uri ?: state.currentUri,
+                    currentLabel = node.name,
+                    backend = node.backend,
+                    safTreeUri = targetSafTree ?: state.safTreeUri,
+                    breadcrumbs = buildBreadcrumbs(targetVirtualPath, node.uri, node.name, node.backend)
+                )
             }
         }
 
@@ -589,10 +655,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                     extension = "",
                                     category = FileCategory.FOLDER,
                                     isReadable = true,
-                                    isWritable = false,
+                                    isWritable = true,
                                     backend = archiveNode.backend,
                                     archiveContainerPath = archiveNode.path,
-                                    archiveEntryPath = accum
+                                    archiveEntryPath = accum,
+                                    uri = archiveNode.uri
                                 )
                                 folderChildren.getOrPut(keyForParent(parent)) { mutableListOf() }.add(fNode)
                             }
@@ -613,6 +680,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 id = "archfile:${archiveNode.path}|$cleaned",
                                 name = fName,
                                 path = "${archiveNode.path}!/$cleaned",
+                                uri = archiveNode.uri,
                                 isDirectory = false,
                                 sizeBytes = entry.sizeBytes,
                                 lastModifiedMillis = entry.modifiedMillis,
@@ -620,7 +688,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 extension = ext,
                                 category = FileClassifier.classifyExtension(ext),
                                 isReadable = true,
-                                isWritable = false,
+                                isWritable = true,
                                 backend = archiveNode.backend,
                                 archiveContainerPath = archiveNode.path,
                                 archiveEntryPath = cleaned
@@ -858,7 +926,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                             showHidden = preferences.value.showHiddenFiles
                         )
                     }
-                    val canUp = when (backend) {
+                    val canUp = repository.parseArchiveVirtualPath(path) != null || when (backend) {
                         BackendType.SAF -> newHistory.isNotEmpty()
                         else -> path != "/" && File(path).parent != null
                     }
@@ -906,6 +974,45 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         label: String,
         backend: BackendType
     ): List<BreadcrumbSegment> {
+        val archiveVirtual = repository.parseArchiveVirtualPath(path)
+        if (archiveVirtual != null) {
+            val (containerPath, subPrefix) = archiveVirtual
+            val containerName = containerPath.substringAfterLast('/').ifBlank { label }
+            val segments = if (backend == BackendType.SAF) {
+                mutableListOf(
+                    BreadcrumbSegment(
+                        label = containerName,
+                        path = "$containerPath!/",
+                        uri = uri
+                    )
+                )
+            } else {
+                buildBreadcrumbs(containerPath, uri, containerName, backend)
+                    .dropLast(1)
+                    .plus(
+                        BreadcrumbSegment(
+                            label = containerName,
+                            path = "$containerPath!/",
+                            uri = uri
+                        )
+                    )
+                    .toMutableList()
+            }
+            if (subPrefix.isNotEmpty()) {
+                var acc = ""
+                for (part in subPrefix.split('/').filter { it.isNotEmpty() }) {
+                    acc = if (acc.isEmpty()) part else "$acc/$part"
+                    segments.add(
+                        BreadcrumbSegment(
+                            label = part,
+                            path = "$containerPath!/$acc",
+                            uri = uri
+                        )
+                    )
+                }
+            }
+            return segments
+        }
         if (backend == BackendType.SAF) {
             return listOf(BreadcrumbSegment(label = label, path = path, uri = uri))
         }
@@ -937,6 +1044,36 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _activePaneId.value = paneId
         if (state.viewMode == PaneViewMode.TREE) {
             collapseAllInPane(paneId)
+            return
+        }
+        val archiveVirtual = repository.parseArchiveVirtualPath(state.currentPath)
+        if (archiveVirtual != null) {
+            val (containerPath, subPrefix) = archiveVirtual
+            if (subPrefix.isNotEmpty()) {
+                val parentSub = subPrefix.substringBeforeLast('/', "")
+                val nextPath = if (parentSub.isEmpty()) "$containerPath!/" else "$containerPath!/$parentSub"
+                val nextLabel = if (parentSub.isEmpty()) containerPath.substringAfterLast('/') else parentSub.substringAfterLast('/')
+                loadDirectory(
+                    paneId = paneId,
+                    path = nextPath,
+                    uri = state.currentUri,
+                    label = nextLabel,
+                    backend = state.backend,
+                    safTreeUri = state.safTreeUri,
+                    pushHistory = true
+                )
+                return
+            }
+            // At archive root -> step out to containing folder
+            if (state.backend == BackendType.SAF) {
+                val prev = state.historyBackStack.lastOrNull() ?: return
+                paneFlow(paneId).update { it.copy(historyBackStack = it.historyBackStack.dropLast(1)) }
+                loadDirectory(paneId, prev.path, prev.uri, prev.label, prev.backend, prev.safTreeUri, pushHistory = false)
+                return
+            }
+            val parent = File(containerPath).parent ?: return
+            val parentLabel = if (parent == "/") "/" else File(parent).name.ifBlank { "/" }
+            loadDirectory(paneId, parent, null, parentLabel, state.backend, pushHistory = true)
             return
         }
         if (state.backend == BackendType.SAF) {
@@ -1202,19 +1339,19 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             toggleSelection(paneId, row.node.id)
             return
         }
-        if (row.node.isDirectory || row.isDriveRoot) {
+        if (row.node.isDirectory || row.isDriveRoot || isExpandableArchiveNode(row.node)) {
             toggleTreeExpand(paneId, row)
         } else {
             openNodeViewer(pane, row.node)
         }
     }
 
-    fun onTreeRowLongClicked(paneId: PaneId, row: TreeRow) {
+    fun onTreeRowLongClicked(paneId: PaneId, row: TreeRow, anchorX: Int? = null, anchorY: Int? = null) {
         _activePaneId.value = paneId
         if (row.isDriveRoot) {
             inspectProperties(row.node)
         } else {
-            openContextMenu(paneId, row.node)
+            openContextMenu(paneId, row.node, anchorX, anchorY)
         }
     }
 
@@ -1234,24 +1371,63 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 backend = node.backend,
                 safTreeUri = pane.safTreeUri
             )
+        } else if (!node.isVirtualArchiveEntry &&
+            !AddonRepository.isAddonFileName(node.name) &&
+            !ThemeRepository.isThemeFileName(node.name) &&
+            node.category == FileCategory.ARCHIVE
+        ) {
+            // Browse archives seamlessly just like folders
+            loadDirectory(
+                paneId = paneId,
+                path = "${node.path}!/",
+                uri = if (node.backend == BackendType.SAF) node.uri else pane.currentUri,
+                label = node.name,
+                backend = node.backend,
+                safTreeUri = pane.safTreeUri
+            )
         } else {
             openNodeViewer(pane, node)
         }
     }
 
-    fun onItemLongPressed(paneId: PaneId, node: FileNode) {
+    fun onItemLongPressed(paneId: PaneId, node: FileNode, anchorX: Int? = null, anchorY: Int? = null) {
         _activePaneId.value = paneId
-        openContextMenu(paneId, node)
+        openContextMenu(paneId, node, anchorX, anchorY)
     }
+
+    private val lastSelectionAnchorByPane = mutableMapOf<PaneId, String>()
 
     fun toggleSelection(paneId: PaneId, nodeId: String) {
         paneFlow(paneId).update { state ->
             val next = if (nodeId in state.selectedIds) {
                 state.selectedIds - nodeId
             } else {
+                lastSelectionAnchorByPane[paneId] = nodeId
                 state.selectedIds + nodeId
             }
             state.copy(selectedIds = next)
+        }
+    }
+
+    fun selectRange(paneId: PaneId, targetNodeId: String) {
+        _activePaneId.value = paneId
+        paneFlow(paneId).update { state ->
+            val orderedIds = if (state.viewMode == PaneViewMode.TREE) {
+                state.treeRows.filter { !it.isDriveRoot }.map { it.node.id }
+            } else {
+                state.files.map { it.id }
+            }
+            val anchorId = lastSelectionAnchorByPane[paneId]
+            val startIdx = anchorId?.let { orderedIds.indexOf(it) } ?: -1
+            val endIdx = orderedIds.indexOf(targetNodeId)
+            if (startIdx >= 0 && endIdx >= 0) {
+                val range = if (startIdx <= endIdx) startIdx..endIdx else endIdx..startIdx
+                val rangeIds = range.map { orderedIds[it] }.toSet()
+                state.copy(selectedIds = state.selectedIds + rangeIds)
+            } else {
+                lastSelectionAnchorByPane[paneId] = targetNodeId
+                state.copy(selectedIds = state.selectedIds + targetNodeId)
+            }
         }
     }
 
@@ -1456,6 +1632,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 _transferProgress.value = null
                 transferJob = null
                 clearSelection(sourcePane.id)
+                followArchiveRedirectIfNeeded(destPane.id)
                 refreshBoth()
                 when {
                     cancelled -> _events.tryEmit(UiEvent.Snackbar("$verb cancelled after $elapsed"))
@@ -1470,12 +1647,28 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun followArchiveRedirectIfNeeded(paneId: PaneId) {
+        val state = getPane(paneId)
+        val vp = repository.parseArchiveVirtualPath(state.currentPath) ?: return
+        val redirectedContainer = repository.consumeContainerRedirect(vp.first) ?: return
+        val nextPath = if (vp.second.isEmpty()) "$redirectedContainer!/" else "$redirectedContainer!/${vp.second}"
+        val nextLabel = File(redirectedContainer).name
+        paneFlow(paneId).update {
+            it.copy(
+                currentPath = nextPath,
+                breadcrumbs = buildBreadcrumbs(nextPath, it.currentUri, nextLabel, it.backend)
+            )
+        }
+        _events.tryEmit(UiEvent.Snackbar("Converted archive to writable $nextLabel"))
+    }
+
     fun createFolder(name: String) {
         val pane = getActivePane()
         viewModelScope.launch {
             repository.createFolder(pane, name, effectiveRootEnabled()).fold(
                 onSuccess = {
-                    refreshPane(pane.id)
+                    followArchiveRedirectIfNeeded(pane.id)
+                    refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Created folder \"$name\" in ${pane.currentLabel}"))
                 },
                 onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create folder", isError = true)) }
@@ -1488,10 +1681,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             repository.createTextFile(pane, name, effectiveRootEnabled()).fold(
                 onSuccess = {
-                    refreshPane(pane.id)
+                    followArchiveRedirectIfNeeded(pane.id)
+                    refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Created file \"$name\" in ${pane.currentLabel}"))
                 },
                 onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create file", isError = true)) }
+            )
+        }
+    }
+
+    fun createNewArchive(archiveName: String, format: ArchiveFormat) {
+        val pane = getActivePane()
+        viewModelScope.launch {
+            repository.createNewArchive(pane, archiveName, format, effectiveRootEnabled()).fold(
+                onSuccess = { createdName ->
+                    followArchiveRedirectIfNeeded(pane.id)
+                    refreshBoth()
+                    _events.tryEmit(UiEvent.Snackbar("Created archive \"$createdName\" in ${pane.currentLabel}"))
+                },
+                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create archive", isError = true)) }
             )
         }
     }
@@ -1503,6 +1711,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             repository.renameNode(node, newName, effectiveRootEnabled()).fold(
                 onSuccess = {
                     clearSelection(pane.id)
+                    followArchiveRedirectIfNeeded(pane.id)
                     refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Renamed to \"$newName\""))
                 },
@@ -1542,6 +1751,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 _transferProgress.value = null
                 transferJob = null
                 clearSelection(pane.id)
+                followArchiveRedirectIfNeeded(pane.id)
                 refreshBoth()
                 when {
                     cancelled -> _events.tryEmit(UiEvent.Snackbar("Delete cancelled after $elapsed"))
@@ -1917,29 +2127,30 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun openNodeViewer(pane: PaneState, node: FileNode) {
         viewModelScope.launch {
             if (node.isVirtualArchiveEntry && !node.isDirectory) {
-                val containerPath = node.archiveContainerPath ?: return@launch
-                val entryRel = node.archiveEntryPath ?: return@launch
-                val containerFile = File(containerPath)
-                if (!containerFile.exists()) {
-                    _events.tryEmit(UiEvent.Snackbar("Archive container not found", isError = true))
+                if (node.category == FileCategory.TEXT_CODE) {
+                    repository.readTextFile(node, effectiveRootEnabled()).fold(
+                        onSuccess = { content ->
+                            openTextEditorTab(
+                                node = node,
+                                content = content,
+                                isReadOnly = false
+                            )
+                        },
+                        onFailure = { err ->
+                            _events.tryEmit(UiEvent.Snackbar(err.message ?: "Cannot read archive entry", isError = true))
+                        }
+                    )
                     return@launch
                 }
-                val tempOut = File(getApplication<Application>().cacheDir, "pv_arch_preview_${System.currentTimeMillis()}").apply { mkdirs() }
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        com.example.data.archive.ArchiveEngine.extract(
-                            archiveFile = containerFile,
-                            destDir = tempOut,
-                            onlyEntries = setOf(entryRel)
-                        )
+                repository.materializeLocalCacheFile(node, effectiveRootEnabled()).fold(
+                    onSuccess = { extracted ->
+                        val tempNode = repository.fileNodeFromLocal(extracted).copy(isWritable = false)
+                        openNodeViewer(pane, tempNode)
+                    },
+                    onFailure = { err ->
+                        _events.tryEmit(UiEvent.Snackbar(err.message ?: "Cannot preview archive entry", isError = true))
                     }
-                    val extracted = File(tempOut, entryRel.replace('/', File.separatorChar))
-                    if (!extracted.exists()) error("Entry could not be extracted")
-                    val tempNode = repository.fileNodeFromLocal(extracted).copy(isWritable = false)
-                    openNodeViewer(pane, tempNode)
-                }.onFailure { err ->
-                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Cannot preview archive entry", isError = true))
-                }
+                )
                 return@launch
             }
             if (!node.isDirectory && AddonRepository.isAddonFileName(node.name)) {
@@ -1998,16 +2209,94 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
                 FileCategory.ARCHIVE -> {
-                    repository.inspectArchiveDetails(node, effectiveRootEnabled()).fold(
-                        onSuccess = { details ->
-                            _viewerTarget.value = ViewerTarget.ArchiveInspector(node, details.entries, details, "")
-                        },
-                        onFailure = { inspectProperties(node) }
+                    loadDirectory(
+                        paneId = pane.id,
+                        path = "${node.path}!/",
+                        uri = if (node.backend == BackendType.SAF) node.uri else pane.currentUri,
+                        label = node.name,
+                        backend = node.backend,
+                        safTreeUri = pane.safTreeUri
                     )
                 }
                 FileCategory.APK -> inspectPackageNode(node)
                 else -> inspectProperties(node)
             }
+        }
+    }
+
+    fun openNodeAs(paneId: PaneId, node: FileNode, mode: OpenAsMode) {
+        val pane = getPane(paneId)
+        if (node.isDirectory && mode != OpenAsMode.ARCHIVE) {
+            onItemClicked(paneId, node)
+            return
+        }
+        viewModelScope.launch {
+            when (mode) {
+                OpenAsMode.TEXT_CODE -> {
+                    repository.readTextFile(node, effectiveRootEnabled()).fold(
+                        onSuccess = { content ->
+                            openTextEditorTab(
+                                node = node,
+                                content = content,
+                                isReadOnly = !node.isWritable && !node.isVirtualArchiveEntry && !effectiveRootEnabled()
+                            )
+                        },
+                        onFailure = { err ->
+                            _events.tryEmit(UiEvent.Snackbar(err.message ?: "Cannot read as text", isError = true))
+                        }
+                    )
+                }
+                OpenAsMode.HEX -> openHexEditor(node)
+                OpenAsMode.ARCHIVE -> {
+                    val targetPath = if (node.isDirectory) node.path else "${node.path}!/"
+                    if (pane.viewMode == PaneViewMode.TREE) {
+                        paneFlow(paneId).update { it.copy(viewMode = PaneViewMode.LIST, isGridView = false) }
+                    }
+                    loadDirectory(
+                        paneId = paneId,
+                        path = targetPath,
+                        uri = node.uri ?: pane.currentUri,
+                        label = node.name,
+                        backend = node.backend,
+                        safTreeUri = pane.safTreeUri
+                    )
+                }
+                OpenAsMode.IMAGE -> _viewerTarget.value = ViewerTarget.ImageGallery(0, listOf(node))
+                OpenAsMode.VIDEO -> _viewerTarget.value = ViewerTarget.VideoPlayer(node, listOf(node), 0)
+                OpenAsMode.AUDIO -> playFromMusicLibrary(listOf(node), 0, false, node.name)
+                OpenAsMode.PDF -> _viewerTarget.value = ViewerTarget.PdfViewer(node)
+                OpenAsMode.APK_PACKAGE -> inspectPackageNode(node)
+                OpenAsMode.EXTERNAL -> openWithExternal(node)
+            }
+        }
+    }
+
+    fun openHexEditor(node: FileNode) {
+        if (node.isDirectory) {
+            _events.tryEmit(UiEvent.Snackbar("Select a file to open in the Hex Editor"))
+            return
+        }
+        val readOnly = !node.isWritable && !node.isVirtualArchiveEntry && !effectiveRootEnabled()
+        _viewerTarget.value = ViewerTarget.HexEditor(node = node, isReadOnly = readOnly)
+    }
+
+    suspend fun loadHexBytes(node: FileNode): Result<Pair<ByteArray, Boolean>> =
+        repository.readBinaryForHex(node, effectiveRootEnabled())
+
+    fun saveHexBytes(node: FileNode, bytes: ByteArray, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.writeBinaryBytes(node, bytes, effectiveRootEnabled()).fold(
+                onSuccess = {
+                    followArchiveRedirectIfNeeded(_activePaneId.value)
+                    refreshBoth()
+                    _events.tryEmit(UiEvent.Snackbar("Saved ${bytes.size} bytes to ${node.name}"))
+                    onComplete(true)
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Failed to save binary bytes", isError = true))
+                    onComplete(false)
+                }
+            )
         }
     }
 
@@ -2071,6 +2360,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                             if (it.id == node.id) it.copy(content = newContent, originalContent = newContent) else it
                         }
                     }
+                    followArchiveRedirectIfNeeded(_activePaneId.value)
                     _events.tryEmit(UiEvent.Snackbar("Saved ${node.name}"))
                     refreshBoth()
                 },
@@ -3180,9 +3470,14 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     // Touch-and-Hold Context Menu, Clipboard (Cut/Copy/Paste) & Opposite Info
     // -------------------------------------------------------------------------
 
-    fun openContextMenu(paneId: PaneId, node: FileNode) {
+    fun openContextMenu(paneId: PaneId, node: FileNode, anchorX: Int? = null, anchorY: Int? = null) {
         _activePaneId.value = paneId
-        _contextMenuTarget.value = paneId to node
+        _contextMenuTarget.value = ContextMenuRequest(
+            paneId = paneId,
+            node = node,
+            anchorX = anchorX,
+            anchorY = anchorY
+        )
     }
 
     fun dismissContextMenu() {
@@ -3226,6 +3521,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             } finally {
                 _transferProgress.value = null
                 transferJob = null
+                followArchiveRedirectIfNeeded(destPaneId)
                 refreshBoth()
                 if (!cancelled) {
                     _events.tryEmit(UiEvent.Snackbar("${if (move) "Moved" else "Pasted"} $successCount/${items.size} item(s)"))
@@ -3303,5 +3599,285 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setConfirmDelete(confirm: Boolean) {
         viewModelScope.launch { prefsRepo.setConfirmDelete(confirm) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Desktop Keyboard, Drag-Drop & Multi-Window Support
+    // -------------------------------------------------------------------------
+
+    fun importUrisIntoPane(paneId: PaneId, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _activePaneId.value = paneId
+        importUrisIntoActivePane(uris)
+    }
+
+    fun transferDraggedNodeToPane(sourcePaneName: String, nodeId: String, destPaneId: PaneId) {
+        val sourceId = runCatching { PaneId.valueOf(sourcePaneName) }.getOrNull() ?: return
+        if (sourceId == destPaneId) return
+        val sourcePane = getPane(sourceId)
+        val sourceList = if (sourcePane.viewMode == PaneViewMode.TREE) {
+            sourcePane.treeRows.filter { !it.isDriveRoot }.map { it.node }
+        } else {
+            sourcePane.files
+        }
+        val items = if (nodeId in sourcePane.selectedIds && sourcePane.selectedIds.size > 1) {
+            selectedNodes(sourceId)
+        } else {
+            listOfNotNull(sourceList.firstOrNull { it.id == nodeId })
+        }
+        if (items.isEmpty()) return
+        _clipboard.value = ClipboardState(paneId = sourceId, nodes = items, isCut = false)
+        pasteClipboardIntoPane(destPaneId)
+    }
+
+    fun openActiveOrSelectedInEditor() {
+        val pane = getActivePane()
+        val node = selectedNodes(pane.id).firstOrNull { !it.isDirectory }
+            ?: pane.files.firstOrNull { !it.isDirectory }
+            ?: return
+        when (node.category) {
+            FileCategory.TEXT_CODE -> openNodeViewer(pane, node)
+            FileCategory.BINARY -> openHexEditor(node)
+            FileCategory.AUDIO, FileCategory.VIDEO, FileCategory.IMAGE -> openMetadataEditor(node, false)
+            else -> openNodeViewer(pane, node)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Disk Map Analyzer, Advanced Search & Duplicate Finder/Fixer
+    // -------------------------------------------------------------------------
+
+    fun openDiskMap(
+        paneId: PaneId = _activePaneId.value,
+        overridePath: String? = null,
+        overrideUri: Uri? = null,
+        overrideLabel: String? = null
+    ) {
+        val pane = getPane(paneId)
+        val targetPath = overridePath ?: pane.currentPath
+        val targetUri = overrideUri ?: pane.currentUri
+        val targetLabel = overrideLabel ?: pane.currentLabel
+        _showDiskMap.value = true
+        diskMapJob?.cancel()
+        diskMapJob = viewModelScope.launch {
+            _diskMapLoading.value = true
+            _diskMapStatus.value = "Scanning $targetLabel…"
+            WorkspaceToolsEngine.analyzeDiskMap(
+                context = getApplication(),
+                repository = repository,
+                path = targetPath,
+                uri = targetUri,
+                backend = pane.backend,
+                label = targetLabel,
+                rootEnabled = effectiveRootEnabled(),
+                onProgress = { name, items, bytes ->
+                    _diskMapStatus.value = "Scanning $name ($items entries • ${FileClassifier.formatBytes(bytes)})"
+                }
+            ).fold(
+                onSuccess = { analysis ->
+                    _diskMapAnalysis.value = analysis
+                    _diskMapStatus.value = ""
+                },
+                onFailure = { err ->
+                    if (err !is CancellationException) {
+                        _events.tryEmit(UiEvent.Snackbar(err.message ?: "Disk Map failed", isError = true))
+                    }
+                }
+            )
+            _diskMapLoading.value = false
+        }
+    }
+
+    fun closeDiskMap() {
+        diskMapJob?.cancel()
+        _showDiskMap.value = false
+    }
+
+    fun openAdvancedSearch() {
+        _showAdvancedSearch.value = true
+    }
+
+    fun runAdvancedSearch(paneId: PaneId, criteria: AdvancedSearchCriteria) {
+        val pane = getPane(paneId)
+        advSearchJob?.cancel()
+        advSearchJob = viewModelScope.launch {
+            _advSearchRunning.value = true
+            _advSearchResults.value = emptyList()
+            _advSearchProgress.value = AdvancedSearchProgress(pane.currentLabel, 0, 0)
+            WorkspaceToolsEngine.advancedSearch(
+                context = getApplication(),
+                repository = repository,
+                rootPath = pane.currentPath,
+                rootUri = pane.currentUri,
+                backend = pane.backend,
+                criteria = criteria,
+                rootEnabled = effectiveRootEnabled(),
+                onProgress = { prog -> _advSearchProgress.value = prog }
+            ).fold(
+                onSuccess = { list ->
+                    _advSearchResults.value = list
+                },
+                onFailure = { err ->
+                    if (err !is CancellationException) {
+                        _events.tryEmit(UiEvent.Snackbar(err.message ?: "Search failed", isError = true))
+                    }
+                }
+            )
+            _advSearchRunning.value = false
+        }
+    }
+
+    fun cancelAdvancedSearch() {
+        advSearchJob?.cancel()
+        _advSearchRunning.value = false
+    }
+
+    fun closeAdvancedSearch() {
+        advSearchJob?.cancel()
+        _showAdvancedSearch.value = false
+    }
+
+    fun navigateAndSelectNode(paneId: PaneId, node: FileNode) {
+        val pane = getPane(paneId)
+        val vp = repository.parseArchiveVirtualPath(node.path)
+        val parentPath: String?
+        val parentLabel: String
+        if (vp != null) {
+            val parentSub = vp.second.substringBeforeLast('/', "")
+            parentPath = if (parentSub.isEmpty()) "${vp.first}!/" else "${vp.first}!/$parentSub"
+            parentLabel = parentSub.substringAfterLast('/').ifBlank { File(vp.first).name }
+        } else if (node.backend == BackendType.LOCAL || node.backend == BackendType.ROOT) {
+            parentPath = File(node.path).parent
+            parentLabel = parentPath?.substringAfterLast('/')?.ifBlank { "/" } ?: pane.currentLabel
+        } else {
+            parentPath = null
+            parentLabel = pane.currentLabel
+        }
+        if (parentPath != null) {
+            if (pane.viewMode == PaneViewMode.TREE) {
+                paneFlow(paneId).update { it.copy(viewMode = PaneViewMode.LIST, isGridView = false) }
+            }
+            loadDirectory(paneId, parentPath, node.uri ?: pane.currentUri, parentLabel, node.backend, pane.safTreeUri)
+        }
+        paneFlow(paneId).update { it.copy(selectedIds = setOf(node.id)) }
+        _showAdvancedSearch.value = false
+        _showDiskMap.value = false
+    }
+
+    fun openDuplicateFinder() {
+        _showDuplicateFinder.value = true
+    }
+
+    fun startDuplicateScan(paneId: PaneId, minSizeBytes: Long = 1L) {
+        val pane = getPane(paneId)
+        duplicateScanJob?.cancel()
+        duplicateScanJob = viewModelScope.launch {
+            _dupRunning.value = true
+            _dupReport.value = null
+            _dupSelectedPaths.value = emptySet()
+            _dupProgress.value = DuplicateProgress("Initializing…", pane.currentLabel, 0, 0, 0)
+            DuplicateFinderEngine.scanForDuplicates(
+                context = getApplication(),
+                repository = repository,
+                rootPath = pane.currentPath,
+                rootUri = pane.currentUri,
+                backend = pane.backend,
+                rootLabel = pane.currentLabel,
+                minSizeBytes = minSizeBytes,
+                includeHidden = preferences.value.showHiddenFiles,
+                onProgress = { prog -> _dupProgress.value = prog }
+            ).fold(
+                onSuccess = { report ->
+                    _dupReport.value = report
+                    if (report.groups.isNotEmpty()) {
+                        selectDuplicatePreset(DuplicateSelectionMode.KEEP_OLDEST)
+                    }
+                },
+                onFailure = { err ->
+                    if (err !is CancellationException) {
+                        _events.tryEmit(UiEvent.Snackbar(err.message ?: "Duplicate scan failed", isError = true))
+                    }
+                }
+            )
+            _dupRunning.value = false
+        }
+    }
+
+    fun cancelDuplicateScan() {
+        duplicateScanJob?.cancel()
+        _dupRunning.value = false
+    }
+
+    fun toggleDuplicatePath(path: String) {
+        _dupSelectedPaths.update { set ->
+            if (path in set) set - path else set + path
+        }
+    }
+
+    fun selectDuplicatePreset(mode: DuplicateSelectionMode) {
+        val report = _dupReport.value ?: return
+        if (mode == DuplicateSelectionMode.CLEAR) {
+            _dupSelectedPaths.value = emptySet()
+            return
+        }
+        val selected = buildSet {
+            report.groups.forEach { group ->
+                val sorted = when (mode) {
+                    DuplicateSelectionMode.KEEP_OLDEST -> group.files.sortedBy { it.lastModifiedMillis }
+                    DuplicateSelectionMode.KEEP_NEWEST -> group.files.sortedByDescending { it.lastModifiedMillis }
+                    DuplicateSelectionMode.KEEP_SHORTEST_PATH -> group.files.sortedBy { it.path.length }
+                    DuplicateSelectionMode.CLEAR -> group.files
+                }
+                sorted.drop(1).forEach { add(it.path) }
+            }
+        }
+        _dupSelectedPaths.value = selected
+    }
+
+    fun applyDuplicateFix(deletePermanently: Boolean) {
+        val report = _dupReport.value ?: return
+        val selectedPaths = _dupSelectedPaths.value
+        if (selectedPaths.isEmpty()) return
+        val nodesToFix = report.groups.flatMap { it.files }.filter { it.path in selectedPaths }
+        if (nodesToFix.isEmpty()) return
+
+        viewModelScope.launch {
+            _dupRunning.value = true
+            val quarantineDir = if (deletePermanently) null else File(repository.workspaceDir, "DuplicateQuarantine")
+            DuplicateFinderEngine.removeOrQuarantineDuplicates(
+                context = getApplication(),
+                repository = repository,
+                toRemove = nodesToFix,
+                quarantineDir = quarantineDir,
+                rootEnabled = effectiveRootEnabled()
+            ).fold(
+                onSuccess = { (count, reclaimed) ->
+                    val remainingGroups = report.groups.mapNotNull { g ->
+                        val remFiles = g.files.filterNot { it.path in selectedPaths }
+                        if (remFiles.size > 1) g.copy(files = remFiles) else null
+                    }
+                    _dupReport.value = report.copy(
+                        groups = remainingGroups,
+                        totalDuplicateFiles = remainingGroups.sumOf { it.files.size },
+                        totalWastedBytes = remainingGroups.sumOf { it.wastedBytes }
+                    )
+                    _dupSelectedPaths.value = emptySet()
+                    refreshBoth()
+                    val action = if (deletePermanently) "Deleted" else "Quarantined"
+                    _events.tryEmit(
+                        UiEvent.Snackbar("$action $count duplicate(s), reclaimed ${FileClassifier.formatBytes(reclaimed)}")
+                    )
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Failed to remove duplicates", isError = true))
+                }
+            )
+            _dupRunning.value = false
+        }
+    }
+
+    fun closeDuplicateFinder() {
+        duplicateScanJob?.cancel()
+        _showDuplicateFinder.value = false
     }
 }

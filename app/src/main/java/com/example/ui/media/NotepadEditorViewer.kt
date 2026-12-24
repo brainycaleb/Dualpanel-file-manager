@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -70,8 +71,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -151,6 +164,7 @@ fun TextCodeEditorViewer(
     val listState = rememberLazyListState()
     val editorScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val rootFocusRequester = remember { FocusRequester() }
     val mono = LocalPaneVaultStyle.current.monoFontFamily
     val darkSurface = isSystemInDarkTheme() ||
         MaterialTheme.colorScheme.background.red < 0.35f
@@ -235,12 +249,67 @@ fun TextCodeEditorViewer(
         }
     }
 
+    LaunchedEffect(Unit) {
+        runCatching { rootFocusRequester.requestFocus() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val ctrl = event.isCtrlPressed || event.isMetaPressed
+                when {
+                    event.key == Key.Escape -> {
+                        when {
+                            showGoToLineDialog -> showGoToLineDialog = false
+                            showFindBar -> showFindBar = false
+                            else -> onClose()
+                        }
+                        true
+                    }
+                    ctrl && event.key == Key.S -> {
+                        if (!currentTab.isReadOnly && currentTab.isDirty) {
+                            onSave(currentTab.node, text)
+                        }
+                        true
+                    }
+                    ctrl && (event.key == Key.F || event.key == Key.H) -> {
+                        showFindBar = true
+                        true
+                    }
+                    ctrl && event.key == Key.G -> {
+                        showGoToLineDialog = true
+                        true
+                    }
+                    ctrl && event.key == Key.Z && !event.isShiftPressed -> {
+                        if (!currentTab.isReadOnly) performUndo()
+                        true
+                    }
+                    ctrl && (event.key == Key.Y || (event.key == Key.Z && event.isShiftPressed)) -> {
+                        if (!currentTab.isReadOnly) performRedo()
+                        true
+                    }
+                    ctrl && (event.key == Key.Equals || event.key == Key.NumPadAdd) -> {
+                        editorFontSizeSp = (editorFontSizeSp + 1.5f).coerceIn(9f, 30f)
+                        true
+                    }
+                    ctrl && (event.key == Key.Minus || event.key == Key.NumPadSubtract) -> {
+                        editorFontSizeSp = (editorFontSizeSp - 1.5f).coerceIn(9f, 30f)
+                        true
+                    }
+                    event.key == Key.F3 && findQuery.isNotBlank() && matches.isNotEmpty() -> {
+                        jumpToMatch(if (event.isShiftPressed) currentMatchIndex - 1 else currentMatchIndex + 1)
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         // Primary Toolbar
         Row(
@@ -386,6 +455,7 @@ fun TextCodeEditorViewer(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
+                            .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onSelectTab(tab.id) }
                     ) {
                         Row(

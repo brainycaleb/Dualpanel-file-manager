@@ -998,6 +998,8 @@ fun FilePropertiesSheet(
     info: FilePropertiesInfo,
     rootEnabled: Boolean,
     onApplyChmod: (String) -> Unit,
+    onOpenHexEditor: (com.example.data.FileNode) -> Unit = {},
+    onOpenAsArchive: (com.example.data.FileNode) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var chmodInput by remember { mutableStateOf("644") }
@@ -1015,6 +1017,33 @@ fun FilePropertiesSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(info.node.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(info.node.mimeType, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (info.magicDescription.isNotBlank()) {
+                        Text(
+                            info.magicDescription,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            if (!info.node.isDirectory) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onDismiss(); onOpenHexEditor(info.node) },
+                        modifier = Modifier.weight(1f).testTag("props_hex_btn")
+                    ) {
+                        Text("Edit in Hex", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onDismiss(); onOpenAsArchive(info.node) },
+                        modifier = Modifier.weight(1f).testTag("props_archive_btn")
+                    ) {
+                        Text("Browse Archive", maxLines = 1)
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
@@ -1030,11 +1059,58 @@ fun FilePropertiesSheet(
                     "${FileClassifier.formatBytes(info.node.sizeBytes)} (${info.node.sizeBytes} bytes)"
                 }
             )
+            if (info.node.isDirectory && (info.folderCount != null || info.fileCount != null)) {
+                PropertyRow(
+                    "Contents",
+                    "${info.fileCount ?: 0} files • ${info.folderCount ?: 0} subfolders"
+                )
+            }
+            if (!info.largestItemName.isNullOrBlank() && info.largestItemBytes != null) {
+                PropertyRow(
+                    "Largest Entry",
+                    "${info.largestItemName} (${FileClassifier.formatBytes(info.largestItemBytes)})"
+                )
+            }
             PropertyRow("Modified", FileClassifier.formatDateFull(info.node.lastModifiedMillis))
             PropertyRow("Permissions", "${info.node.permissions}  •  owner: ${info.node.owner.ifBlank { "—" }}")
             PropertyRow("Backend", info.node.backend.name)
+            if (info.crc32.isNotBlank() && info.crc32 != "—") {
+                PropertyRow("CRC-32", info.crc32)
+            }
             PropertyRow("MD5", info.md5)
+            if (info.sha1.isNotBlank() && info.sha1 != "—") {
+                PropertyRow("SHA-1", info.sha1)
+            }
             PropertyRow("SHA-256", info.sha256)
+
+            if (info.categoryBreakdown.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Category Breakdown", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        info.categoryBreakdown.entries
+                            .sortedByDescending { it.value.second }
+                            .take(6)
+                            .forEach { (cat, pair) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(cat.name, style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "${pair.first} files • ${FileClassifier.formatBytes(pair.second)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily)
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
 
             if (rootEnabled && info.node.backend != BackendType.SAF) {
                 Spacer(modifier = Modifier.height(10.dp))

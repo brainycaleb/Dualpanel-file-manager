@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -109,8 +110,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -269,6 +277,7 @@ fun EnhancedVideoPlayerViewer(
     val context = LocalContext.current
     val activity = remember(context) { context.findHostActivity() }
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val playerFocusRequester = remember { FocusRequester() }
     val mono = LocalPaneVaultStyle.current.monoFontFamily
 
     val initialList = remember(node, playlist) {
@@ -680,10 +689,131 @@ fun EnhancedVideoPlayerViewer(
     val isFavorite = current.id in favoriteIds
     val safeDuration = durationMs.coerceAtLeast(1L)
 
+    LaunchedEffect(Unit) {
+        runCatching { playerFocusRequester.requestFocus() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF04060A))
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.key == Key.Escape) {
+                    when {
+                        showTracksSheet -> showTracksSheet = false
+                        showQueueSheet -> showQueueSheet = false
+                        showSpeedSheet -> showSpeedSheet = false
+                        showAddToPlaylistSheet -> showAddToPlaylistSheet = false
+                        showSubtitleControls -> showSubtitleControls = false
+                        showTrimPanel -> showTrimPanel = false
+                        else -> onClose()
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (showTracksSheet || showQueueSheet || showSpeedSheet || showAddToPlaylistSheet) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.Spacebar, Key.K -> {
+                        val willPlay = !exoPlayer.isPlaying
+                        if (willPlay) exoPlayer.play() else exoPlayer.pause()
+                        doubleTapHint = if (willPlay) "Play" else "Pause"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.DirectionLeft -> {
+                        val next = (exoPlayer.currentPosition - 5_000L).coerceAtLeast(0L)
+                        exoPlayer.seekTo(next)
+                        positionMs = next
+                        doubleTapHint = "−5s"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        val next = (exoPlayer.currentPosition + 5_000L).coerceAtMost(safeDuration)
+                        exoPlayer.seekTo(next)
+                        positionMs = next
+                        doubleTapHint = "+5s"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.J -> {
+                        val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                        exoPlayer.seekTo(next)
+                        positionMs = next
+                        doubleTapHint = "−10s"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.L -> {
+                        val next = (exoPlayer.currentPosition + 10_000L).coerceAtMost(safeDuration)
+                        exoPlayer.seekTo(next)
+                        positionMs = next
+                        doubleTapHint = "+10s"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val step = (maxVol / 15).coerceAtLeast(1)
+                        val nextVol = (curVol + step).coerceIn(0, maxVol)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                        volumeLevel = nextVol.toFloat() / maxVol
+                        meterHideToken++
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val step = (maxVol / 15).coerceAtLeast(1)
+                        val nextVol = (curVol - step).coerceIn(0, maxVol)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                        volumeLevel = nextVol.toFloat() / maxVol
+                        meterHideToken++
+                        true
+                    }
+                    Key.M -> {
+                        val nextMuted = !isMuted
+                        isMuted = nextMuted
+                        exoPlayer.volume = if (nextMuted) 0f else 1f
+                        doubleTapHint = if (nextMuted) "Muted" else "Unmuted"
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.F -> {
+                        val entries = VideoAspectMode.entries
+                        aspectMode = entries[(aspectMode.ordinal + 1) % entries.size]
+                        doubleTapHint = aspectMode.label
+                        doubleTapToken++
+                        bumpHud()
+                        true
+                    }
+                    Key.S -> {
+                        showTracksSheet = !showTracksSheet
+                        bumpHud()
+                        true
+                    }
+                    Key.N -> {
+                        skipNext()
+                        true
+                    }
+                    Key.P -> {
+                        skipPrev()
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         // Video Surface + Modern Gesture Layer
         BoxWithConstraints(

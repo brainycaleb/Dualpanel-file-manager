@@ -36,17 +36,26 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FilterNone
+import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -61,6 +70,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -78,6 +89,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -98,6 +118,7 @@ import com.example.data.FileCategory
 import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.LayoutMode
+import com.example.data.OpenAsMode
 import com.example.data.PaneId
 import com.example.data.RootAvailability
 import com.example.data.ThemeMode
@@ -108,12 +129,18 @@ import com.example.data.theme.CustomThemeSpec
 import com.example.ui.components.AddonInputDialog
 import com.example.ui.components.AddonManagerOverlay
 import com.example.ui.components.AddonResultDialog
+import com.example.ui.components.AdvancedSearchSheet
 import com.example.ui.components.AppManagerSheet
 import com.example.ui.components.ArchiveIntegrityReportDialog
 import com.example.ui.components.ArchiveRepairReportDialog
 import com.example.ui.components.ArchiveStudioSheet
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.CreateArchiveStudioDialog
+import com.example.ui.components.CreateItemDialog
+import com.example.ui.components.CreateItemKind
+import com.example.ui.components.DesktopShortcutsDialog
+import com.example.ui.components.DiskMapSheet
+import com.example.ui.components.DuplicateFinderSheet
 import com.example.ui.components.FilePropertiesSheet
 import com.example.ui.components.ItemContextMenuSheet
 import com.example.ui.components.MetadataEditorSheet
@@ -126,9 +153,11 @@ import com.example.ui.components.ThemeStudioOverlay
 import com.example.ui.components.TransferActionBar
 import com.example.ui.components.TransferProgressDialog
 import com.example.ui.components.Windows11SettingsOverlay
+import com.example.ui.components.desktopSplitResizeCursor
 import com.example.ui.media.AddToPlaylistSheet
 import com.example.ui.media.EnhancedAudioPlayerViewer
 import com.example.ui.media.EnhancedVideoPlayerViewer
+import com.example.ui.media.HexEditorViewer
 import com.example.ui.media.ImageGalleryViewer
 import com.example.ui.media.MusicLibraryOverlay
 import com.example.ui.media.PdfDocumentViewer
@@ -142,7 +171,7 @@ import com.example.viewmodel.UiEvent
 import kotlinx.coroutines.delay
 
 private enum class ActiveDialog {
-    NONE, NEW_FOLDER, NEW_FILE, RENAME, DELETE, ZIP_NAME
+    NONE, NEW_FOLDER, NEW_FILE, CREATE_UNIFIED, RENAME, DELETE, ZIP_NAME
 }
 
 @Composable
@@ -191,6 +220,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val appsLoading by viewModel.appsLoading.collectAsStateWithLifecycle()
     val inspectingPackage by viewModel.inspectingPackage.collectAsStateWithLifecycle()
     val contextMenuTarget by viewModel.contextMenuTarget.collectAsStateWithLifecycle()
+    val showDiskMap by viewModel.showDiskMap.collectAsStateWithLifecycle()
+    val diskMapLoading by viewModel.diskMapLoading.collectAsStateWithLifecycle()
+    val diskMapAnalysis by viewModel.diskMapAnalysis.collectAsStateWithLifecycle()
+    val diskMapStatus by viewModel.diskMapStatus.collectAsStateWithLifecycle()
+    val showAdvancedSearch by viewModel.showAdvancedSearch.collectAsStateWithLifecycle()
+    val advSearchRunning by viewModel.advSearchRunning.collectAsStateWithLifecycle()
+    val advSearchProgress by viewModel.advSearchProgress.collectAsStateWithLifecycle()
+    val advSearchResults by viewModel.advSearchResults.collectAsStateWithLifecycle()
+    val showDuplicateFinder by viewModel.showDuplicateFinder.collectAsStateWithLifecycle()
+    val dupRunning by viewModel.dupRunning.collectAsStateWithLifecycle()
+    val dupProgress by viewModel.dupProgress.collectAsStateWithLifecycle()
+    val dupReport by viewModel.dupReport.collectAsStateWithLifecycle()
+    val dupSelectedPaths by viewModel.dupSelectedPaths.collectAsStateWithLifecycle()
     val clipboard by viewModel.clipboard.collectAsStateWithLifecycle()
     val editorTabs by viewModel.editorTabs.collectAsStateWithLifecycle()
     val activeEditorTabId by viewModel.activeEditorTabId.collectAsStateWithLifecycle()
@@ -211,10 +253,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
     var activeDialog by remember { mutableStateOf(ActiveDialog.NONE) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showShortcutsDialog by remember { mutableStateOf(false) }
     var storageSheetPane by remember { mutableStateOf<PaneId?>(null) }
     var sortSheetPane by remember { mutableStateOf<PaneId?>(null) }
     var showAddPlaylistNode by remember { mutableStateOf<FileNode?>(null) }
 
+    val primaryAbi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "x86_64" } }
     var ramLabel by remember { mutableStateOf("") }
     var storageLabel by remember { mutableStateOf("") }
     LaunchedEffect(preferences.showFuturisticHud) {
@@ -377,10 +421,145 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         } else null
     }
 
+    val isTypingInSearch = leftPane.isSearchVisible || rightPane.isSearchVisible
+    val isWorkspaceInteractive = viewerTarget == null &&
+        !showMusicLibrary &&
+        !showVideoLibrary &&
+        !showThemeStudio &&
+        !showAddonManager &&
+        !showSettingsSheet &&
+        !showAppManager &&
+        !showDiskMap &&
+        !showAdvancedSearch &&
+        !showDuplicateFinder &&
+        contextMenuTarget == null &&
+        inspectingPackage == null &&
+        activeDialog == ActiveDialog.NONE
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (showShortcutsDialog) {
+                    if (keyEvent.key == Key.Escape) {
+                        showShortcutsDialog = false
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+                if (!isWorkspaceInteractive) return@onPreviewKeyEvent false
+                val ctrl = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                val alt = keyEvent.isAltPressed
+                when {
+                    keyEvent.key == Key.F1 || (ctrl && keyEvent.key == Key.K) -> {
+                        showShortcutsDialog = true
+                        true
+                    }
+                    keyEvent.key == Key.F2 -> {
+                        if (viewModel.selectedNodes(activePaneId).isNotEmpty()) activeDialog = ActiveDialog.RENAME
+                        true
+                    }
+                    keyEvent.key == Key.F3 -> {
+                        viewModel.inspectSelectedProperties()
+                        true
+                    }
+                    keyEvent.key == Key.F4 -> {
+                        viewModel.openActiveOrSelectedInEditor()
+                        true
+                    }
+                    keyEvent.key == Key.F5 || (ctrl && keyEvent.key == Key.R) -> {
+                        viewModel.refreshBoth()
+                        true
+                    }
+                    keyEvent.key == Key.F6 -> {
+                        viewModel.setActivePane(activePaneId.opposite())
+                        true
+                    }
+                    alt && keyEvent.key == Key.One -> {
+                        viewModel.setActivePane(PaneId.LEFT)
+                        true
+                    }
+                    alt && keyEvent.key == Key.Two -> {
+                        viewModel.setActivePane(PaneId.RIGHT)
+                        true
+                    }
+                    keyEvent.key == Key.F7 -> {
+                        activeDialog = ActiveDialog.NEW_FOLDER
+                        true
+                    }
+                    keyEvent.key == Key.F9 -> {
+                        viewModel.cycleLayoutMode()
+                        true
+                    }
+                    keyEvent.key == Key.F10 -> {
+                        showSettingsSheet = true
+                        true
+                    }
+                    keyEvent.key == Key.F11 -> {
+                        viewModel.setHideBottomActionBar(!preferences.hideBottomActionBar)
+                        true
+                    }
+                    alt && keyEvent.key == Key.DirectionUp -> {
+                        viewModel.navigateUp(activePaneId)
+                        true
+                    }
+                    ctrl && keyEvent.key == Key.F -> {
+                        viewModel.toggleSearch(activePaneId)
+                        true
+                    }
+                    ctrl && keyEvent.key == Key.N -> {
+                        activeDialog = ActiveDialog.NEW_FILE
+                        true
+                    }
+                    !isTypingInSearch && ctrl && keyEvent.key == Key.A -> {
+                        viewModel.selectAll(activePaneId)
+                        true
+                    }
+                    !isTypingInSearch && ctrl && keyEvent.key == Key.C -> {
+                        val sel = viewModel.selectedNodes(activePaneId)
+                        if (sel.isNotEmpty()) viewModel.setClipboard(activePaneId, sel, isCut = false)
+                        sel.isNotEmpty()
+                    }
+                    !isTypingInSearch && ctrl && keyEvent.key == Key.X -> {
+                        val sel = viewModel.selectedNodes(activePaneId)
+                        if (sel.isNotEmpty()) viewModel.setClipboard(activePaneId, sel, isCut = true)
+                        sel.isNotEmpty()
+                    }
+                    !isTypingInSearch && ctrl && keyEvent.key == Key.V -> {
+                        if (clipboard != null) {
+                            viewModel.pasteClipboardIntoPane(activePaneId)
+                            true
+                        } else false
+                    }
+                    !isTypingInSearch && (keyEvent.key == Key.Delete || keyEvent.key == Key.F8) -> {
+                        if (viewModel.selectedNodes(activePaneId).isNotEmpty()) {
+                            if (preferences.confirmDelete) activeDialog = ActiveDialog.DELETE
+                            else viewModel.deleteSelected()
+                            true
+                        } else false
+                    }
+                    !isTypingInSearch && keyEvent.key == Key.Backspace -> {
+                        viewModel.navigateUp(activePaneId)
+                        true
+                    }
+                    keyEvent.key == Key.Escape -> {
+                        when {
+                            activePane.selectedIds.isNotEmpty() -> {
+                                viewModel.clearSelection(activePaneId)
+                                true
+                            }
+                            activePane.isSearchVisible -> {
+                                viewModel.toggleSearch(activePaneId)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    else -> false
+                }
+            }
     ) {
         // Optional full-screen wallpaper background with live blur & dim scrim
         if (wallpaperModel != null) {
@@ -500,6 +679,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             )
                         }
                         IconButton(
+                            onClick = { showShortcutsDialog = true },
+                            modifier = Modifier.testTag("top_shortcuts_btn")
+                        ) {
+                            Icon(Icons.Rounded.Keyboard, contentDescription = "Desktop Shortcuts (F1)", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
                             onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
                             modifier = Modifier.testTag("top_theme_btn")
                         ) {
@@ -550,7 +735,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     !showVideoLibrary &&
                     !showSettingsSheet &&
                     !showThemeStudio &&
-                    !showAddonManager
+                    !showAddonManager &&
+                    !showDiskMap &&
+                    !showAdvancedSearch &&
+                    !showDuplicateFinder
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(
@@ -579,6 +767,31 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             )
                         }
                         HudActionPill(
+                            icon = Icons.Rounded.AddCircleOutline,
+                            label = "Create",
+                            highlighted = true,
+                            onClick = { activeDialog = ActiveDialog.CREATE_UNIFIED },
+                            tag = "hud_create_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.PieChart,
+                            label = "Disk Map",
+                            onClick = { viewModel.openDiskMap(activePaneId) },
+                            tag = "hud_diskmap_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.ManageSearch,
+                            label = "Search+",
+                            onClick = { viewModel.openAdvancedSearch() },
+                            tag = "hud_advsearch_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.FilterNone,
+                            label = "Duplicates",
+                            onClick = { viewModel.openDuplicateFinder() },
+                            tag = "hud_duplicates_chip"
+                        )
+                        HudActionPill(
                             icon = Icons.Rounded.LibraryMusic,
                             label = "Music (${musicTracks.size})",
                             onClick = { viewModel.openMusicLibrary() },
@@ -606,6 +819,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tag = "hud_paste_chip"
                             )
                         }
+                        HudMetricChip(
+                            icon = Icons.Rounded.DeveloperBoard,
+                            label = "ABI $primaryAbi"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.Keyboard,
+                            label = "Keys (F1)",
+                            onClick = { showShortcutsDialog = true },
+                            tag = "hud_keys_chip"
+                        )
                         HudActionPill(
                             icon = Icons.Rounded.DashboardCustomize,
                             label = if (preferences.hideBottomActionBar) "Show Bar" else "Minimal UI",
@@ -616,253 +839,375 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 }
             }
 
-            // Dual-Pane Workspace Container with live draggable split handle
+            // Dual-Pane Workspace Container with optional wide-screen Desktop NavigationRail & resize cursor handles
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 val density = LocalDensity.current
-                val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val isDesktopWide = maxWidth >= 840.dp
+                val railReserveDp = if (isDesktopWide) 76.dp else 0.dp
+                val workspaceMaxWidth = (maxWidth - railReserveDp - 12.dp).coerceAtLeast(100.dp)
+                val totalWidthPx = with(density) { workspaceMaxWidth.toPx() }.coerceAtLeast(1f)
                 val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 var liveRatio by remember(preferences.splitRatio) { mutableFloatStateOf(preferences.splitRatio) }
-                val isCompactSideBySide = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL && maxWidth < 520.dp
+                val isCompactSideBySide = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL && workspaceMaxWidth < 520.dp
 
-                when (preferences.layoutMode) {
-                    LayoutMode.SINGLE_EXPANDED -> {
-                        val paneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
-                        PaneView(
-                            state = paneState,
-                            isActive = true,
-                            isCompactSideBySide = false,
-                            onActivate = { viewModel.setActivePane(paneState.id) },
-                            onNavigateUp = { viewModel.navigateUp(paneState.id) },
-                            onBreadcrumbClick = { path, uri ->
-                                viewModel.loadDirectory(
-                                    paneState.id,
-                                    path,
-                                    uri,
-                                    path.substringAfterLast('/').ifBlank { "/" },
-                                    paneState.backend,
-                                    paneState.safTreeUri
-                                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (isDesktopWide) {
+                        NavigationRail(
+                            containerColor = if (visualStyle.isGlassEnabled) {
+                                MaterialTheme.colorScheme.surface.copy(alpha = visualStyle.chromeAlpha)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            onOpenStorageSheet = { storageSheetPane = paneState.id },
-                            onOpenSortSheet = { sortSheetPane = paneState.id },
-                            onToggleSearch = { viewModel.toggleSearch(paneState.id) },
-                            onSearchQueryChange = { viewModel.updateSearchQuery(paneState.id, it) },
-                            onToggleGridView = { viewModel.toggleGridView(paneState.id) },
-                            onCollapseAll = { viewModel.collapseAllInPane(paneState.id) },
-                            onTreeRowClick = { viewModel.onTreeRowClicked(paneState.id, it) },
-                            onTreeRowLongClick = { viewModel.onTreeRowLongClicked(paneState.id, it) },
-                            onItemClick = { viewModel.onItemClicked(paneState.id, it) },
-                            onItemLongClick = { viewModel.onItemLongPressed(paneState.id, it) },
-                            onToggleSelect = { viewModel.toggleSelection(paneState.id, it) },
-                            onPlayFolder = { viewModel.playFolderAudio(paneState.id) },
-                            showPathBar = preferences.showPathBar,
-                            showPaneFooter = preferences.showPaneFooter,
-                            onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    LayoutMode.SPLIT_VERTICAL -> {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            PaneView(
-                                state = leftPane,
-                                isActive = activePaneId == PaneId.LEFT,
-                                isCompactSideBySide = isCompactSideBySide,
-                                onActivate = { viewModel.setActivePane(PaneId.LEFT) },
-                                onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
-                                onBreadcrumbClick = { path, uri ->
-                                    viewModel.loadDirectory(
-                                        PaneId.LEFT,
-                                        path,
-                                        uri,
-                                        path.substringAfterLast('/').ifBlank { "/" },
-                                        leftPane.backend,
-                                        leftPane.safTreeUri
-                                    )
-                                },
-                                onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
-                                onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
-                                onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
-                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
-                                onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
-                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
-                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
-                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
-                                onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
-                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
-                                onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
-                                onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
-                                showPathBar = preferences.showPathBar,
-                                showPaneFooter = preferences.showPaneFooter,
-                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
-                                modifier = Modifier
-                                    .weight(liveRatio)
-                                    .fillMaxHeight()
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { storageSheetPane = activePaneId },
+                                icon = { Icon(Icons.Rounded.FolderSpecial, contentDescription = "Drives & OTG") },
+                                label = { Text("Drives", maxLines = 1) }
                             )
-
-                            // Draggable Split Divider
-                            Box(
-                                modifier = Modifier
-                                    .width(10.dp)
-                                    .fillMaxHeight()
-                                    .pointerInput(totalWidthPx) {
-                                        detectDragGestures(
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                liveRatio = (liveRatio + dragAmount.x / totalWidthPx).coerceIn(0.32f, 0.68f)
-                                            },
-                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(44.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(MaterialTheme.colorScheme.outline)
-                                )
-                            }
-
-                            PaneView(
-                                state = rightPane,
-                                isActive = activePaneId == PaneId.RIGHT,
-                                isCompactSideBySide = isCompactSideBySide,
-                                onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
-                                onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
-                                onBreadcrumbClick = { path, uri ->
-                                    viewModel.loadDirectory(
-                                        PaneId.RIGHT,
-                                        path,
-                                        uri,
-                                        path.substringAfterLast('/').ifBlank { "/" },
-                                        rightPane.backend,
-                                        rightPane.safTreeUri
-                                    )
-                                },
-                                onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
-                                onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
-                                onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
-                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
-                                onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
-                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
-                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
-                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
-                                onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
-                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
-                                onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
-                                onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
-                                showPathBar = preferences.showPathBar,
-                                showPaneFooter = preferences.showPaneFooter,
-                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
-                                modifier = Modifier
-                                    .weight(1f - liveRatio)
-                                    .fillMaxHeight()
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openMusicLibrary() },
+                                icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music") },
+                                label = { Text("Music", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openVideoLibrary() },
+                                icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
+                                label = { Text("Videos", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openAppManager() },
+                                icon = { Icon(Icons.Rounded.Android, contentDescription = "Apps") },
+                                label = { Text("Apps", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openAddonManager() },
+                                icon = { Icon(Icons.Rounded.Extension, contentDescription = "Add-ons") },
+                                label = { Text("Add-ons", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openDiskMap(activePaneId) },
+                                icon = { Icon(Icons.Rounded.PieChart, contentDescription = "Disk Map") },
+                                label = { Text("Disk Map", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openAdvancedSearch() },
+                                icon = { Icon(Icons.Rounded.ManageSearch, contentDescription = "Adv Search") },
+                                label = { Text("Search", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openDuplicateFinder() },
+                                icon = { Icon(Icons.Rounded.FilterNone, contentDescription = "Duplicates") },
+                                label = { Text("Dupes", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { viewModel.openThemeStudio() },
+                                icon = { Icon(Icons.Rounded.Palette, contentDescription = "Themes") },
+                                label = { Text("Themes", maxLines = 1) }
+                            )
+                            Spacer(Modifier.weight(1f))
+                            NavigationRailItem(
+                                selected = showShortcutsDialog,
+                                onClick = { showShortcutsDialog = true },
+                                icon = { Icon(Icons.Rounded.Keyboard, contentDescription = "Shortcuts") },
+                                label = { Text("Keys", maxLines = 1) }
+                            )
+                            NavigationRailItem(
+                                selected = showSettingsSheet,
+                                onClick = { showSettingsSheet = true },
+                                icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
+                                label = { Text("Settings", maxLines = 1) }
                             )
                         }
                     }
-                    LayoutMode.SPLIT_HORIZONTAL -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            PaneView(
-                                state = leftPane,
-                                isActive = activePaneId == PaneId.LEFT,
-                                isCompactSideBySide = false,
-                                onActivate = { viewModel.setActivePane(PaneId.LEFT) },
-                                onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
-                                onBreadcrumbClick = { path, uri ->
-                                    viewModel.loadDirectory(
-                                        PaneId.LEFT,
-                                        path,
-                                        uri,
-                                        path.substringAfterLast('/').ifBlank { "/" },
-                                        leftPane.backend,
-                                        leftPane.safTreeUri
-                                    )
-                                },
-                                onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
-                                onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
-                                onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
-                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
-                                onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
-                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
-                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
-                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
-                                onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
-                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
-                                onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
-                                onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
-                                showPathBar = preferences.showPathBar,
-                                showPaneFooter = preferences.showPaneFooter,
-                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
-                                modifier = Modifier
-                                    .weight(liveRatio)
-                                    .fillMaxWidth()
-                            )
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                                    .pointerInput(totalHeightPx) {
-                                        detectDragGestures(
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                liveRatio = (liveRatio + dragAmount.y / totalHeightPx).coerceIn(0.32f, 0.68f)
-                                            },
-                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    ) {
+                        when (preferences.layoutMode) {
+                            LayoutMode.SINGLE_EXPANDED -> {
+                                val paneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
+                                PaneView(
+                                    state = paneState,
+                                    isActive = true,
+                                    isCompactSideBySide = false,
+                                    onActivate = { viewModel.setActivePane(paneState.id) },
+                                    onNavigateUp = { viewModel.navigateUp(paneState.id) },
+                                    onBreadcrumbClick = { path, uri ->
+                                        val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                        viewModel.loadDirectory(
+                                            paneState.id,
+                                            path,
+                                            uri,
+                                            segLabel,
+                                            paneState.backend,
+                                            paneState.safTreeUri
                                         )
                                     },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(44.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(MaterialTheme.colorScheme.outline)
+                                    onOpenStorageSheet = { storageSheetPane = paneState.id },
+                                    onOpenSortSheet = { sortSheetPane = paneState.id },
+                                    onToggleSearch = { viewModel.toggleSearch(paneState.id) },
+                                    onSearchQueryChange = { viewModel.updateSearchQuery(paneState.id, it) },
+                                    onToggleGridView = { viewModel.toggleGridView(paneState.id) },
+                                    onCollapseAll = { viewModel.collapseAllInPane(paneState.id) },
+                                    onTreeRowClick = { viewModel.onTreeRowClicked(paneState.id, it) },
+                                    onTreeRowLongClick = { viewModel.onTreeRowLongClicked(paneState.id, it) },
+                                    onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(paneState.id, r, ax, ay) },
+                                    onItemClick = { viewModel.onItemClicked(paneState.id, it) },
+                                    onItemLongClick = { viewModel.onItemLongPressed(paneState.id, it) },
+                                    onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(paneState.id, n, ax, ay) },
+                                    onToggleSelect = { viewModel.toggleSelection(paneState.id, it) },
+                                    onRangeSelect = { viewModel.selectRange(paneState.id, it) },
+                                    onDropExternalUris = { uris -> viewModel.importUrisIntoPane(paneState.id, uris) },
+                                    onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, paneState.id) },
+                                    onPlayFolder = { viewModel.playFolderAudio(paneState.id) },
+                                    showPathBar = preferences.showPathBar,
+                                    showPaneFooter = preferences.showPaneFooter,
+                                    onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
-
-                            PaneView(
-                                state = rightPane,
-                                isActive = activePaneId == PaneId.RIGHT,
-                                isCompactSideBySide = false,
-                                onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
-                                onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
-                                onBreadcrumbClick = { path, uri ->
-                                    viewModel.loadDirectory(
-                                        PaneId.RIGHT,
-                                        path,
-                                        uri,
-                                        path.substringAfterLast('/').ifBlank { "/" },
-                                        rightPane.backend,
-                                        rightPane.safTreeUri
+                            LayoutMode.SPLIT_VERTICAL -> {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    PaneView(
+                                        state = leftPane,
+                                        isActive = activePaneId == PaneId.LEFT,
+                                        isCompactSideBySide = isCompactSideBySide,
+                                        onActivate = { viewModel.setActivePane(PaneId.LEFT) },
+                                        onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                        onBreadcrumbClick = { path, uri ->
+                                            val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                            viewModel.loadDirectory(
+                                                PaneId.LEFT,
+                                                path,
+                                                uri,
+                                                segLabel,
+                                                leftPane.backend,
+                                                leftPane.safTreeUri
+                                            )
+                                        },
+                                        onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
+                                        onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
+                                        onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
+                                        onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
+                                        onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
+                                        onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
+                                        onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
+                                        onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
+                                        onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(PaneId.LEFT, r, ax, ay) },
+                                        onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
+                                        onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
+                                        onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(PaneId.LEFT, n, ax, ay) },
+                                        onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
+                                        onRangeSelect = { viewModel.selectRange(PaneId.LEFT, it) },
+                                        onDropExternalUris = { uris -> viewModel.importUrisIntoPane(PaneId.LEFT, uris) },
+                                        onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, PaneId.LEFT) },
+                                        onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
+                                        showPathBar = preferences.showPathBar,
+                                        showPaneFooter = preferences.showPaneFooter,
+                                        onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                        modifier = Modifier
+                                            .weight(liveRatio)
+                                            .fillMaxHeight()
                                     )
-                                },
-                                onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
-                                onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
-                                onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
-                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
-                                onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
-                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
-                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
-                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
-                                onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
-                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
-                                onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
-                                onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
-                                showPathBar = preferences.showPathBar,
-                                showPaneFooter = preferences.showPaneFooter,
-                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
-                                modifier = Modifier
-                                    .weight(1f - liveRatio)
-                                    .fillMaxWidth()
-                            )
+
+                                    // Draggable Split Divider with desktop horizontal resize cursor
+                                    Box(
+                                        modifier = Modifier
+                                            .width(10.dp)
+                                            .fillMaxHeight()
+                                            .pointerHoverIcon(desktopSplitResizeCursor(true, context))
+                                            .pointerInput(totalWidthPx) {
+                                                detectDragGestures(
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        liveRatio = (liveRatio + dragAmount.x / totalWidthPx).coerceIn(0.32f, 0.68f)
+                                                    },
+                                                    onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(44.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(MaterialTheme.colorScheme.outline)
+                                        )
+                                    }
+
+                                    PaneView(
+                                        state = rightPane,
+                                        isActive = activePaneId == PaneId.RIGHT,
+                                        isCompactSideBySide = isCompactSideBySide,
+                                        onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
+                                        onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                        onBreadcrumbClick = { path, uri ->
+                                            val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                            viewModel.loadDirectory(
+                                                PaneId.RIGHT,
+                                                path,
+                                                uri,
+                                                segLabel,
+                                                rightPane.backend,
+                                                rightPane.safTreeUri
+                                            )
+                                        },
+                                        onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
+                                        onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
+                                        onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
+                                        onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
+                                        onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
+                                        onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
+                                        onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
+                                        onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
+                                        onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(PaneId.RIGHT, r, ax, ay) },
+                                        onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
+                                        onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
+                                        onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(PaneId.RIGHT, n, ax, ay) },
+                                        onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
+                                        onRangeSelect = { viewModel.selectRange(PaneId.RIGHT, it) },
+                                        onDropExternalUris = { uris -> viewModel.importUrisIntoPane(PaneId.RIGHT, uris) },
+                                        onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, PaneId.RIGHT) },
+                                        onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
+                                        showPathBar = preferences.showPathBar,
+                                        showPaneFooter = preferences.showPaneFooter,
+                                        onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                        modifier = Modifier
+                                            .weight(1f - liveRatio)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
+                            LayoutMode.SPLIT_HORIZONTAL -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    PaneView(
+                                        state = leftPane,
+                                        isActive = activePaneId == PaneId.LEFT,
+                                        isCompactSideBySide = false,
+                                        onActivate = { viewModel.setActivePane(PaneId.LEFT) },
+                                        onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                        onBreadcrumbClick = { path, uri ->
+                                            val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                            viewModel.loadDirectory(
+                                                PaneId.LEFT,
+                                                path,
+                                                uri,
+                                                segLabel,
+                                                leftPane.backend,
+                                                leftPane.safTreeUri
+                                            )
+                                        },
+                                        onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
+                                        onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
+                                        onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
+                                        onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
+                                        onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
+                                        onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
+                                        onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
+                                        onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
+                                        onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(PaneId.LEFT, r, ax, ay) },
+                                        onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
+                                        onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
+                                        onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(PaneId.LEFT, n, ax, ay) },
+                                        onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
+                                        onRangeSelect = { viewModel.selectRange(PaneId.LEFT, it) },
+                                        onDropExternalUris = { uris -> viewModel.importUrisIntoPane(PaneId.LEFT, uris) },
+                                        onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, PaneId.LEFT) },
+                                        onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
+                                        showPathBar = preferences.showPathBar,
+                                        showPaneFooter = preferences.showPaneFooter,
+                                        onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                        modifier = Modifier
+                                            .weight(liveRatio)
+                                            .fillMaxWidth()
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(10.dp)
+                                            .pointerHoverIcon(desktopSplitResizeCursor(false, context))
+                                            .pointerInput(totalHeightPx) {
+                                                detectDragGestures(
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        liveRatio = (liveRatio + dragAmount.y / totalHeightPx).coerceIn(0.32f, 0.68f)
+                                                    },
+                                                    onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(44.dp)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(MaterialTheme.colorScheme.outline)
+                                        )
+                                    }
+
+                                    PaneView(
+                                        state = rightPane,
+                                        isActive = activePaneId == PaneId.RIGHT,
+                                        isCompactSideBySide = false,
+                                        onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
+                                        onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                        onBreadcrumbClick = { path, uri ->
+                                            val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                            viewModel.loadDirectory(
+                                                PaneId.RIGHT,
+                                                path,
+                                                uri,
+                                                segLabel,
+                                                rightPane.backend,
+                                                rightPane.safTreeUri
+                                            )
+                                        },
+                                        onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
+                                        onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
+                                        onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
+                                        onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
+                                        onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
+                                        onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
+                                        onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
+                                        onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
+                                        onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(PaneId.RIGHT, r, ax, ay) },
+                                        onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
+                                        onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
+                                        onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(PaneId.RIGHT, n, ax, ay) },
+                                        onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
+                                        onRangeSelect = { viewModel.selectRange(PaneId.RIGHT, it) },
+                                        onDropExternalUris = { uris -> viewModel.importUrisIntoPane(PaneId.RIGHT, uris) },
+                                        onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, PaneId.RIGHT) },
+                                        onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
+                                        showPathBar = preferences.showPathBar,
+                                        showPaneFooter = preferences.showPaneFooter,
+                                        onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                        modifier = Modifier
+                                            .weight(1f - liveRatio)
+                                            .fillMaxWidth()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -968,6 +1313,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     onOpenAddons = { viewModel.openAddonManager() },
                     onOpenThemeStudio = { viewModel.openThemeStudio() },
                     onPlayFolder = { viewModel.playFolderAudio(activePaneId) },
+                    onOpenCreateMenu = { activeDialog = ActiveDialog.CREATE_UNIFIED },
+                    onOpenDiskMap = { viewModel.openDiskMap(activePaneId) },
+                    onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
+                    onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
+                    onOpenHexEditor = { viewModel.selectedNodes(activePaneId).firstOrNull()?.let(viewModel::openHexEditor) },
                     onClearSelection = { viewModel.clearSelection(activePaneId) }
                 )
             }
@@ -1072,6 +1422,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onShare = viewModel::shareNode,
                 onClose = viewModel::dismissViewer
             )
+            is ViewerTarget.HexEditor -> HexEditorViewer(
+                node = target.node,
+                isReadOnly = target.isReadOnly,
+                onLoadBytes = viewModel::loadHexBytes,
+                onSaveBytes = viewModel::saveHexBytes,
+                onClose = viewModel::dismissViewer
+            )
             is ViewerTarget.PdfViewer -> PdfDocumentViewer(
                 node = target.node,
                 onMaterialize = viewModel::materializeForViewer,
@@ -1101,9 +1458,74 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 info = target.info,
                 rootEnabled = rootActive,
                 onApplyChmod = { mode -> viewModel.applyChmod(target.info.node, mode) },
+                onOpenHexEditor = viewModel::openHexEditor,
+                onOpenAsArchive = { viewModel.openNodeAs(activePaneId, it, OpenAsMode.ARCHIVE) },
                 onDismiss = viewModel::dismissViewer
             )
             null -> Unit
+        }
+
+        if (showDiskMap && viewerTarget == null) {
+            DiskMapSheet(
+                analysis = diskMapAnalysis,
+                isLoading = diskMapLoading,
+                statusText = diskMapStatus,
+                onDrillDown = { path, label ->
+                    viewModel.openDiskMap(activePaneId, overridePath = path, overrideLabel = label)
+                },
+                onNavigateParent = { parentPath, label ->
+                    viewModel.openDiskMap(activePaneId, overridePath = parentPath, overrideLabel = label)
+                },
+                onRefresh = { viewModel.openDiskMap(activePaneId) },
+                onOpenInPane = { node -> viewModel.navigateAndSelectNode(activePaneId, node) },
+                onHexEdit = { node ->
+                    viewModel.closeDiskMap()
+                    viewModel.openHexEditor(node)
+                },
+                onInspectNode = viewModel::inspectProperties,
+                onClose = viewModel::closeDiskMap
+            )
+        }
+
+        if (showAdvancedSearch && viewerTarget == null) {
+            AdvancedSearchSheet(
+                scopeLabel = activePane.currentLabel,
+                scopePath = activePane.currentPath,
+                isRunning = advSearchRunning,
+                progress = advSearchProgress,
+                results = advSearchResults,
+                onRunSearch = { criteria -> viewModel.runAdvancedSearch(activePaneId, criteria) },
+                onCancel = viewModel::cancelAdvancedSearch,
+                onOpenResult = { node ->
+                    viewModel.closeAdvancedSearch()
+                    viewModel.onItemClicked(activePaneId, node)
+                },
+                onLocateInPane = { node -> viewModel.navigateAndSelectNode(activePaneId, node) },
+                onHexEdit = { node ->
+                    viewModel.closeAdvancedSearch()
+                    viewModel.openHexEditor(node)
+                },
+                onInspectNode = viewModel::inspectProperties,
+                onClose = viewModel::closeAdvancedSearch
+            )
+        }
+
+        if (showDuplicateFinder && viewerTarget == null) {
+            DuplicateFinderSheet(
+                scopeLabel = activePane.currentLabel,
+                scopePath = activePane.currentPath,
+                isRunning = dupRunning,
+                progress = dupProgress,
+                report = dupReport,
+                selectedPaths = dupSelectedPaths,
+                onStartScan = { minSize -> viewModel.startDuplicateScan(activePaneId, minSize) },
+                onCancelScan = viewModel::cancelDuplicateScan,
+                onSelectPreset = viewModel::selectDuplicatePreset,
+                onTogglePath = viewModel::toggleDuplicatePath,
+                onQuarantineSelected = { viewModel.applyDuplicateFix(deletePermanently = false) },
+                onDeleteSelected = { viewModel.applyDuplicateFix(deletePermanently = true) },
+                onClose = viewModel::closeDuplicateFinder
+            )
         }
 
         if (showMusicLibrary && viewerTarget == null) {
@@ -1326,15 +1748,21 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         )
     }
 
-    contextMenuTarget?.let { (cmPaneId, cmNode) ->
+    contextMenuTarget?.let { req ->
+        val cmPaneId = req.paneId
+        val cmNode = req.node
         val oppPane = if (cmPaneId == PaneId.LEFT) rightPane else leftPane
         ItemContextMenuSheet(
             paneId = cmPaneId,
             node = cmNode,
+            anchorX = req.anchorX,
+            anchorY = req.anchorY,
             oppositeLabel = oppPane.currentLabel,
             clipboard = clipboard,
             rootActive = rootActive,
             onOpen = { viewModel.onItemClicked(cmPaneId, cmNode) },
+            onViewAs = { mode -> viewModel.openNodeAs(cmPaneId, cmNode, mode) },
+            onHexEdit = { viewModel.openHexEditor(cmNode) },
             onInfoInOppositePane = { viewModel.displayInfoInOppositePane(cmPaneId, cmNode) },
             onFullProperties = { viewModel.inspectProperties(cmNode) },
             onCopyToOpposite = {
@@ -1357,10 +1785,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (preferences.confirmDelete) activeDialog = ActiveDialog.DELETE
                 else viewModel.deleteSelected()
             },
+            onCreateNewItem = { activeDialog = ActiveDialog.CREATE_UNIFIED },
+            onCreateFolderQuick = { activeDialog = ActiveDialog.NEW_FOLDER },
+            onCreateFileQuick = { activeDialog = ActiveDialog.NEW_FILE },
             onCreateArchive = {
                 viewModel.selectSingleNode(cmPaneId, cmNode.id)
                 activeDialog = ActiveDialog.ZIP_NAME
             },
+            onBrowseArchiveAsFolder = { viewModel.openNodeAs(cmPaneId, cmNode, OpenAsMode.ARCHIVE) },
             onInspectArchive = { viewModel.openArchiveInspector(cmNode) },
             onExtractHere = { viewModel.extractArchiveHere(cmPaneId, cmNode) },
             onExtractToOpposite = { viewModel.extractArchiveToOpposite(cmNode) },
@@ -1370,6 +1802,9 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onPlayFolderAudio = { viewModel.playFolderAudio(cmPaneId, cmNode) },
             onAddToPlaylist = { showAddPlaylistNode = cmNode },
             onToggleMultiSelect = { viewModel.toggleSelection(cmPaneId, cmNode.id) },
+            onOpenDiskMap = { viewModel.openDiskMap(cmPaneId) },
+            onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
+            onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
             onOpenWith = { viewModel.openWithExternal(cmNode) },
             onShare = { viewModel.shareNode(cmNode) },
             onDismiss = viewModel::dismissContextMenu
@@ -1486,6 +1921,23 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             },
             onDismiss = { activeDialog = ActiveDialog.NONE }
         )
+        ActiveDialog.CREATE_UNIFIED -> CreateItemDialog(
+            targetLocationLabel = activePane.currentLabel,
+            initialKind = CreateItemKind.FOLDER,
+            onCreateFolder = {
+                viewModel.createFolder(it)
+                activeDialog = ActiveDialog.NONE
+            },
+            onCreateFile = {
+                viewModel.createFile(it)
+                activeDialog = ActiveDialog.NONE
+            },
+            onCreateArchive = { name, format ->
+                viewModel.createNewArchive(name, format)
+                activeDialog = ActiveDialog.NONE
+            },
+            onDismiss = { activeDialog = ActiveDialog.NONE }
+        )
         ActiveDialog.RENAME -> {
             val currentName = viewModel.selectedNodes(activePaneId).firstOrNull()?.name.orEmpty()
             TextInputDialog(
@@ -1551,6 +2003,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             progress = progress,
             onCancel = viewModel::cancelActiveTransfer
         )
+    }
+
+    if (showShortcutsDialog) {
+        DesktopShortcutsDialog(onDismiss = { showShortcutsDialog = false })
     }
 }
 

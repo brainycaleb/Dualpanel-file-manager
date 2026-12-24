@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +73,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -110,6 +117,11 @@ fun PaneView(
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
     onToggleSelect: (String) -> Unit,
+    onRangeSelect: (String) -> Unit = {},
+    onTreeRowLongClickAt: ((TreeRow, Int?, Int?) -> Unit)? = null,
+    onItemLongClickAt: ((FileNode, Int?, Int?) -> Unit)? = null,
+    onDropExternalUris: (List<android.net.Uri>) -> Unit = {},
+    onDropInternalNode: (String, String) -> Unit = { _, _ -> },
     onPlayFolder: () -> Unit = {},
     showPathBar: Boolean = true,
     showPaneFooter: Boolean = true,
@@ -119,12 +131,18 @@ fun PaneView(
     val ext = LocalPaneVaultColors.current
     val style = LocalPaneVaultStyle.current
     val shape = RoundedCornerShape(style.cornerRadius)
+    var isDragOver by remember { mutableStateOf(false) }
     val borderWidth by animateDpAsState(
-        targetValue = if (isActive) 1.5.dp else 1.dp,
+        targetValue = when {
+            isDragOver -> 2.dp
+            isActive -> 1.5.dp
+            else -> 1.dp
+        },
         animationSpec = spring(),
         label = "paneBorder"
     )
     val borderColor = when {
+        isDragOver -> MaterialTheme.colorScheme.tertiary
         isActive && state.backend == BackendType.ROOT -> ext.rootAccent
         isActive -> ext.activePaneBorder
         style.isGlassEnabled -> style.glassBorderColor
@@ -152,6 +170,11 @@ fun PaneView(
         modifier = modifier
             .clip(shape)
             .border(borderWidth, borderColor, shape)
+            .desktopPaneDropTarget(
+                onHoverChanged = { isDragOver = it },
+                onDropInternalNode = onDropInternalNode,
+                onDropExternalUris = onDropExternalUris
+            )
             .clickable(onClick = onActivate)
             .testTag(tagPrefix),
         color = paneSurfaceColor,
@@ -521,8 +544,12 @@ fun PaneView(
                                     selectionMode = state.selectedIds.isNotEmpty(),
                                     isCompact = isCompactSideBySide,
                                     onClick = { onTreeRowClick(row) },
-                                    onLongClick = { onTreeRowLongClick(row) },
-                                    onToggleSelect = { onToggleSelect(row.node.id) }
+                                    onLongClickAt = { ax, ay ->
+                                        if (onTreeRowLongClickAt != null) onTreeRowLongClickAt(row, ax, ay)
+                                        else onTreeRowLongClick(row)
+                                    },
+                                    onToggleSelect = { onToggleSelect(row.node.id) },
+                                    onRangeSelect = { onRangeSelect(row.node.id) }
                                 )
                             }
                         }
@@ -535,7 +562,7 @@ fun PaneView(
                             EmptyPaneState(isCompactSideBySide, modifier = Modifier.align(Alignment.Center))
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = if (isCompactSideBySide) 72.dp else 92.dp),
+                                columns = GridCells.Adaptive(minSize = if (isCompactSideBySide) 72.dp else 108.dp),
                                 contentPadding = PaddingValues(6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -550,7 +577,12 @@ fun PaneView(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
                                         onClick = { onItemClick(node) },
-                                        onLongClick = { onItemLongClick(node) }
+                                        onLongClickAt = { ax, ay ->
+                                            if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
+                                            else onItemLongClick(node)
+                                        },
+                                        onToggleSelect = { onToggleSelect(node.id) },
+                                        onRangeSelect = { onRangeSelect(node.id) }
                                     )
                                 }
                             }
@@ -585,8 +617,12 @@ fun PaneView(
                                         selectionMode = state.selectedIds.isNotEmpty(),
                                         isCompact = isCompactSideBySide,
                                         onClick = { onItemClick(node) },
-                                        onLongClick = { onItemLongClick(node) },
-                                        onToggleSelect = { onToggleSelect(node.id) }
+                                        onLongClickAt = { ax, ay ->
+                                            if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
+                                            else onItemLongClick(node)
+                                        },
+                                        onToggleSelect = { onToggleSelect(node.id) },
+                                        onRangeSelect = { onRangeSelect(node.id) }
                                     )
                                 }
                             }
@@ -645,17 +681,22 @@ private fun XploreTreeRow(
     selectionMode: Boolean,
     isCompact: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onToggleSelect: () -> Unit
+    onLongClickAt: (Int?, Int?) -> Unit,
+    onToggleSelect: () -> Unit,
+    onRangeSelect: () -> Unit
 ) {
     val ext = LocalPaneVaultColors.current
     val style = LocalPaneVaultStyle.current
     val listScale = style.fileListFontScale
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val baseHeightDp = ((if (row.isDriveRoot) 44f else 38f) * listScale).coerceIn(32f, 64f).dp
     val guideColor = ext.treeLineColor.copy(alpha = 0.72f)
     val indentWidthDp = if (isCompact) 13.dp else 16.dp
     val rowBg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.58f else 0.72f)
+        isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
         isFocusedDir -> MaterialTheme.colorScheme.primary.copy(alpha = if (style.isGlassEnabled) 0.20f else 0.14f)
         row.isDriveRoot -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.45f else 1f)
         else -> Color.Transparent
@@ -667,6 +708,7 @@ private fun XploreTreeRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = baseHeightDp)
+                .onGloballyPositioned { rowCoords = it }
                 .background(rowBg)
                 .then(
                     if (isFocusedDir) {
@@ -675,9 +717,25 @@ private fun XploreTreeRow(
                         Modifier
                     }
                 )
+                .desktopPointerItem(
+                    interactionSource = interactionSource,
+                    onSecondaryClick = {
+                        val pos = rowCoords?.positionInWindow()
+                        onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
+                    },
+                    onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
+                    onCtrlClick = { if (!row.isDriveRoot) onToggleSelect() },
+                    onShiftClick = { if (!row.isDriveRoot) onRangeSelect() },
+                    key1 = row.key
+                )
                 .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
                     onClick = onClick,
-                    onLongClick = onLongClick
+                    onLongClick = {
+                        val pos = rowCoords?.positionInWindow()
+                        onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
+                    }
                 )
                 .padding(end = 6.dp)
                 .testTag("tree_row_${row.node.name}"),
@@ -850,8 +908,8 @@ private fun XploreTreeRow(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            // Right-aligned X-plore monospace attribute/size column
-            if (!row.isDriveRoot && (selectionMode || isSelected)) {
+            // Right-aligned X-plore monospace attribute/size column + desktop hover checkbox
+            if (!row.isDriveRoot && (selectionMode || isSelected || isHovered)) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -966,18 +1024,46 @@ private fun FileListRow(
     selectionMode: Boolean,
     isCompact: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onToggleSelect: () -> Unit
+    onLongClickAt: (Int?, Int?) -> Unit,
+    onToggleSelect: () -> Unit,
+    onRangeSelect: () -> Unit
 ) {
     val listScale = LocalPaneVaultStyle.current.fileListFontScale
-    val bgColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surface
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val bgColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surface
+    }
     val thumbSize = ((if (isCompact) 30f else 36f) * listScale).coerceIn(24f, 54f).toInt()
     val titleStyle = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowCoords = it }
             .background(bgColor)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .desktopPointerItem(
+                interactionSource = interactionSource,
+                onSecondaryClick = {
+                    val pos = rowCoords?.positionInWindow()
+                    onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
+                },
+                onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
+                onCtrlClick = onToggleSelect,
+                onShiftClick = onRangeSelect,
+                key1 = node.id
+            )
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+                onLongClick = {
+                    val pos = rowCoords?.positionInWindow()
+                    onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
+                }
+            )
             .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = (6f * listScale).dp)
             .testTag("file_row_${node.name}"),
         verticalAlignment = Alignment.CenterVertically
@@ -1012,7 +1098,7 @@ private fun FileListRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (selectionMode || isSelected) {
+        if (selectionMode || isSelected || isHovered) {
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -1036,18 +1122,51 @@ private fun FileGridCard(
     node: FileNode,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClickAt: (Int?, Int?) -> Unit,
+    onToggleSelect: () -> Unit,
+    onRangeSelect: () -> Unit
 ) {
-    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    val bgColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val bgColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { cardCoords = it }
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(if (isSelected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .desktopPointerItem(
+                interactionSource = interactionSource,
+                onSecondaryClick = {
+                    val pos = cardCoords?.positionInWindow()
+                    onLongClickAt(pos?.x?.plus(48)?.toInt(), pos?.y?.plus(48)?.toInt())
+                },
+                onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
+                onCtrlClick = onToggleSelect,
+                onShiftClick = onRangeSelect,
+                key1 = node.id
+            )
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+                onLongClick = {
+                    val pos = cardCoords?.positionInWindow()
+                    onLongClickAt(pos?.x?.plus(48)?.toInt(), pos?.y?.plus(48)?.toInt())
+                }
+            )
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1060,16 +1179,18 @@ private fun FileGridCard(
             contentAlignment = Alignment.Center
         ) {
             FileThumbnail(node = node, sizeDp = 64, fillBox = true)
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(18.dp)
-                )
+            if (isSelected || isHovered) {
+                IconButton(
+                    onClick = onToggleSelect,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = "Selected",
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(5.dp))

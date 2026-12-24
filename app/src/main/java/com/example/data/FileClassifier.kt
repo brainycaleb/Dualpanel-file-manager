@@ -16,15 +16,29 @@ object FileClassifier {
         "zip", "zipx", "jar", "war", "ear", "tar", "tgz", "tbz", "tbz2", "txz", "tlz", "taz",
         "gz", "gzip", "bz2", "bzip2", "xz", "lzma", "7z", "rar", "cbr", "cbz",
         "ar", "deb", "cpio", "br", "z", "lz4", "sz", "snappy", "epub", "pvaddon", "pvtheme", "z01",
-        "iso", "img"
+        "iso", "img", "apk", "apkm", "xapk", "apks", "aab"
     )
-    private val apkBundleExts = setOf("apk", "apkm", "xapk", "apks")
+    private val pureArchiveExts = archiveExts - setOf("apk", "apkm", "xapk", "apks", "aab")
+    private val apkBundleExts = setOf("apk", "apkm", "xapk", "apks", "aab")
     private val textCodeExts = setOf(
         "txt", "md", "markdown", "json", "xml", "kt", "kts", "java", "py", "js", "ts", "tsx",
         "jsx", "html", "htm", "css", "scss", "sh", "bash", "log", "csv", "tsv", "ini", "conf",
         "cfg", "properties", "prop", "yaml", "yml", "toml", "gradle", "sql", "c", "cpp", "h",
         "rs", "go", "rb", "php", "env", "gitignore", "lrc"
     )
+
+    fun isArchiveExtension(ext: String): Boolean {
+        val lower = ext.lowercase(Locale.ROOT)
+        return lower in archiveExts ||
+            (lower.length == 3 && lower.all { it.isDigit() }) ||
+            (lower.startsWith("z") && lower.length >= 3 && lower.drop(1).all { it.isDigit() }) ||
+            (lower.startsWith("r") && lower.length == 3 && lower.drop(1).all { it.isDigit() })
+    }
+
+    fun isArchiveFileName(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "")
+        return isArchiveExtension(ext)
+    }
 
     fun classifyExtension(ext: String): FileCategory {
         val lower = ext.lowercase(Locale.ROOT)
@@ -34,7 +48,7 @@ object FileClassifier {
             lower in audioExts -> FileCategory.AUDIO
             lower == "pdf" -> FileCategory.PDF
             lower in textCodeExts -> FileCategory.TEXT_CODE
-            lower in archiveExts ||
+            lower in pureArchiveExts ||
                 (lower.length == 3 && lower.all { it.isDigit() }) ||
                 (lower.startsWith("z") && lower.length >= 3 && lower.drop(1).all { it.isDigit() }) ||
                 (lower.startsWith("r") && lower.length == 3 && lower.drop(1).all { it.isDigit() }) -> FileCategory.ARCHIVE

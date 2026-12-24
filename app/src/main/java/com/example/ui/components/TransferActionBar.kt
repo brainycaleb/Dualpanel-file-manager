@@ -22,19 +22,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileCopy
+import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -76,6 +81,11 @@ fun TransferActionBar(
     onOpenAddons: () -> Unit,
     onOpenThemeStudio: () -> Unit,
     onPlayFolder: () -> Unit = {},
+    onOpenCreateMenu: () -> Unit = {},
+    onOpenDiskMap: () -> Unit = {},
+    onOpenAdvancedSearch: () -> Unit = {},
+    onOpenDuplicateFinder: () -> Unit = {},
+    onOpenHexEditor: () -> Unit = {},
     clipboardCount: Int = 0,
     onPaste: () -> Unit = {},
     onClearSelection: () -> Unit
@@ -166,6 +176,13 @@ fun TransferActionBar(
                             onClick = onPlayFolder,
                             tag = "action_play_folder_selected"
                         )
+                        CommanderToolButton(
+                            icon = Icons.Rounded.DataObject,
+                            label = "Hex",
+                            accent = MaterialTheme.colorScheme.tertiary,
+                            onClick = onOpenHexEditor,
+                            tag = "action_hex_selected"
+                        )
                     }
                     CommanderToolButton(
                         icon = Icons.Rounded.Delete,
@@ -195,17 +212,31 @@ fun TransferActionBar(
                     )
                 } else {
                     CommanderToolButton(
-                        icon = Icons.Rounded.CreateNewFolder,
-                        label = "Folder",
+                        icon = Icons.Rounded.AddCircleOutline,
+                        label = "Create",
                         accent = MaterialTheme.colorScheme.primary,
-                        onClick = onNewFolder,
-                        tag = "action_new_folder"
+                        onClick = onOpenCreateMenu,
+                        tag = "action_create_menu"
                     )
                     CommanderToolButton(
-                        icon = Icons.Rounded.NoteAdd,
-                        label = "File",
-                        onClick = onNewFile,
-                        tag = "action_new_file"
+                        icon = Icons.Rounded.PieChart,
+                        label = "Disk Map",
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = onOpenDiskMap,
+                        tag = "action_disk_map"
+                    )
+                    CommanderToolButton(
+                        icon = Icons.Rounded.ManageSearch,
+                        label = "Adv Search",
+                        onClick = onOpenAdvancedSearch,
+                        tag = "action_adv_search"
+                    )
+                    CommanderToolButton(
+                        icon = Icons.Rounded.FilterNone,
+                        label = "Duplicates",
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        onClick = onOpenDuplicateFinder,
+                        tag = "action_duplicates"
                     )
                     CommanderToolButton(
                         icon = Icons.Rounded.AddPhotoAlternate,
