@@ -1,0 +1,1162 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
+import com.example.R
+import com.example.data.BackendType
+import com.example.data.FileCategory
+import com.example.data.FileClassifier
+import com.example.data.FileNode
+import com.example.data.PaneId
+import com.example.data.PaneState
+import com.example.data.PaneViewMode
+import com.example.data.TreeRow
+import com.example.ui.theme.LocalPaneVaultColors
+import com.example.ui.theme.LocalPaneVaultStyle
+import java.io.File
+
+@Composable
+fun PaneView(
+    state: PaneState,
+    isActive: Boolean,
+    isCompactSideBySide: Boolean,
+    onActivate: () -> Unit,
+    onNavigateUp: () -> Unit,
+    onBreadcrumbClick: (String, android.net.Uri?) -> Unit,
+    onOpenStorageSheet: () -> Unit,
+    onOpenSortSheet: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleGridView: () -> Unit,
+    onCollapseAll: () -> Unit,
+    onTreeRowClick: (TreeRow) -> Unit,
+    onTreeRowLongClick: (TreeRow) -> Unit,
+    onItemClick: (FileNode) -> Unit,
+    onItemLongClick: (FileNode) -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onPlayFolder: () -> Unit = {},
+    showPathBar: Boolean = true,
+    showPaneFooter: Boolean = true,
+    onDismissPinnedInfo: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalPaneVaultColors.current
+    val style = LocalPaneVaultStyle.current
+    val shape = RoundedCornerShape(style.cornerRadius)
+    val borderWidth by animateDpAsState(
+        targetValue = if (isActive) 1.5.dp else 1.dp,
+        animationSpec = spring(),
+        label = "paneBorder"
+    )
+    val borderColor = when {
+        isActive && state.backend == BackendType.ROOT -> ext.rootAccent
+        isActive -> ext.activePaneBorder
+        style.isGlassEnabled -> style.glassBorderColor
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val headerBgBase = when {
+        isActive && state.backend == BackendType.ROOT -> ext.rootContainer
+        isActive -> ext.activePaneHeader
+        else -> ext.inactivePaneHeader
+    }
+    val headerBg = if (style.isGlassEnabled) headerBgBase.copy(alpha = style.headerAlpha) else headerBgBase
+    val paneSurfaceColor = if (style.isGlassEnabled) {
+        MaterialTheme.colorScheme.surface.copy(alpha = style.surfaceAlpha)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val paneLabel = if (state.id == PaneId.LEFT) {
+        stringResource(R.string.pane_left_label)
+    } else {
+        stringResource(R.string.pane_right_label)
+    }
+    val tagPrefix = if (state.id == PaneId.LEFT) "pane_left" else "pane_right"
+
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .border(borderWidth, borderColor, shape)
+            .clickable(onClick = onActivate)
+            .testTag(tagPrefix),
+        color = paneSurfaceColor,
+        tonalElevation = if (isActive && !style.isGlassEnabled) 2.dp else 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Classic Commander / X-plore Pane Header Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBg)
+                    .padding(start = 8.dp, end = 2.dp, top = 1.dp, bottom = 1.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isActive && state.backend == BackendType.ROOT -> ext.rootAccent
+                                isActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.outline
+                            }
+                        )
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = paneLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when {
+                        isActive && state.backend == BackendType.ROOT -> ext.onRootContainer
+                        isActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+                if (state.backend == BackendType.ROOT) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = ext.rootAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (state.selectedIds.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = "${state.selectedIds.size}✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                }
+                if (state.viewMode == PaneViewMode.TREE) {
+                    IconButton(
+                        onClick = onCollapseAll,
+                        modifier = Modifier.testTag("${tagPrefix}_collapse_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UnfoldLess,
+                            contentDescription = "Collapse all folders",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (!isCompactSideBySide) {
+                    IconButton(
+                        onClick = onPlayFolder,
+                        modifier = Modifier.testTag("${tagPrefix}_play_folder_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play audio in folder",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenStorageSheet,
+                        modifier = Modifier.testTag("${tagPrefix}_storage_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = stringResource(R.string.cd_storage_drawer),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleSearch,
+                        modifier = Modifier.testTag("${tagPrefix}_search_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleGridView,
+                        modifier = Modifier.testTag("${tagPrefix}_view_btn")
+                    ) {
+                        Icon(
+                            imageVector = when (state.viewMode) {
+                                PaneViewMode.TREE -> Icons.Rounded.AccountTree
+                                PaneViewMode.GRID -> Icons.Rounded.GridView
+                                PaneViewMode.LIST -> Icons.AutoMirrored.Rounded.Sort
+                            },
+                            contentDescription = stringResource(R.string.cd_toggle_view),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSortSheet,
+                    modifier = Modifier.testTag("${tagPrefix}_sort_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                        contentDescription = "View and sort options",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Target Path Bar (shows exact focused folder destination in X-plore style!)
+            if (showPathBar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                if (state.viewMode != PaneViewMode.TREE) {
+                    IconButton(
+                        onClick = onNavigateUp,
+                        enabled = state.canNavigateUp,
+                        modifier = Modifier.testTag("${tagPrefix}_up_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_parent_dir),
+                            tint = if (state.canNavigateUp) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "▸",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 5.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.viewMode == PaneViewMode.TREE) {
+                        Text(
+                            text = state.currentLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    } else {
+                        state.breadcrumbs.forEachIndexed { idx, seg ->
+                            val isLast = idx == state.breadcrumbs.lastIndex
+                            Text(
+                                text = seg.label,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (isLast) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { onBreadcrumbClick(seg.path, seg.uri) }
+                                    .padding(horizontal = 3.dp, vertical = 4.dp),
+                                maxLines = 1
+                            )
+                            if (!isLast) {
+                                Text("/", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
+
+                if (isCompactSideBySide) {
+                    IconButton(
+                        onClick = onOpenStorageSheet,
+                        modifier = Modifier.testTag("${tagPrefix}_storage_compact_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = stringResource(R.string.cd_storage_drawer),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            }
+
+            // Optional Search Filter Strip
+            AnimatedVisibility(visible = state.isSearchVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Filter…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${tagPrefix}_search_input")
+                        )
+                    }
+                    IconButton(onClick = onToggleSearch) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Opposite-Pane File Info Inspector Panel (when user requests "Info in Opposite Pane")
+            state.pinnedInfo?.let { info ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(6.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "INFO • ${info.node.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = onDismissPinnedInfo,
+                                modifier = Modifier.testTag("${tagPrefix}_close_pinned_info")
+                            ) {
+                                Icon(Icons.Rounded.Close, "Close info", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            text = if (info.node.isDirectory) {
+                                "Folder • ${info.itemCount ?: 0} items • ${FileClassifier.formatBytes(info.totalDirSize ?: 0L)}"
+                            } else {
+                                "${FileClassifier.formatBytes(info.node.sizeBytes)} • ${info.node.mimeType}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = "Path: ${info.node.path}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Modified: ${FileClassifier.formatDateFull(info.node.lastModifiedMillis)} • Perm: ${info.node.permissions}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        if (info.md5.isNotBlank() && info.md5 != "—") {
+                            Text(
+                                text = "MD5: ${info.md5.take(18)}…",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = style.monoFontFamily),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                        if (info.sha256.isNotBlank() && info.sha256 != "—") {
+                            Text(
+                                text = "SHA256: ${info.sha256.take(18)}…",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = style.monoFontFamily),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Main Folder Body: X-plore Tree View / Flat List / Grid View
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (state.viewMode) {
+                    PaneViewMode.TREE -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("${tagPrefix}_tree_list")
+                        ) {
+                            items(
+                                items = state.treeRows,
+                                key = { "${it.parentKey ?: "root"}|${it.key}|${it.depth}" },
+                                contentType = { row ->
+                                    when {
+                                        row.isDriveRoot -> "drive"
+                                        row.node.isDirectory -> "dir"
+                                        else -> "file"
+                                    }
+                                }
+                            ) { row ->
+                                XploreTreeRow(
+                                    row = row,
+                                    isSelected = !row.isDriveRoot && row.node.id in state.selectedIds,
+                                    isFocusedDir = isActive && row.key == state.focusedDirKey,
+                                    selectionMode = state.selectedIds.isNotEmpty(),
+                                    isCompact = isCompactSideBySide,
+                                    onClick = { onTreeRowClick(row) },
+                                    onLongClick = { onTreeRowLongClick(row) },
+                                    onToggleSelect = { onToggleSelect(row.node.id) }
+                                )
+                            }
+                        }
+                    }
+
+                    PaneViewMode.GRID -> {
+                        if (state.isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(26.dp).align(Alignment.Center))
+                        } else if (state.files.isEmpty()) {
+                            EmptyPaneState(isCompactSideBySide, modifier = Modifier.align(Alignment.Center))
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = if (isCompactSideBySide) 72.dp else 92.dp),
+                                contentPadding = PaddingValues(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    items = state.files,
+                                    key = { it.id },
+                                    contentType = { if (it.isDirectory) "dir" else "file" }
+                                ) { node ->
+                                    FileGridCard(
+                                        node = node,
+                                        isSelected = node.id in state.selectedIds,
+                                        onClick = { onItemClick(node) },
+                                        onLongClick = { onItemLongClick(node) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PaneViewMode.LIST -> {
+                        if (state.isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(26.dp).align(Alignment.Center))
+                        } else if (state.errorMessage != null) {
+                            Text(
+                                text = state.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.align(Alignment.Center).padding(16.dp)
+                            )
+                        } else if (state.files.isEmpty()) {
+                            EmptyPaneState(isCompactSideBySide, modifier = Modifier.align(Alignment.Center))
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    items = state.files,
+                                    key = { it.id },
+                                    contentType = { if (it.isDirectory) "dir" else "file" }
+                                ) { node ->
+                                    FileListRow(
+                                        node = node,
+                                        isSelected = node.id in state.selectedIds,
+                                        selectionMode = state.selectedIds.isNotEmpty(),
+                                        isCompact = isCompactSideBySide,
+                                        onClick = { onItemClick(node) },
+                                        onLongClick = { onItemLongClick(node) },
+                                        onToggleSelect = { onToggleSelect(node.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact X-plore Footer Status Strip
+            if (showPaneFooter) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val count = state.files.size
+                    val totalBytes = remember(state.files) {
+                        state.files.sumOf { if (it.isDirectory) 0L else it.sizeBytes }
+                    }
+                    Text(
+                        text = if (state.viewMode == PaneViewMode.TREE) "TREE • $count" else "$count items",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = FileClassifier.formatBytes(totalBytes),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Symbian X-plore style hierarchical tree row featuring:
+ * - Orthogonal Canvas guide lines (│, ├─, └─) at every ancestor depth
+ * - Classic square [+] / [-] expand box for drives and folders
+ * - Open/closed amber folder icons reminiscent of Symbian X-plore
+ * - Drive root free-space indicator bar
+ * - High-density right-aligned monospace size/permissions
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun XploreTreeRow(
+    row: TreeRow,
+    isSelected: Boolean,
+    isFocusedDir: Boolean,
+    selectionMode: Boolean,
+    isCompact: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit
+) {
+    val ext = LocalPaneVaultColors.current
+    val style = LocalPaneVaultStyle.current
+    val listScale = style.fileListFontScale
+    val baseHeightDp = ((if (row.isDriveRoot) 44f else 38f) * listScale).coerceIn(32f, 64f).dp
+    val guideColor = ext.treeLineColor.copy(alpha = 0.72f)
+    val indentWidthDp = if (isCompact) 13.dp else 16.dp
+    val rowBg = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.58f else 0.72f)
+        isFocusedDir -> MaterialTheme.colorScheme.primary.copy(alpha = if (style.isGlassEnabled) 0.20f else 0.14f)
+        row.isDriveRoot -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.45f else 1f)
+        else -> Color.Transparent
+    }
+    val xploreFolderTint = ext.folderColor
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = baseHeightDp)
+                .background(rowBg)
+                .then(
+                    if (isFocusedDir) {
+                        Modifier.border(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    } else {
+                        Modifier
+                    }
+                )
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(end = 6.dp)
+                .testTag("tree_row_${row.node.name}"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Orthogonal Symbian X-plore Tree Guide Lines drawn with Canvas
+            if (row.depth > 0) {
+                Row(modifier = Modifier.height(baseHeightDp)) {
+                    for (col in 0 until row.depth) {
+                        val isCurrentConnector = col == row.depth - 1
+                        val ancestorContinues = if (!isCurrentConnector) {
+                            row.ancestorContinues.getOrElse(col) { false }
+                        } else {
+                            false
+                        }
+                        Canvas(
+                            modifier = Modifier
+                                .width(indentWidthDp)
+                                .fillMaxHeight()
+                        ) {
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            val strokeW = 1.dp.toPx()
+                            if (isCurrentConnector) {
+                                // Vertical segment from top down to center (or bottom if not last child)
+                                drawLine(
+                                    color = guideColor,
+                                    start = Offset(cx, 0f),
+                                    end = Offset(cx, if (row.isLastChild) cy else size.height),
+                                    strokeWidth = strokeW
+                                )
+                                // Horizontal elbow toward disclosure box / icon
+                                drawLine(
+                                    color = guideColor,
+                                    start = Offset(cx, cy),
+                                    end = Offset(size.width, cy),
+                                    strokeWidth = strokeW
+                                )
+                            } else if (ancestorContinues) {
+                                // Continuing vertical line for parent sibling below
+                                drawLine(
+                                    color = guideColor,
+                                    start = Offset(cx, 0f),
+                                    end = Offset(cx, size.height),
+                                    strokeWidth = strokeW
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            // Classic X-plore square [+] / [-] box on expandable drives, folders, and archives
+            if (row.isDriveRoot || row.node.isDirectory || row.isArchiveContainer) {
+                Box(
+                    modifier = Modifier.size(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (row.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        TreeDisclosureBox(
+                            expanded = row.isExpanded,
+                            borderColor = guideColor,
+                            signColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+            } else {
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
+            val iconSizeDp = ((if (isCompact) 19f else 21f) * listScale).coerceIn(16f, 34f)
+            // Node Icon (Drive / Open-Closed Folder / Thumbnail or Category Icon)
+            when {
+                row.isDriveRoot -> {
+                    val driveIcon = when {
+                        row.node.backend == BackendType.ROOT -> Icons.Rounded.Security
+                        row.node.backend == BackendType.SAF -> Icons.Rounded.PhoneAndroid
+                        else -> Icons.Rounded.Storage
+                    }
+                    val driveColor = when {
+                        row.node.backend == BackendType.ROOT -> ext.rootAccent
+                        row.node.backend == BackendType.SAF -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Icon(
+                        imageVector = driveIcon,
+                        contentDescription = null,
+                        tint = driveColor,
+                        modifier = Modifier.size(iconSizeDp.dp)
+                    )
+                }
+                row.node.isDirectory -> {
+                    Icon(
+                        imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = xploreFolderTint,
+                        modifier = Modifier.size(iconSizeDp.dp)
+                    )
+                }
+                else -> {
+                    FileThumbnail(node = row.node, sizeDp = iconSizeDp.toInt())
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Node Name + Optional Drive Free-Space Bar
+            Column(modifier = Modifier.weight(1f)) {
+                val baseTitleStyle = when {
+                    row.isDriveRoot -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    row.node.isDirectory || row.isArchiveContainer -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    else -> MaterialTheme.typography.bodyMedium
+                }
+                Text(
+                    text = row.node.name,
+                    style = baseTitleStyle.copy(
+                        fontSize = baseTitleStyle.fontSize * listScale,
+                        lineHeight = baseTitleStyle.lineHeight * listScale
+                    ),
+                    color = when {
+                        row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
+                        isFocusedDir -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (row.isDriveRoot && row.totalBytes > 0L) {
+                    val usedFraction = ((row.totalBytes - row.freeBytes).toFloat() / row.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(
+                            progress = { usedFraction },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        if (!isCompact) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${FileClassifier.formatBytes(row.freeBytes)} free",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else if (row.errorText != null) {
+                    Text(
+                        text = row.errorText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Right-aligned X-plore monospace attribute/size column
+            if (!row.isDriveRoot && (selectionMode || isSelected)) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onToggleSelect),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = "Select ${row.node.name}",
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            } else if (!row.isDriveRoot) {
+                val metaText = when {
+                    row.node.isDirectory -> if (row.node.childCount != null) "${row.node.childCount}" else "DIR"
+                    else -> FileClassifier.formatBytes(row.node.sizeBytes)
+                }
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            } else if (isCompact && row.freeBytes > 0L) {
+                Text(
+                    text = FileClassifier.formatBytes(row.freeBytes),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+        if (row.isDriveRoot) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+    }
+}
+
+/**
+ * Classic crisp square [+] / [-] tree disclosure box inspired by Symbian X-plore.
+ */
+@Composable
+private fun TreeDisclosureBox(
+    expanded: Boolean,
+    borderColor: Color,
+    signColor: Color
+) {
+    Canvas(modifier = Modifier.size(12.dp)) {
+        val stroke = 1.dp.toPx()
+        // Outer square frame
+        drawRect(
+            color = borderColor,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+        )
+        val pad = 2.6.dp.toPx()
+        val cy = size.height / 2f
+        val cx = size.width / 2f
+        // Horizontal minus bar
+        drawLine(
+            color = signColor,
+            start = Offset(pad, cy),
+            end = Offset(size.width - pad, cy),
+            strokeWidth = 1.2.dp.toPx()
+        )
+        // Vertical bar if collapsed (+)
+        if (!expanded) {
+            drawLine(
+                color = signColor,
+                start = Offset(cx, pad),
+                end = Offset(cx, size.height - pad),
+                strokeWidth = 1.2.dp.toPx()
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyPaneState(isCompactSideBySide: Boolean, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.FolderOpen,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.size(34.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.empty_folder_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (!isCompactSideBySide) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.empty_folder_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileListRow(
+    node: FileNode,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    isCompact: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit
+) {
+    val listScale = LocalPaneVaultStyle.current.fileListFontScale
+    val bgColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surface
+    val thumbSize = ((if (isCompact) 30f else 36f) * listScale).coerceIn(24f, 54f).toInt()
+    val titleStyle = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bgColor)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = (6f * listScale).dp)
+            .testTag("file_row_${node.name}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FileThumbnail(node = node, sizeDp = thumbSize)
+        Spacer(modifier = Modifier.width(if (isCompact) 7.dp else 10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = node.name,
+                style = titleStyle.copy(
+                    fontSize = titleStyle.fontSize * listScale,
+                    lineHeight = titleStyle.lineHeight * listScale
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = if (node.isDirectory) {
+                if (node.childCount != null) "${node.childCount} items" else node.permissions.ifBlank { "DIR" }
+            } else {
+                val sizeStr = FileClassifier.formatBytes(node.sizeBytes)
+                if (isCompact) sizeStr else "$sizeStr • ${FileClassifier.formatDate(node.lastModifiedMillis)}"
+            }
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
+                    fontSize = MaterialTheme.typography.labelSmall.fontSize * listScale
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selectionMode || isSelected) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onToggleSelect),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = "Select ${node.name}",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileGridCard(
+    node: FileNode,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val bgColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.1f)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center
+        ) {
+            FileThumbnail(node = node, sizeDp = 64, fillBox = true)
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(18.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = node.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = if (node.isDirectory) "DIR" else FileClassifier.formatBytes(node.sizeBytes),
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun FileThumbnail(
+    node: FileNode,
+    sizeDp: Int,
+    fillBox: Boolean = false
+) {
+    val tint = colorForCategory(node.category)
+    val boxModifier = if (fillBox) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(if (sizeDp <= 24) 4.dp else 8.dp))
+    }
+
+    val isVisualMedia = node.category == FileCategory.IMAGE || node.category == FileCategory.VIDEO
+    if (isVisualMedia && node.backend != BackendType.ROOT && !node.isVirtualArchiveEntry) {
+        val context = LocalContext.current
+        val modelData: Any = when {
+            node.backend == BackendType.SAF && node.uri != null -> node.uri
+            else -> File(node.path)
+        }
+        Box(
+            modifier = boxModifier.background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(modelData)
+                    .apply {
+                        if (node.category == FileCategory.VIDEO) {
+                            videoFrameMillis(500)
+                        }
+                    }
+                    .crossfade(true)
+                    .build(),
+                contentDescription = node.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (node.category == FileCategory.VIDEO) {
+                Box(
+                    modifier = Modifier
+                        .size(if (sizeDp <= 24) 12.dp else 20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(if (sizeDp <= 24) 9.dp else 14.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        Box(
+            modifier = boxModifier.background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = iconForCategory(node.category),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size((sizeDp * 0.68f).dp.coerceIn(14.dp, 34.dp))
+            )
+        }
+    }
+}

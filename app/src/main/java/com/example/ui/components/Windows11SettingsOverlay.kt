@@ -1,0 +1,622 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.AppPreferences
+import com.example.data.FileClassifier
+import com.example.data.LayoutMode
+import com.example.data.RootAvailability
+import com.example.data.RootStatus
+import com.example.data.StorageLocation
+import com.example.data.ThemeMode
+import com.example.ui.theme.LocalPaneVaultStyle
+import kotlin.math.roundToInt
+
+private enum class Win11SettingsCategory(val label: String, val icon: ImageVector) {
+    SYSTEM("System", Icons.Rounded.Build),
+    DISPLAY("Display & Scale", Icons.Rounded.DisplaySettings),
+    PERSONALIZATION("Personalization", Icons.Rounded.Palette),
+    WORKSPACE("Workspace UI", Icons.Rounded.DashboardCustomize),
+    MEDIA("Sound & Video", Icons.Rounded.MusicNote),
+    STORAGE("Storage", Icons.Rounded.Storage),
+    APPS("Apps & Packages", Icons.Rounded.Android),
+    SECURITY("Privacy & Root", Icons.Rounded.Security),
+    ABOUT("About", Icons.Rounded.Info)
+}
+
+@Composable
+fun Windows11SettingsOverlay(
+    preferences: AppPreferences,
+    rootStatus: RootStatus,
+    allFilesAccessGranted: Boolean,
+    storageLocations: List<StorageLocation>,
+    addonCount: Int,
+    customThemeCount: Int,
+    activeThemeName: String,
+    installedAppsCount: Int,
+    onSetTheme: (ThemeMode) -> Unit,
+    onSetUiFontScale: (Float) -> Unit,
+    onSetFileListFontScale: (Float) -> Unit,
+    onSetLayout: (LayoutMode) -> Unit,
+    onToggleHideBottomBar: (Boolean) -> Unit,
+    onToggleShowTopQuickActions: (Boolean) -> Unit,
+    onToggleShowMiniPlayerBar: (Boolean) -> Unit,
+    onToggleShowPaneFooter: (Boolean) -> Unit,
+    onToggleShowPathBar: (Boolean) -> Unit,
+    onToggleShowFuturisticHud: (Boolean) -> Unit,
+    onToggleKeepVideoScreenOn: (Boolean) -> Unit,
+    onToggleAutoBackgroundMediaScan: (Boolean) -> Unit,
+    onToggleHidden: (Boolean) -> Unit,
+    onToggleConfirmDelete: (Boolean) -> Unit,
+    onToggleRoot: (Boolean) -> Unit,
+    onOpenThemeStudio: () -> Unit,
+    onOpenAddons: () -> Unit,
+    onOpenMusicLibrary: () -> Unit,
+    onOpenVideoLibrary: () -> Unit,
+    onOpenAppManager: () -> Unit,
+    onOpenDefaultApps: () -> Unit,
+    onOpenSystemDisplaySettings: () -> Unit,
+    onOpenSystemSoundSettings: () -> Unit,
+    onOpenSystemStorageSettings: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onMountAndroidDataSaf: () -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler(onBack = onClose)
+    var category by remember { mutableStateOf(Win11SettingsCategory.DISPLAY) }
+    val mono = LocalPaneVaultStyle.current.monoFontFamily
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        // Windows 11-inspired Header
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose, modifier = Modifier.testTag("win11_settings_close_btn")) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        "System, Display Scaling, Personalization & Workspace Controls",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Category Rail / Scrollable Navigation Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Win11SettingsCategory.entries.forEach { item ->
+                FilterChip(
+                    selected = category == item,
+                    onClick = { category = item },
+                    leadingIcon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(item.label) },
+                    modifier = Modifier.testTag("win11_cat_${item.name.lowercase()}")
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (category) {
+                Win11SettingsCategory.SYSTEM -> {
+                    SettingsSectionCard(title = "Window & Dual-Pane Layout") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL,
+                                onClick = { onSetLayout(LayoutMode.SPLIT_VERTICAL) },
+                                label = { Text("Side-by-Side", maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = preferences.layoutMode == LayoutMode.SPLIT_HORIZONTAL,
+                                onClick = { onSetLayout(LayoutMode.SPLIT_HORIZONTAL) },
+                                label = { Text("Stacked", maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = preferences.layoutMode == LayoutMode.SINGLE_EXPANDED,
+                                onClick = { onSetLayout(LayoutMode.SINGLE_EXPANDED) },
+                                label = { Text("Focused", maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    SettingsSectionCard(title = "File Operations & Safety") {
+                        SettingsSwitchRow(
+                            title = "Show Hidden Dotfiles (.)",
+                            subtitle = "Reveal hidden UNIX/Android configuration files and folders",
+                            checked = preferences.showHiddenFiles,
+                            onCheckedChange = onToggleHidden
+                        )
+                        SettingsSwitchRow(
+                            title = "Confirm Before Deleting Files",
+                            subtitle = "Ask confirmation before permanent deletion",
+                            checked = preferences.confirmDelete,
+                            onCheckedChange = onToggleConfirmDelete
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = onOpenAddons, modifier = Modifier.fillMaxWidth()) {
+                            Text("PaneVault Extensions & Add-ons ($addonCount)")
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.DISPLAY -> {
+                    SettingsSectionCard(title = "Scale & Layout (Verified Live)") {
+                        val uiPct = (preferences.uiFontScale * 100f).roundToInt()
+                        Text(
+                            "App & UI Text Scale: $uiPct%",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = mono),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            "Instant Windows 11–style DPI text scaling across toolbars, menus, and dialogs",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onSetUiFontScale((preferences.uiFontScale - 0.05f).coerceIn(0.8f, 1.45f)) },
+                                modifier = Modifier.testTag("settings_ui_scale_minus")
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease UI font scale")
+                            }
+                            Slider(
+                                value = preferences.uiFontScale,
+                                onValueChange = { onSetUiFontScale(it.coerceIn(0.8f, 1.45f)) },
+                                valueRange = 0.8f..1.45f,
+                                modifier = Modifier.weight(1f).testTag("settings_ui_scale_slider")
+                            )
+                            IconButton(
+                                onClick = { onSetUiFontScale((preferences.uiFontScale + 0.05f).coerceIn(0.8f, 1.45f)) },
+                                modifier = Modifier.testTag("settings_ui_scale_plus")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Increase UI font scale")
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        val filePct = (preferences.fileListFontScale * 100f).roundToInt()
+                        Text(
+                            "File & Folder Display Size: $filePct%",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = mono),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            "Scales file/folder names, metadata labels, and thumbnails inside both panes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onSetFileListFontScale((preferences.fileListFontScale - 0.05f).coerceIn(0.75f, 1.6f)) },
+                                modifier = Modifier.testTag("settings_file_scale_minus")
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease file display scale")
+                            }
+                            Slider(
+                                value = preferences.fileListFontScale,
+                                onValueChange = { onSetFileListFontScale(it.coerceIn(0.75f, 1.6f)) },
+                                valueRange = 0.75f..1.6f,
+                                modifier = Modifier.weight(1f).testTag("settings_file_scale_slider")
+                            )
+                            IconButton(
+                                onClick = { onSetFileListFontScale((preferences.fileListFontScale + 0.05f).coerceIn(0.75f, 1.6f)) },
+                                modifier = Modifier.testTag("settings_file_scale_plus")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Increase file display scale")
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSetUiFontScale(1f)
+                                    onSetFileListFontScale(1f)
+                                }
+                            ) { Text("Reset 100%") }
+                            OutlinedButton(onClick = onOpenSystemDisplaySettings) {
+                                Text("Android Display Settings")
+                            }
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.PERSONALIZATION -> {
+                    SettingsSectionCard(title = "Theme Mode & Backdrop") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Win11ThemeChoiceChip(
+                                label = "System",
+                                icon = Icons.Rounded.SettingsBrightness,
+                                selected = preferences.themeMode == ThemeMode.SYSTEM,
+                                onClick = { onSetTheme(ThemeMode.SYSTEM) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Win11ThemeChoiceChip(
+                                label = "Light",
+                                icon = Icons.Rounded.LightMode,
+                                selected = preferences.themeMode == ThemeMode.LIGHT,
+                                onClick = { onSetTheme(ThemeMode.LIGHT) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Win11ThemeChoiceChip(
+                                label = "Dark",
+                                icon = Icons.Rounded.DarkMode,
+                                selected = preferences.themeMode == ThemeMode.DARK,
+                                onClick = { onSetTheme(ThemeMode.DARK) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onOpenThemeStudio,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_open_theme_studio_btn")
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Theme Studio ($customThemeCount) • $activeThemeName", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.WORKSPACE -> {
+                    SettingsSectionCard(title = "Workspace Chrome & Element Visibility") {
+                        SettingsSwitchRow(
+                            title = "Minimal Touch-Only Mode (Hide Bottom Controls)",
+                            subtitle = "Hides the bottom file & folder action bar; access all tools via Touch & Hold",
+                            checked = preferences.hideBottomActionBar,
+                            onCheckedChange = onToggleHideBottomBar,
+                            tag = "toggle_hide_bottom_bar"
+                        )
+                        SettingsSwitchRow(
+                            title = "Futuristic Telemetry HUD Strip",
+                            subtitle = "Shows live RAM headroom, active clipboard, and futuristic shortcut pills",
+                            checked = preferences.showFuturisticHud,
+                            onCheckedChange = onToggleShowFuturisticHud,
+                            tag = "toggle_futuristic_hud"
+                        )
+                        SettingsSwitchRow(
+                            title = "Top Quick Action Icons (Music / Video / Layout / Theme)",
+                            subtitle = "Show quick utility icons in the top bar",
+                            checked = preferences.showTopQuickActions,
+                            onCheckedChange = onToggleShowTopQuickActions
+                        )
+                        SettingsSwitchRow(
+                            title = "Pane Path Breadcrumb Bar",
+                            subtitle = "Show breadcrumb path bar under each pane header",
+                            checked = preferences.showPathBar,
+                            onCheckedChange = onToggleShowPathBar
+                        )
+                        SettingsSwitchRow(
+                            title = "Pane Item & Storage Footer",
+                            subtitle = "Show live item counts and selection counters at pane bottom",
+                            checked = preferences.showPaneFooter,
+                            onCheckedChange = onToggleShowPaneFooter
+                        )
+                        SettingsSwitchRow(
+                            title = "Floating Mini Audio Bar",
+                            subtitle = "Display live background Now Playing bar above workspace",
+                            checked = preferences.showMiniPlayerBar,
+                            onCheckedChange = onToggleShowMiniPlayerBar
+                        )
+                    }
+                }
+
+                Win11SettingsCategory.MEDIA -> {
+                    SettingsSectionCard(title = "Video & Audio Playback") {
+                        SettingsSwitchRow(
+                            title = "Keep Screen Awake While Video Plays",
+                            subtitle = "Screen stays awake during playback and sleeps once paused or finished",
+                            checked = preferences.keepVideoScreenOn,
+                            onCheckedChange = onToggleKeepVideoScreenOn,
+                            tag = "toggle_keep_screen_on"
+                        )
+                        SettingsSwitchRow(
+                            title = "Auto-Scan Storage for Music & Video",
+                            subtitle = "Continuously index songs and videos across internal/external storage",
+                            checked = preferences.autoBackgroundMediaScan,
+                            onCheckedChange = onToggleAutoBackgroundMediaScan
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onOpenMusicLibrary, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Music")
+                            }
+                            OutlinedButton(onClick = onOpenVideoLibrary, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Videos")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = onOpenSystemSoundSettings, modifier = Modifier.fillMaxWidth()) {
+                            Text("Android Sound & Output Settings")
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.STORAGE -> {
+                    SettingsSectionCard(title = "Storage Access & Connected Drives") {
+                        Text(
+                            if (allFilesAccessGranted) "All-Files Storage Access: Granted" else "All-Files Storage Access: Needs Permission",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (allFilesAccessGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!allFilesAccessGranted) {
+                                Button(onClick = onRequestAllFilesAccess, modifier = Modifier.weight(1f)) {
+                                    Text("Grant Full Access")
+                                }
+                            }
+                            OutlinedButton(onClick = onMountAndroidDataSaf, modifier = Modifier.weight(1f)) {
+                                Text("Mount Android/data (SAF)")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = onOpenSystemStorageSettings, modifier = Modifier.fillMaxWidth()) {
+                            Text("Android Storage Sense & Cleaner")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        storageLocations.forEach { loc ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(loc.label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (loc.freeBytes > 0L) {
+                                    Text(
+                                        "${FileClassifier.formatBytes(loc.freeBytes)} free",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.APPS -> {
+                    SettingsSectionCard(title = "Installed Apps & Package Inspector") {
+                        Text(
+                            "Inspect .apk / .apkm / .xapk bundles, export split archives, manage app info & uninstall",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onOpenAppManager,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_open_apps_btn")
+                        ) {
+                            Icon(Icons.Rounded.Android, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open App & Package Manager ($installedAppsCount)")
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = onOpenDefaultApps, modifier = Modifier.fillMaxWidth()) {
+                            Text("Set Default Music & Video Handlers")
+                        }
+                    }
+                }
+
+                Win11SettingsCategory.SECURITY -> {
+                    SettingsSectionCard(title = "Superuser & System Root") {
+                        val rootAvailLabel = when (rootStatus.availability) {
+                            RootAvailability.GRANTED -> "Superuser Binary Active (${rootStatus.suPath ?: "su"})"
+                            RootAvailability.AVAILABLE -> "Superuser Binary Found (${rootStatus.suPath ?: "su"}) — toggle to elevate"
+                            RootAvailability.DENIED -> "Root permission denied by manager"
+                            RootAvailability.UNAVAILABLE -> "Device not rooted (STD mode active)"
+                            RootAvailability.CHECKING -> "Detecting root availability…"
+                        }
+                        SettingsSwitchRow(
+                            title = "Enable Root Explorer Mode",
+                            subtitle = rootAvailLabel,
+                            checked = preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED,
+                            onCheckedChange = onToggleRoot
+                        )
+                    }
+                }
+
+                Win11SettingsCategory.ABOUT -> {
+                    SettingsSectionCard(title = "PaneVault Futuristic Commander") {
+                        Text("Dual-Pane Commander • Media Studio • Archive & Disc Engine", style = MaterialTheme.typography.titleSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Android API ${android.os.Build.VERSION.SDK_INT} • Min SDK 28 (Android 9.0)\n" +
+                                "Supports ISO-9660/Joliet, FAT12/16/32 IMG, 7Z/ZIP/TAR/GZ/BZ2/XZ/ZSTD, Split Volumes, APK/APKM/XAPK Inspection, LRC Sync & RBJ 10-Band EQ.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    tag: String = ""
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier
+        )
+    }
+}
+
+@Composable
+private fun Win11ThemeChoiceChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

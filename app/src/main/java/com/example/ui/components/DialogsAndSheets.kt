@@ -1,0 +1,1088 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.AppPreferences
+import com.example.data.ArchiveEntryInfo
+import com.example.data.BackendType
+import com.example.data.FileClassifier
+import com.example.data.FileNode
+import com.example.data.FilePropertiesInfo
+import com.example.data.LayoutMode
+import com.example.data.PaneId
+import com.example.data.PaneViewMode
+import com.example.data.RootAvailability
+import com.example.data.RootStatus
+import com.example.data.SortBy
+import com.example.data.SortOrder
+import com.example.data.StorageLocation
+import com.example.data.ThemeMode
+import com.example.data.TransferProgress
+import com.example.ui.theme.LocalPaneVaultColors
+import com.example.ui.theme.LocalPaneVaultStyle
+
+@Composable
+fun TextInputDialog(
+    title: String,
+    label: String,
+    initialValue: String = "",
+    confirmLabel: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var value by remember { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dialog_text_input")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(value.trim()) },
+                enabled = value.isNotBlank(),
+                modifier = Modifier.testTag("dialog_confirm_btn")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ConfirmDeleteDialog(
+    count: Int,
+    firstName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete $count item${if (count == 1) "" else "s"}?", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Text(
+                if (count == 1) "\"$firstName\" will be permanently removed."
+                else "$count selected items will be permanently removed from disk.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("delete_confirm_btn")
+            ) {
+                Text("Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun TransferProgressDialog(
+    progress: TransferProgress,
+    onCancel: () -> Unit = {}
+) {
+    val mono = LocalPaneVaultStyle.current.monoFontFamily
+    val rawFraction = when {
+        progress.isScanning || progress.isIndeterminate -> 0f
+        progress.totalBytes > 0L -> (progress.bytesProcessed.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+        progress.total > 0 -> (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val smoothFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 120),
+        label = "transferProgress"
+    )
+    val percent = (rawFraction * 100f).toInt().coerceIn(0, 100)
+
+    AlertDialog(
+        onDismissRequest = {},
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = progress.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!progress.isScanning && !progress.isIndeterminate) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "$percent%",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = mono,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = progress.currentFile,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (progress.isScanning || progress.isIndeterminate) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { smoothFraction },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Item count & byte progress
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val leftLabel = when {
+                        progress.isScanning -> "${progress.total} found"
+                        progress.totalBytes > 0L ->
+                            "${FileClassifier.formatBytes(progress.bytesProcessed)} / ${FileClassifier.formatBytes(progress.totalBytes)}"
+                        else -> "${progress.completed} / ${progress.total} items"
+                    }
+                    Text(
+                        text = leftLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!progress.isScanning && progress.speedBytesPerSec > 0L) {
+                        Text(
+                            text = FileClassifier.formatSpeed(progress.speedBytesPerSec),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = mono,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (progress.total > 1 && progress.totalBytes > 0L) {
+                        Text(
+                            text = "${progress.completed}/${progress.total}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Elapsed & Exact / Estimated Remaining Duration
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Elapsed ${FileClassifier.formatElapsedCompact(progress.elapsedMillis)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val etaText = if (progress.isScanning) {
+                            "Estimating total…"
+                        } else {
+                            FileClassifier.formatEta(progress.etaMillis, progress.isExactEta)
+                        }
+                        Text(
+                            text = etaText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = mono,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            if (progress.canCancel) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("cancel_transfer_btn")
+                ) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StorageLocationsSheet(
+    paneId: PaneId,
+    locations: List<StorageLocation>,
+    onSelectLocation: (StorageLocation) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+    onMountSafFolder: () -> Unit,
+    onImportMedia: () -> Unit,
+    onImportDocs: () -> Unit,
+    onSyncOpposite: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = "Locations • ${if (paneId == PaneId.LEFT) "Pane A" else "Pane B"}",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Quick Zero-Permission Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onMountSafFolder()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("mount_saf_btn")
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mount SAF", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onImportMedia()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Media", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onImportDocs()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Files", maxLines = 1)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onSyncOpposite()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Sync Opposite Pane to Current Path")
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+            ) {
+                items(locations, key = { it.id }) { loc ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onSelectLocation(loc)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val icon = when {
+                            loc.backend == BackendType.ROOT -> Icons.Rounded.Security
+                            loc.isRemovableOrSaf -> Icons.Rounded.Folder
+                            loc.id == "ext_app" -> Icons.Rounded.PhoneAndroid
+                            else -> Icons.Rounded.Storage
+                        }
+                        val tint = when {
+                            loc.backend == BackendType.ROOT -> LocalPaneVaultColors.current.rootAccent
+                            loc.isRemovableOrSaf -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Surface(
+                            color = tint.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(loc.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val freeText = if (loc.freeBytes > 0L) " • ${FileClassifier.formatBytes(loc.freeBytes)} free" else ""
+                            Text(
+                                text = loc.subtitle + freeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (loc.isRemovableOrSaf) {
+                            IconButton(onClick = { onRemoveBookmark(loc.path) }) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Unmount bookmark", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SortAndViewSheet(
+    paneId: PaneId,
+    currentSortBy: SortBy,
+    currentOrder: SortOrder,
+    viewMode: PaneViewMode,
+    onApplySort: (SortBy, SortOrder) -> Unit,
+    onSetViewMode: (PaneViewMode) -> Unit,
+    onToggleSearch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = "View & Sort • ${if (paneId == PaneId.LEFT) "Pane A" else "Pane B"}",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = viewMode == PaneViewMode.TREE,
+                    onClick = { onSetViewMode(PaneViewMode.TREE) },
+                    label = { Text("Tree") }
+                )
+                FilterChip(
+                    selected = viewMode == PaneViewMode.LIST,
+                    onClick = { onSetViewMode(PaneViewMode.LIST) },
+                    label = { Text("List") }
+                )
+                FilterChip(
+                    selected = viewMode == PaneViewMode.GRID,
+                    onClick = { onSetViewMode(PaneViewMode.GRID) },
+                    label = { Text("Grid") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        onDismiss()
+                        onToggleSearch()
+                    },
+                    label = { Text("Filter") }
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Sort By", style = MaterialTheme.typography.titleSmall)
+            }
+            SortBy.entries.forEach { sort ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onApplySort(sort, currentOrder) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = sort == currentSortBy,
+                        onClick = { onApplySort(sort, currentOrder) }
+                    )
+                    Text(sort.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = currentOrder == SortOrder.ASC,
+                    onClick = { onApplySort(currentSortBy, SortOrder.ASC) },
+                    label = { Text("Ascending") }
+                )
+                FilterChip(
+                    selected = currentOrder == SortOrder.DESC,
+                    onClick = { onApplySort(currentSortBy, SortOrder.DESC) },
+                    label = { Text("Descending") }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(
+    preferences: AppPreferences,
+    rootStatus: RootStatus,
+    allFilesAccessGranted: Boolean,
+    addonCount: Int,
+    onOpenAddons: () -> Unit,
+    customThemeCount: Int,
+    activeThemeName: String,
+    onOpenThemeStudio: () -> Unit,
+    onOpenMusicLibrary: () -> Unit = {},
+    onOpenDefaultApps: () -> Unit = {},
+    onRequestAllFilesAccess: () -> Unit,
+    onMountAndroidDataSaf: () -> Unit,
+    onSetTheme: (ThemeMode) -> Unit,
+    onToggleRoot: (Boolean) -> Unit,
+    onToggleHidden: (Boolean) -> Unit,
+    onSetLayout: (LayoutMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalPaneVaultColors.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text("PaneVault Settings", style = MaterialTheme.typography.headlineSmall)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Appearance / Dark Mode Selector
+            Text("Appearance", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ThemeChoiceChip(
+                    label = "System",
+                    icon = Icons.Rounded.SettingsBrightness,
+                    selected = preferences.themeMode == ThemeMode.SYSTEM,
+                    onClick = { onSetTheme(ThemeMode.SYSTEM) },
+                    modifier = Modifier.weight(1f)
+                )
+                ThemeChoiceChip(
+                    label = "Light",
+                    icon = Icons.Rounded.LightMode,
+                    selected = preferences.themeMode == ThemeMode.LIGHT,
+                    onClick = { onSetTheme(ThemeMode.LIGHT) },
+                    modifier = Modifier.weight(1f)
+                )
+                ThemeChoiceChip(
+                    label = "Dark",
+                    icon = Icons.Rounded.DarkMode,
+                    selected = preferences.themeMode == ThemeMode.DARK,
+                    onClick = { onSetTheme(ThemeMode.DARK) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenThemeStudio,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_theme_studio_btn")
+            ) {
+                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Theme Studio ($customThemeCount) • $activeThemeName", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Layout Mode
+            Text("Pane Layout", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL,
+                    onClick = { onSetLayout(LayoutMode.SPLIT_VERTICAL) },
+                    label = { Text("Side by Side", maxLines = 1) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = preferences.layoutMode == LayoutMode.SPLIT_HORIZONTAL,
+                    onClick = { onSetLayout(LayoutMode.SPLIT_HORIZONTAL) },
+                    label = { Text("Stacked", maxLines = 1) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = preferences.layoutMode == LayoutMode.SINGLE_EXPANDED,
+                    onClick = { onSetLayout(LayoutMode.SINGLE_EXPANDED) },
+                    label = { Text("Single", maxLines = 1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Full Storage & /Android/data Access Card
+            Surface(
+                color = if (allFilesAccessGranted) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Storage,
+                            contentDescription = null,
+                            tint = if (allFilesAccessGranted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("All Files Access", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (allFilesAccessGranted) "GRANTED (Full Storage R/W)" else "PERMISSION REQUIRED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (allFilesAccessGranted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Grants direct access to internal storage. On Android 13–15+, restricted /Android/data folders additionally require SAF mount or Root (SU).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRequestAllFilesAccess,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("grant_all_files_btn")
+                        ) {
+                            Text(if (allFilesAccessGranted) "Manage" else "Grant Access", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onMountAndroidDataSaf,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mount_android_data_btn")
+                        ) {
+                            Text("/Android/data", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Root Privileges Card
+            Surface(
+                color = if (preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED) {
+                    ext.rootContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = if (preferences.rootModeEnabled) ext.rootAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Root Privileges (SU)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = rootStatus.availability.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (rootStatus.availability == RootAvailability.GRANTED) {
+                                    ext.rootAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        Switch(
+                            checked = preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED,
+                            onCheckedChange = onToggleRoot,
+                            modifier = Modifier.testTag("settings_root_switch")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = rootStatus.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Add-on Packages Card
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Extension,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Add-on Packages", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "$addonCount installed • Load .pvaddon tools & presets",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = onOpenAddons,
+                        modifier = Modifier.testTag("settings_open_addons_btn")
+                    ) {
+                        Text("Manage")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Default Media Player & Android Integration Card
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Music & Video Player", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Registered for Audio, Video & M3U/M3U8 playlists",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Choose PaneVault when opening media files, or open App Info → Open by default to configure system playback defaults.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenMusicLibrary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_music_btn")
+                        ) {
+                            Text("Music Hub", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenDefaultApps,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_default_apps_btn")
+                        ) {
+                            Text("App Defaults", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Hidden files toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleHidden(!preferences.showHiddenFiles) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Show Hidden Files", style = MaterialTheme.typography.bodyLarge)
+                    Text("Display dotfiles (.gitignore, .config)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = preferences.showHiddenFiles,
+                    onCheckedChange = onToggleHidden
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Android 9–10 uses Storage Permission; Android 11+ uses All Files Access (MANAGE_EXTERNAL_STORAGE); Android 13+ /Android/data uses SAF or Root.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeChoiceChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArchiveInspectorSheet(
+    node: FileNode,
+    entries: List<ArchiveEntryInfo>,
+    oppositeLabel: String,
+    onExtract: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.FolderZip, contentDescription = null, tint = LocalPaneVaultColors.current.archiveColor, modifier = Modifier.size(28.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(node.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${entries.size} entries • ${FileClassifier.formatBytes(node.sizeBytes)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Button(onClick = onExtract, modifier = Modifier.testTag("extract_archive_btn")) {
+                    Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Extract → $oppositeLabel", maxLines = 1)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+            ) {
+                items(entries, key = { it.name }) { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Archive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            entry.name,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!entry.isDirectory) {
+                            Text(
+                                FileClassifier.formatBytes(entry.sizeBytes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FilePropertiesSheet(
+    info: FilePropertiesInfo,
+    rootEnabled: Boolean,
+    onApplyChmod: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var chmodInput by remember { mutableStateOf("644") }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FileThumbnail(node = info.node, sizeDp = 44)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(info.node.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(info.node.mimeType, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            PropertyRow("Path", info.node.path)
+            PropertyRow(
+                "Size",
+                if (info.node.isDirectory && info.totalDirSize != null) {
+                    "${FileClassifier.formatBytes(info.totalDirSize)} (${info.itemCount ?: 0} items)"
+                } else {
+                    "${FileClassifier.formatBytes(info.node.sizeBytes)} (${info.node.sizeBytes} bytes)"
+                }
+            )
+            PropertyRow("Modified", FileClassifier.formatDateFull(info.node.lastModifiedMillis))
+            PropertyRow("Permissions", "${info.node.permissions}  •  owner: ${info.node.owner.ifBlank { "—" }}")
+            PropertyRow("Backend", info.node.backend.name)
+            PropertyRow("MD5", info.md5)
+            PropertyRow("SHA-256", info.sha256)
+
+            if (rootEnabled && info.node.backend != BackendType.SAF) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = chmodInput,
+                        onValueChange = { chmodInput = it.filter { ch -> ch in '0'..'7' }.take(4) },
+                        label = { Text("chmod (octal)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { onApplyChmod(chmodInput) }) {
+                        Text("Apply")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Hex Header Preview", style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = info.hexPreview,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropertyRow(label: String, value: String) {
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "PaneVault",
+  "description": "A native dual-pane Android file manager with side-by-side navigation, root privilege support, switchable dark mode, and full multimedia playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,660 @@
+package com.example.data.media
+
+import android.app.Notification
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.example.data.BackendType
+import com.example.data.FileNode
+import com.example.data.audio.TenBandEqAudioProcessor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+enum class RepeatCycle { OFF, ALL, ONE }
+
+@Immutable
+data class AudioPlaybackState(
+    val hasActiveSession: Boolean = false,
+    val queue: List<FileNode> = emptyList(),
+    val trackIndex: Int = 0,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatCycle = RepeatCycle.ALL,
+    val speed: Float = 1f,
+    val playlistLabel: String = "",
+    val crossfadeSeconds: Int = 0,
+    val crossfadeActiveLabel: String? = null,
+    val sleepRemainingLabel: String? = null,
+    val sleepEndOfTrack: Boolean = false,
+    val embeddedArt: Bitmap? = null,
+    val currentTags: MediaTagData? = null
+) {
+    val currentTrack: FileNode?
+        get() = queue.getOrNull(trackIndex) ?: queue.firstOrNull()
+
+    fun toNowPlayingSnapshot(): NowPlayingSnapshot? {
+        val current = currentTrack ?: return null
+        if (!hasActiveSession) return null
+        val title = currentTags?.title?.ifBlank { current.name.substringBeforeLast('.') }
+            ?: current.name.substringBeforeLast('.')
+        val subtitle = currentTags?.artist?.ifBlank { playlistLabel } ?: playlistLabel
+        return NowPlayingSnapshot(
+            title = title,
+            subtitle = subtitle,
+            items = queue,
+            currentIndex = trackIndex,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            playlistLabel = playlistLabel
+        )
+    }
+}
+
+/**
+ * Shared singleton controller that bridges ViewModel/Compose UI to the foreground
+ * [PaneVaultAudioService] so music keeps playing with the screen off or while browsing files.
+ */
+object AudioPlaybackController {
+    private val _state = MutableStateFlow(AudioPlaybackState())
+    val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+
+    @Volatile
+    private var activeService: PaneVaultAudioService? = null
+
+    @Volatile
+    var nodeMaterializer: (suspend (FileNode) -> Result<File>)? = null
+
+    @Volatile
+    var metadataReader: (suspend (FileNode) -> MediaTagData)? = null
+
+    private var pendingCommand: (PaneVaultAudioService.() -> Unit)? = null
+
+    internal fun attachService(service: PaneVaultAudioService) {
+        activeService = service
+        val cmd = pendingCommand
+        pendingCommand = null
+        cmd?.invoke(service)
+    }
+
+    internal fun detachService(service: PaneVaultAudioService) {
+        if (activeService === service) activeService = null
+    }
+
+    internal fun publish(transform: (AudioPlaybackState) -> AudioPlaybackState) {
+        _state.update(transform)
+    }
+
+    private fun dispatch(context: Context, action: PaneVaultAudioService.() -> Unit) {
+        val svc = activeService
+        if (svc != null) {
+            svc.action()
+        } else {
+            pendingCommand = action
+            val intent = Intent(context.applicationContext, PaneVaultAudioService::class.java)
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+    }
+
+    fun playQueue(
+        context: Context,
+        items: List<FileNode>,
+        initialIndex: Int,
+        startShuffled: Boolean,
+        playlistLabel: String,
+        eqEnabled: Boolean,
+        eqPreampDb: Float,
+        eqBandsDb: List<Float>,
+        crossfadeSeconds: Int
+    ) {
+        if (items.isEmpty()) return
+        dispatch(context) {
+            applyEq(eqEnabled, eqPreampDb, eqBandsDb)
+            setCrossfadeSeconds(crossfadeSeconds)
+            startQueue(items, initialIndex, startShuffled, playlistLabel)
+        }
+    }
+
+    fun togglePlayPause() = activeService?.togglePlayPause()
+    fun skipNext() = activeService?.skipNext()
+    fun skipPrevious() = activeService?.skipPrevious()
+    fun seekTo(positionMs: Long) = activeService?.seekTo(positionMs)
+    fun jumpTo(index: Int) = activeService?.jumpTo(index)
+    fun moveQueueItem(from: Int, to: Int) = activeService?.moveQueueItem(from, to)
+    fun removeQueueItem(index: Int) = activeService?.removeQueueItem(index)
+    fun toggleShuffle() = activeService?.toggleShuffle()
+    fun cycleRepeat() = activeService?.cycleRepeat()
+    fun setSpeed(speed: Float) = activeService?.setSpeed(speed)
+    fun setSleepMinutes(minutes: Int) = activeService?.setSleepMinutes(minutes)
+    fun setSleepEndOfTrack() = activeService?.setSleepEndOfTrack()
+    fun updateEq(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) =
+        activeService?.applyEq(enabled, preampDb, bandsDb)
+    fun updateCrossfade(seconds: Int) = activeService?.setCrossfadeSeconds(seconds)
+    fun refreshCurrentTags() = activeService?.reloadCurrentTrackTags()
+    fun stopAndDismiss() = activeService?.stopPlaybackAndSelf()
+}
+
+@OptIn(UnstableApi::class)
+class PaneVaultAudioService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private lateinit var eqProcessorA: TenBandEqAudioProcessor
+    private lateinit var eqProcessorB: TenBandEqAudioProcessor
+    private lateinit var playerA: ExoPlayer
+    private lateinit var playerB: ExoPlayer
+    private lateinit var mediaBridge: SystemMediaBridge
+
+    private var activeDeckIsA = true
+    private var isCrossfading = false
+    private var crossfadeStartedAtMs = 0L
+    private var duckScale = 1f
+    private var crossfadeSeconds = 0
+
+    private var sleepEndAtMs = 0L
+    private var sleepEndOfTrack = false
+    private var pollJob: Job? = null
+    private var loadTrackJob: Job? = null
+    private var isForegroundStarted = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        eqProcessorA = TenBandEqAudioProcessor()
+        eqProcessorB = TenBandEqAudioProcessor()
+        playerA = buildEqExoPlayer(this, eqProcessorA)
+        playerB = buildEqExoPlayer(this, eqProcessorB)
+
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                val anyPlaying = playerA.isPlaying || playerB.isPlaying
+                AudioPlaybackController.publish { it.copy(isPlaying = anyPlaying) }
+                syncNotification()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && !isCrossfading) {
+                    if (sleepEndOfTrack) {
+                        sleepEndOfTrack = false
+                        pauseAll()
+                        AudioPlaybackController.publish {
+                            it.copy(sleepEndOfTrack = false, sleepRemainingLabel = null, isPlaying = false)
+                        }
+                        return
+                    }
+                    val snap = AudioPlaybackController.state.value
+                    when (snap.repeatMode) {
+                        RepeatCycle.ONE -> {
+                            activePlayer().seekTo(0L)
+                            activePlayer().play()
+                        }
+                        RepeatCycle.ALL -> if (snap.queue.size > 1) skipNext()
+                        RepeatCycle.OFF -> if (snap.trackIndex < snap.queue.lastIndex) skipNext()
+                    }
+                }
+            }
+        }
+        playerA.addListener(listener)
+        playerB.addListener(listener)
+
+        mediaBridge = SystemMediaBridge(
+            context = this,
+            onPlayPause = { togglePlayPause() },
+            onNext = { skipNext() },
+            onPrevious = { skipPrevious() },
+            onSeekTo = { seekTo(it) },
+            onStop = { stopPlaybackAndSelf() },
+            onPauseForNoisyOrFocusLoss = { pauseAll() },
+            onDuckVolume = { scale ->
+                duckScale = scale
+                if (!isCrossfading) activePlayer().volume = scale
+            }
+        )
+        mediaBridge.start()
+        promoteForeground(mediaBridge.buildIdleNotification())
+        AudioPlaybackController.attachService(this)
+        startPollingLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isForegroundStarted) {
+            promoteForeground(mediaBridge.buildIdleNotification())
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun promoteForeground(notification: Notification) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    SystemMediaBridge.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(SystemMediaBridge.NOTIFICATION_ID, notification)
+            }
+            isForegroundStarted = true
+        }
+    }
+
+    private fun activePlayer(): ExoPlayer = if (activeDeckIsA) playerA else playerB
+    private fun standbyPlayer(): ExoPlayer = if (activeDeckIsA) playerB else playerA
+
+    fun applyEq(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) {
+        eqProcessorA.updateSettings(enabled, preampDb, bandsDb)
+        eqProcessorB.updateSettings(enabled, preampDb, bandsDb)
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        crossfadeSeconds = seconds.coerceIn(0, 30)
+        AudioPlaybackController.publish { it.copy(crossfadeSeconds = crossfadeSeconds) }
+    }
+
+    fun startQueue(
+        items: List<FileNode>,
+        initialIndex: Int,
+        startShuffled: Boolean,
+        playlistLabel: String
+    ) {
+        val safeIdx = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val arranged = if (startShuffled && items.size > 1) {
+            val picked = items[safeIdx]
+            listOf(picked) + items.filterIndexed { i, _ -> i != safeIdx }.shuffled()
+        } else {
+            items
+        }
+        val startIndex = if (startShuffled) 0 else safeIdx
+        isCrossfading = false
+        standbyPlayer().stop()
+        mediaBridge.requestAudioFocus()
+        AudioPlaybackController.publish {
+            it.copy(
+                hasActiveSession = true,
+                queue = arranged,
+                trackIndex = startIndex,
+                shuffleEnabled = startShuffled,
+                playlistLabel = playlistLabel,
+                crossfadeActiveLabel = null,
+                positionMs = 0L,
+                durationMs = 0L
+            )
+        }
+        loadAndPlayCurrent()
+    }
+
+    private fun loadAndPlayCurrent() {
+        val track = AudioPlaybackController.state.value.currentTrack ?: return
+        loadTrackJob?.cancel()
+        loadTrackJob = serviceScope.launch {
+            val tags = AudioPlaybackController.metadataReader?.invoke(track)
+            val art = withContext(Dispatchers.IO) { extractEmbeddedArt(this@PaneVaultAudioService, track) }
+            AudioPlaybackController.publish {
+                it.copy(currentTags = tags, embeddedArt = art)
+            }
+            val uri = resolveAudioUri(track) ?: run {
+                AudioPlaybackController.nodeMaterializer?.invoke(track)?.getOrNull()?.let { Uri.fromFile(it) }
+            }
+            if (uri != null && !isCrossfading) {
+                val active = activePlayer()
+                val snap = AudioPlaybackController.state.value
+                active.setMediaItem(MediaItem.fromUri(uri))
+                active.volume = duckScale
+                active.repeatMode = if (snap.repeatMode == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                active.setPlaybackSpeed(snap.speed)
+                active.prepare()
+                active.playWhenReady = true
+                syncNotification()
+            }
+        }
+    }
+
+    fun reloadCurrentTrackTags() {
+        val track = AudioPlaybackController.state.value.currentTrack ?: return
+        serviceScope.launch {
+            val tags = AudioPlaybackController.metadataReader?.invoke(track)
+            AudioPlaybackController.publish { it.copy(currentTags = tags) }
+            syncNotification()
+        }
+    }
+
+    private fun pauseAll() {
+        playerA.pause()
+        playerB.pause()
+        AudioPlaybackController.publish { it.copy(isPlaying = false) }
+        syncNotification()
+    }
+
+    fun togglePlayPause() {
+        val active = activePlayer()
+        if (active.isPlaying || standbyPlayer().isPlaying) {
+            pauseAll()
+        } else {
+            mediaBridge.requestAudioFocus()
+            active.play()
+            syncNotification()
+        }
+    }
+
+    fun skipNext() {
+        val snap = AudioPlaybackController.state.value
+        if (snap.queue.isEmpty()) return
+        isCrossfading = false
+        standbyPlayer().stop()
+        val nextIdx = (snap.trackIndex + 1) % snap.queue.size
+        AudioPlaybackController.publish { it.copy(trackIndex = nextIdx, crossfadeActiveLabel = null) }
+        loadAndPlayCurrent()
+    }
+
+    fun skipPrevious() {
+        val snap = AudioPlaybackController.state.value
+        if (activePlayer().currentPosition > 4_000L) {
+            activePlayer().seekTo(0L)
+            AudioPlaybackController.publish { it.copy(positionMs = 0L) }
+            syncNotification()
+            return
+        }
+        if (snap.queue.isEmpty()) return
+        isCrossfading = false
+        standbyPlayer().stop()
+        val prevIdx = if (snap.trackIndex > 0) snap.trackIndex - 1 else snap.queue.lastIndex
+        AudioPlaybackController.publish { it.copy(trackIndex = prevIdx, crossfadeActiveLabel = null) }
+        loadAndPlayCurrent()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val safe = positionMs.coerceAtLeast(0L)
+        activePlayer().seekTo(safe)
+        AudioPlaybackController.publish { it.copy(positionMs = safe) }
+        syncNotification()
+    }
+
+    fun jumpTo(index: Int) {
+        val snap = AudioPlaybackController.state.value
+        if (index !in snap.queue.indices) return
+        isCrossfading = false
+        standbyPlayer().stop()
+        AudioPlaybackController.publish { it.copy(trackIndex = index, crossfadeActiveLabel = null) }
+        loadAndPlayCurrent()
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        AudioPlaybackController.publish { snap ->
+            if (from !in snap.queue.indices || to !in snap.queue.indices || from == to) return@publish snap
+            val mutable = snap.queue.toMutableList()
+            val moved = mutable.removeAt(from)
+            mutable.add(to, moved)
+            val nextIdx = when (snap.trackIndex) {
+                from -> to
+                in (from + 1)..to -> snap.trackIndex - 1
+                in to until from -> snap.trackIndex + 1
+                else -> snap.trackIndex
+            }
+            snap.copy(queue = mutable, trackIndex = nextIdx)
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        val snap = AudioPlaybackController.state.value
+        if (snap.queue.size <= 1 || index !in snap.queue.indices) return
+        val mutable = snap.queue.toMutableList()
+        mutable.removeAt(index)
+        val nextIdx = when {
+            index < snap.trackIndex -> snap.trackIndex - 1
+            snap.trackIndex >= mutable.size -> mutable.lastIndex
+            else -> snap.trackIndex
+        }
+        AudioPlaybackController.publish { it.copy(queue = mutable, trackIndex = nextIdx) }
+    }
+
+    fun toggleShuffle() {
+        AudioPlaybackController.publish { snap ->
+            if (snap.queue.size <= 1) return@publish snap.copy(shuffleEnabled = !snap.shuffleEnabled)
+            val current = snap.currentTrack ?: return@publish snap
+            if (!snap.shuffleEnabled) {
+                val rest = snap.queue.filterIndexed { i, _ -> i != snap.trackIndex }.shuffled()
+                snap.copy(queue = listOf(current) + rest, trackIndex = 0, shuffleEnabled = true)
+            } else {
+                snap.copy(shuffleEnabled = false)
+            }
+        }
+    }
+
+    fun cycleRepeat() {
+        AudioPlaybackController.publish { snap ->
+            val next = when (snap.repeatMode) {
+                RepeatCycle.OFF -> RepeatCycle.ALL
+                RepeatCycle.ALL -> RepeatCycle.ONE
+                RepeatCycle.ONE -> RepeatCycle.OFF
+            }
+            activePlayer().repeatMode = if (next == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            snap.copy(repeatMode = next)
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        activePlayer().setPlaybackSpeed(speed)
+        standbyPlayer().setPlaybackSpeed(speed)
+        AudioPlaybackController.publish { it.copy(speed = speed) }
+    }
+
+    fun setSleepMinutes(minutes: Int) {
+        sleepEndOfTrack = false
+        sleepEndAtMs = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        AudioPlaybackController.publish {
+            it.copy(
+                sleepEndOfTrack = false,
+                sleepRemainingLabel = if (minutes > 0) "${minutes}m" else null
+            )
+        }
+    }
+
+    fun setSleepEndOfTrack() {
+        sleepEndAtMs = 0L
+        sleepEndOfTrack = true
+        AudioPlaybackController.publish {
+            it.copy(sleepEndOfTrack = true, sleepRemainingLabel = "End of track")
+        }
+    }
+
+    private fun startPollingLoop() {
+        pollJob?.cancel()
+        pollJob = serviceScope.launch {
+            var tick = 0
+            while (true) {
+                val snap = AudioPlaybackController.state.value
+                val primary = activePlayer()
+                val pos = primary.currentPosition.coerceAtLeast(0L)
+                val dur = primary.duration.coerceAtLeast(0L)
+                val playing = playerA.isPlaying || playerB.isPlaying
+
+                // Sleep timer countdown
+                var sleepLabel = snap.sleepRemainingLabel
+                if (sleepEndAtMs > 0L) {
+                    val left = sleepEndAtMs - System.currentTimeMillis()
+                    if (left <= 0L) {
+                        sleepEndAtMs = 0L
+                        sleepLabel = null
+                        pauseAll()
+                    } else {
+                        val min = left / 60_000L
+                        val sec = (left % 60_000L) / 1000L
+                        sleepLabel = "${min}:${sec.toString().padStart(2, '0')}"
+                    }
+                } else if (!sleepEndOfTrack) {
+                    sleepLabel = null
+                }
+
+                // Dual-deck equal-power crossfade
+                var cfLabel = snap.crossfadeActiveLabel
+                val cfSec = crossfadeSeconds
+                val hasNext = snap.queue.size > 1 && (snap.trackIndex < snap.queue.lastIndex || snap.repeatMode == RepeatCycle.ALL)
+                if (cfSec > 0 && snap.repeatMode != RepeatCycle.ONE && hasNext && dur > (cfSec * 1000L + 4000L)) {
+                    val remainingMs = dur - pos
+                    if (!isCrossfading && primary.isPlaying && remainingMs in 300L..(cfSec * 1000L)) {
+                        val nextIdx = (snap.trackIndex + 1) % snap.queue.size
+                        val nextTrack = snap.queue[nextIdx]
+                        val nextUri = resolveAudioUri(nextTrack)
+                        if (nextUri != null) {
+                            val secondary = standbyPlayer()
+                            secondary.setMediaItem(MediaItem.fromUri(nextUri))
+                            secondary.volume = 0f
+                            secondary.setPlaybackSpeed(snap.speed)
+                            secondary.prepare()
+                            secondary.playWhenReady = true
+                            isCrossfading = true
+                            crossfadeStartedAtMs = System.currentTimeMillis()
+                            cfLabel = "Crossfading → ${nextTrack.name.substringBeforeLast('.')}"
+                        }
+                    }
+                }
+
+                if (isCrossfading && cfSec > 0) {
+                    val elapsed = (System.currentTimeMillis() - crossfadeStartedAtMs).toFloat()
+                    val t = (elapsed / (cfSec * 1000f)).coerceIn(0f, 1f)
+                    primary.volume = cos(t * PI / 2.0).toFloat() * duckScale
+                    standbyPlayer().volume = sin(t * PI / 2.0).toFloat() * duckScale
+                    if (t >= 1f) {
+                        primary.stop()
+                        primary.volume = duckScale
+                        activeDeckIsA = !activeDeckIsA
+                        isCrossfading = false
+                        cfLabel = null
+                        val nextIdx = (snap.trackIndex + 1) % snap.queue.size
+                        AudioPlaybackController.publish { it.copy(trackIndex = nextIdx, crossfadeActiveLabel = null) }
+                        reloadCurrentTrackTags()
+                    }
+                }
+
+                AudioPlaybackController.publish {
+                    it.copy(
+                        isPlaying = playing,
+                        positionMs = pos,
+                        durationMs = dur,
+                        sleepRemainingLabel = sleepLabel,
+                        crossfadeActiveLabel = cfLabel
+                    )
+                }
+
+                tick++
+                if (snap.hasActiveSession && tick % 5 == 0) {
+                    syncNotification()
+                }
+                delay(160)
+            }
+        }
+    }
+
+    private fun syncNotification() {
+        val snap = AudioPlaybackController.state.value
+        val current = snap.currentTrack ?: return
+        val displayTitle = snap.currentTags?.title?.ifBlank { current.name.substringBeforeLast('.') }
+            ?: current.name.substringBeforeLast('.')
+        val displayArtist = snap.currentTags?.artist?.ifBlank { snap.playlistLabel.ifBlank { "PaneVault Music" } }
+            ?: snap.playlistLabel.ifBlank { "PaneVault Music" }
+        val displayAlbum = snap.currentTags?.album.orEmpty()
+        mediaBridge.updateState(
+            title = displayTitle,
+            artist = displayArtist,
+            album = displayAlbum,
+            isPlaying = snap.isPlaying,
+            positionMs = snap.positionMs,
+            durationMs = snap.durationMs,
+            artwork = snap.embeddedArt
+        )
+    }
+
+    fun stopPlaybackAndSelf() {
+        loadTrackJob?.cancel()
+        pollJob?.cancel()
+        playerA.stop()
+        playerB.stop()
+        isCrossfading = false
+        AudioPlaybackController.publish { AudioPlaybackState() }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        pollJob?.cancel()
+        loadTrackJob?.cancel()
+        AudioPlaybackController.detachService(this)
+        mediaBridge.release()
+        playerA.release()
+        playerB.release()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        @OptIn(UnstableApi::class)
+        private fun buildEqExoPlayer(context: Context, processor: TenBandEqAudioProcessor): ExoPlayer {
+            val renderersFactory = object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    ctx: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink = DefaultAudioSink.Builder(ctx)
+                    .setAudioProcessors(arrayOf(processor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .build()
+            }
+            return ExoPlayer.Builder(context, renderersFactory).build()
+        }
+
+        private fun resolveAudioUri(node: FileNode): Uri? = when {
+            node.backend == BackendType.SAF && node.uri != null -> node.uri
+            node.backend == BackendType.LOCAL && File(node.path).exists() -> Uri.fromFile(File(node.path))
+            else -> null
+        }
+
+        private fun extractEmbeddedArt(context: Context, node: FileNode): Bitmap? = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                when {
+                    node.backend == BackendType.SAF && node.uri != null -> retriever.setDataSource(context, node.uri)
+                    node.backend == BackendType.LOCAL && File(node.path).exists() -> retriever.setDataSource(node.path)
+                    else -> return null
+                }
+                val bytes = retriever.embeddedPicture ?: return null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull()
+    }
+}

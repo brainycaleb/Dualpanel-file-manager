@@ -1,0 +1,1618 @@
+package com.example.ui
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.MainActivity
+import com.example.R
+import com.example.data.FileCategory
+import com.example.data.FileClassifier
+import com.example.data.FileNode
+import com.example.data.LayoutMode
+import com.example.data.PaneId
+import com.example.data.RootAvailability
+import com.example.data.ThemeMode
+import com.example.data.ViewerTarget
+import com.example.data.media.AudioPlaybackController
+import com.example.data.media.MediaPlaylistKind
+import com.example.data.theme.CustomThemeSpec
+import com.example.ui.components.AddonInputDialog
+import com.example.ui.components.AddonManagerOverlay
+import com.example.ui.components.AddonResultDialog
+import com.example.ui.components.AppManagerSheet
+import com.example.ui.components.ArchiveIntegrityReportDialog
+import com.example.ui.components.ArchiveRepairReportDialog
+import com.example.ui.components.ArchiveStudioSheet
+import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.CreateArchiveStudioDialog
+import com.example.ui.components.FilePropertiesSheet
+import com.example.ui.components.ItemContextMenuSheet
+import com.example.ui.components.MetadataEditorSheet
+import com.example.ui.components.PackageInspectorSheet
+import com.example.ui.components.PaneView
+import com.example.ui.components.SortAndViewSheet
+import com.example.ui.components.StorageLocationsSheet
+import com.example.ui.components.TextInputDialog
+import com.example.ui.components.ThemeStudioOverlay
+import com.example.ui.components.TransferActionBar
+import com.example.ui.components.TransferProgressDialog
+import com.example.ui.components.Windows11SettingsOverlay
+import com.example.ui.media.AddToPlaylistSheet
+import com.example.ui.media.EnhancedAudioPlayerViewer
+import com.example.ui.media.EnhancedVideoPlayerViewer
+import com.example.ui.media.ImageGalleryViewer
+import com.example.ui.media.MusicLibraryOverlay
+import com.example.ui.media.PdfDocumentViewer
+import com.example.ui.media.TextCodeEditorViewer
+import com.example.ui.media.VideoLibraryOverlay
+import com.example.ui.theme.LocalPaneVaultColors
+import com.example.ui.theme.LocalPaneVaultStyle
+import com.example.ui.theme.resolveWallpaperModel
+import com.example.viewmodel.FileManagerViewModel
+import com.example.viewmodel.UiEvent
+import kotlinx.coroutines.delay
+
+private enum class ActiveDialog {
+    NONE, NEW_FOLDER, NEW_FILE, RENAME, DELETE, ZIP_NAME
+}
+
+@Composable
+fun MainScreen(viewModel: FileManagerViewModel) {
+    val context = LocalContext.current
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val leftPane by viewModel.leftPane.collectAsStateWithLifecycle()
+    val rightPane by viewModel.rightPane.collectAsStateWithLifecycle()
+    val activePaneId by viewModel.activePaneId.collectAsStateWithLifecycle()
+    val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
+    val locations by viewModel.storageLocations.collectAsStateWithLifecycle()
+    val viewerTarget by viewModel.viewerTarget.collectAsStateWithLifecycle()
+    val transferProgress by viewModel.transferProgress.collectAsStateWithLifecycle()
+    val allFilesAccessGranted by viewModel.allFilesAccessGranted.collectAsStateWithLifecycle()
+    val activeTrackTags by viewModel.activeTrackTags.collectAsStateWithLifecycle()
+    val editingMetadata by viewModel.editingMetadata.collectAsStateWithLifecycle()
+    val showMusicLibrary by viewModel.showMusicLibrary.collectAsStateWithLifecycle()
+    val musicTracks by viewModel.musicTracks.collectAsStateWithLifecycle()
+    val musicLoading by viewModel.musicLoading.collectAsStateWithLifecycle()
+    val musicSortBy by viewModel.musicSortBy.collectAsStateWithLifecycle()
+    val musicAscending by viewModel.musicAscending.collectAsStateWithLifecycle()
+    val musicOfflineOnly by viewModel.musicOfflineOnly.collectAsStateWithLifecycle()
+    val audioPlaylists by viewModel.audioPlaylists.collectAsStateWithLifecycle()
+    val videoPlaylists by viewModel.videoPlaylists.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val nowPlaying by viewModel.nowPlaying.collectAsStateWithLifecycle()
+    val hostActivity = remember(context) { context as? MainActivity }
+    val inPipMode by (hostActivity?.inPipMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) })
+        .collectAsStateWithLifecycle()
+    val addons by viewModel.addons.collectAsStateWithLifecycle()
+    val showAddonManager by viewModel.showAddonManager.collectAsStateWithLifecycle()
+    val pendingAddonInput by viewModel.pendingAddonInput.collectAsStateWithLifecycle()
+    val addonResult by viewModel.addonResult.collectAsStateWithLifecycle()
+    val installedThemes by viewModel.installedThemes.collectAsStateWithLifecycle()
+    val activeCustomTheme by viewModel.activeCustomTheme.collectAsStateWithLifecycle()
+    val showThemeStudio by viewModel.showThemeStudio.collectAsStateWithLifecycle()
+    val installedFonts by viewModel.installedFonts.collectAsStateWithLifecycle()
+    val archiveIntegrityReport by viewModel.archiveIntegrityReport.collectAsStateWithLifecycle()
+    val archiveRepairReport by viewModel.archiveRepairReport.collectAsStateWithLifecycle()
+    val archiveBusy by viewModel.archiveBusy.collectAsStateWithLifecycle()
+    val videoItems by viewModel.videoItems.collectAsStateWithLifecycle()
+    val showVideoLibrary by viewModel.showVideoLibrary.collectAsStateWithLifecycle()
+    val videoLoading by viewModel.videoLoading.collectAsStateWithLifecycle()
+    val showAppManager by viewModel.showAppManager.collectAsStateWithLifecycle()
+    val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
+    val appsLoading by viewModel.appsLoading.collectAsStateWithLifecycle()
+    val inspectingPackage by viewModel.inspectingPackage.collectAsStateWithLifecycle()
+    val contextMenuTarget by viewModel.contextMenuTarget.collectAsStateWithLifecycle()
+    val clipboard by viewModel.clipboard.collectAsStateWithLifecycle()
+    val editorTabs by viewModel.editorTabs.collectAsStateWithLifecycle()
+    val activeEditorTabId by viewModel.activeEditorTabId.collectAsStateWithLifecycle()
+    val editingMetadataLyricsMode by viewModel.editingMetadataLyricsMode.collectAsStateWithLifecycle()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAllFilesAccessStatus()
+    }
+
+    val isSystemDark = isSystemInDarkTheme()
+    val isDarkActive = when (preferences.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemDark
+    }
+    val ext = LocalPaneVaultColors.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var activeDialog by remember { mutableStateOf(ActiveDialog.NONE) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var storageSheetPane by remember { mutableStateOf<PaneId?>(null) }
+    var sortSheetPane by remember { mutableStateOf<PaneId?>(null) }
+    var showAddPlaylistNode by remember { mutableStateOf<FileNode?>(null) }
+
+    var ramLabel by remember { mutableStateOf("") }
+    var storageLabel by remember { mutableStateOf("") }
+    LaunchedEffect(preferences.showFuturisticHud) {
+        if (!preferences.showFuturisticHud) return@LaunchedEffect
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        while (true) {
+            runCatching {
+                val mi = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(mi)
+                if (mi.totalMem > 0L) {
+                    ramLabel = "RAM ${FileClassifier.formatBytes(mi.availMem)}/${FileClassifier.formatBytes(mi.totalMem)}"
+                }
+                val stat = StatFs(Environment.getDataDirectory().path)
+                storageLabel = "DISK ${FileClassifier.formatBytes(stat.availableBytes)}"
+            }
+            delay(4000L)
+        }
+    }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshAllFilesAccessStatus()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Gracefully ignored if declined */ }
+
+    var notifPromptedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(showMusicLibrary, viewerTarget) {
+        if (!notifPromptedOnce &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            (showMusicLibrary || viewerTarget is ViewerTarget.AudioPlayer)
+        ) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPromptedOnce = true
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    fun requestFullStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+                context.startActivity(intent)
+            }.onFailure {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
+        } else {
+            legacyStoragePermissionLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
+    }
+
+    // Zero-permission SAF folder mounter
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        treeUri?.let { uri ->
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            viewModel.onSafFolderMounted(uri)
+        }
+    }
+
+    // Zero-permission Android Photo Picker
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
+    }
+
+    // Zero-permission document importer
+    val docsPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
+    }
+
+    // Add-on package importer (.pvaddon / .zip / .json)
+    val addonPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.installAddonFromUri(it) }
+    }
+
+    // Theme (.pvtheme) import & export launchers
+    var pendingExportTheme by remember { mutableStateOf<CustomThemeSpec?>(null) }
+    val themeImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.importThemeFromUri(it) }
+    }
+    val themeExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val spec = pendingExportTheme
+        pendingExportTheme = null
+        if (uri != null && spec != null) {
+            viewModel.exportThemeToUri(spec, uri)
+        }
+    }
+
+    // TTF / OTF font importer
+    val fontImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.installFontFromUri(it) }
+    }
+
+    // Zero-permission Photo Picker for theme wallpaper background
+    var pendingWallpaperCallback by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val cb = pendingWallpaperCallback
+        pendingWallpaperCallback = null
+        if (uri != null && cb != null) {
+            viewModel.importWallpaperForTheme(uri, cb.first, cb.second)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is UiEvent.Snackbar -> snackbarHostState.showSnackbar(event.message)
+                is UiEvent.LaunchIntent -> {
+                    runCatching {
+                        context.startActivity(Intent.createChooser(event.intent, event.chooserTitle))
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("No compatible app found")
+                    }
+                }
+            }
+        }
+    }
+
+    val activePane = if (activePaneId == PaneId.LEFT) leftPane else rightPane
+    val rootActive = preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED
+    val visualStyle = LocalPaneVaultStyle.current
+    val wallpaperModel = remember(visualStyle.backgroundMode, visualStyle.backgroundImageRef) {
+        if (visualStyle.backgroundMode == CustomThemeSpec.BG_MODE_IMAGE) {
+            resolveWallpaperModel(visualStyle.backgroundImageRef)
+        } else null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Optional full-screen wallpaper background with live blur & dim scrim
+        if (wallpaperModel != null) {
+            AsyncImage(
+                model = wallpaperModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && visualStyle.backgroundBlurDp > 0.5.dp) {
+                            Modifier.blur(visualStyle.backgroundBlurDp)
+                        } else Modifier
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = visualStyle.backgroundScrimAlpha))
+            )
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Precision Commander Bar (frosted glass when enabled)
+            Surface(
+                color = if (visualStyle.isGlassEnabled) {
+                    MaterialTheme.colorScheme.surface.copy(alpha = visualStyle.chromeAlpha)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                tonalElevation = if (visualStyle.isGlassEnabled) 0.dp else 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    // Root Status / Quick Toggle Pill
+                    Surface(
+                        color = if (rootActive) ext.rootContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showSettingsSheet = true }
+                            .testTag("root_status_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Security,
+                                contentDescription = stringResource(R.string.root_mode_label),
+                                tint = if (rootActive) ext.rootAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (rootActive) "SU" else "STD",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (rootActive) ext.onRootContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (preferences.showTopQuickActions) {
+                        IconButton(
+                            onClick = { viewModel.openMusicLibrary() },
+                            modifier = Modifier.testTag("top_music_btn")
+                        ) {
+                            Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music Library", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { viewModel.openVideoLibrary() },
+                            modifier = Modifier.testTag("top_video_btn")
+                        ) {
+                            Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { viewModel.openAppManager() },
+                            modifier = Modifier.testTag("top_apps_btn")
+                        ) {
+                            Icon(Icons.Rounded.Android, contentDescription = "App & Package Manager", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { viewModel.refreshBoth() },
+                            modifier = Modifier.testTag("top_refresh_btn")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh), modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { viewModel.cycleLayoutMode() },
+                            modifier = Modifier.testTag("top_layout_btn")
+                        ) {
+                            Icon(
+                                imageVector = when (preferences.layoutMode) {
+                                    LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
+                                    LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
+                                    LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
+                                },
+                                contentDescription = stringResource(R.string.cd_toggle_layout),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
+                            modifier = Modifier.testTag("top_theme_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkActive) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = stringResource(R.string.cd_toggle_theme),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showSettingsSheet = true },
+                        modifier = Modifier.testTag("top_settings_btn")
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings), modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+
+            // Root Active Safety Banner
+            AnimatedVisibility(visible = rootActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ext.rootAccent)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.onError, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.root_active_banner),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onError,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Futuristic Commander Telemetry HUD Strip
+            AnimatedVisibility(
+                visible = preferences.showFuturisticHud &&
+                    viewerTarget == null &&
+                    !showMusicLibrary &&
+                    !showVideoLibrary &&
+                    !showSettingsSheet &&
+                    !showThemeStudio &&
+                    !showAddonManager
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                        alpha = if (visualStyle.isGlassEnabled) (visualStyle.chromeAlpha * 0.85f).coerceIn(0.35f, 0.9f) else 0.72f
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (ramLabel.isNotBlank()) {
+                            HudMetricChip(
+                                icon = Icons.Rounded.Memory,
+                                label = ramLabel
+                            )
+                        }
+                        if (storageLabel.isNotBlank()) {
+                            HudMetricChip(
+                                icon = Icons.Rounded.Storage,
+                                label = storageLabel
+                            )
+                        }
+                        HudActionPill(
+                            icon = Icons.Rounded.LibraryMusic,
+                            label = "Music (${musicTracks.size})",
+                            onClick = { viewModel.openMusicLibrary() },
+                            tag = "hud_music_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.VideoLibrary,
+                            label = "Videos (${videoItems.size})",
+                            onClick = { viewModel.openVideoLibrary() },
+                            tag = "hud_video_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.Android,
+                            label = "Apps",
+                            onClick = { viewModel.openAppManager() },
+                            tag = "hud_apps_chip"
+                        )
+                        val clip = clipboard
+                        if (clip != null && clip.nodes.isNotEmpty()) {
+                            HudActionPill(
+                                icon = Icons.Rounded.ContentPaste,
+                                label = "Paste (${clip.nodes.size})",
+                                highlighted = true,
+                                onClick = { viewModel.pasteClipboardIntoPane(activePaneId) },
+                                tag = "hud_paste_chip"
+                            )
+                        }
+                        HudActionPill(
+                            icon = Icons.Rounded.DashboardCustomize,
+                            label = if (preferences.hideBottomActionBar) "Show Bar" else "Minimal UI",
+                            onClick = { viewModel.setHideBottomActionBar(!preferences.hideBottomActionBar) },
+                            tag = "hud_minimal_chip"
+                        )
+                    }
+                }
+            }
+
+            // Dual-Pane Workspace Container with live draggable split handle
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                val density = LocalDensity.current
+                val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                var liveRatio by remember(preferences.splitRatio) { mutableFloatStateOf(preferences.splitRatio) }
+                val isCompactSideBySide = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL && maxWidth < 520.dp
+
+                when (preferences.layoutMode) {
+                    LayoutMode.SINGLE_EXPANDED -> {
+                        val paneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
+                        PaneView(
+                            state = paneState,
+                            isActive = true,
+                            isCompactSideBySide = false,
+                            onActivate = { viewModel.setActivePane(paneState.id) },
+                            onNavigateUp = { viewModel.navigateUp(paneState.id) },
+                            onBreadcrumbClick = { path, uri ->
+                                viewModel.loadDirectory(
+                                    paneState.id,
+                                    path,
+                                    uri,
+                                    path.substringAfterLast('/').ifBlank { "/" },
+                                    paneState.backend,
+                                    paneState.safTreeUri
+                                )
+                            },
+                            onOpenStorageSheet = { storageSheetPane = paneState.id },
+                            onOpenSortSheet = { sortSheetPane = paneState.id },
+                            onToggleSearch = { viewModel.toggleSearch(paneState.id) },
+                            onSearchQueryChange = { viewModel.updateSearchQuery(paneState.id, it) },
+                            onToggleGridView = { viewModel.toggleGridView(paneState.id) },
+                            onCollapseAll = { viewModel.collapseAllInPane(paneState.id) },
+                            onTreeRowClick = { viewModel.onTreeRowClicked(paneState.id, it) },
+                            onTreeRowLongClick = { viewModel.onTreeRowLongClicked(paneState.id, it) },
+                            onItemClick = { viewModel.onItemClicked(paneState.id, it) },
+                            onItemLongClick = { viewModel.onItemLongPressed(paneState.id, it) },
+                            onToggleSelect = { viewModel.toggleSelection(paneState.id, it) },
+                            onPlayFolder = { viewModel.playFolderAudio(paneState.id) },
+                            showPathBar = preferences.showPathBar,
+                            showPaneFooter = preferences.showPaneFooter,
+                            onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    LayoutMode.SPLIT_VERTICAL -> {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            PaneView(
+                                state = leftPane,
+                                isActive = activePaneId == PaneId.LEFT,
+                                isCompactSideBySide = isCompactSideBySide,
+                                onActivate = { viewModel.setActivePane(PaneId.LEFT) },
+                                onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                onBreadcrumbClick = { path, uri ->
+                                    viewModel.loadDirectory(
+                                        PaneId.LEFT,
+                                        path,
+                                        uri,
+                                        path.substringAfterLast('/').ifBlank { "/" },
+                                        leftPane.backend,
+                                        leftPane.safTreeUri
+                                    )
+                                },
+                                onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
+                                onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
+                                onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
+                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
+                                onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
+                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
+                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
+                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
+                                onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
+                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
+                                onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
+                                onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
+                                showPathBar = preferences.showPathBar,
+                                showPaneFooter = preferences.showPaneFooter,
+                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                modifier = Modifier
+                                    .weight(liveRatio)
+                                    .fillMaxHeight()
+                            )
+
+                            // Draggable Split Divider
+                            Box(
+                                modifier = Modifier
+                                    .width(10.dp)
+                                    .fillMaxHeight()
+                                    .pointerInput(totalWidthPx) {
+                                        detectDragGestures(
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                liveRatio = (liveRatio + dragAmount.x / totalWidthPx).coerceIn(0.32f, 0.68f)
+                                            },
+                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.outline)
+                                )
+                            }
+
+                            PaneView(
+                                state = rightPane,
+                                isActive = activePaneId == PaneId.RIGHT,
+                                isCompactSideBySide = isCompactSideBySide,
+                                onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
+                                onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                onBreadcrumbClick = { path, uri ->
+                                    viewModel.loadDirectory(
+                                        PaneId.RIGHT,
+                                        path,
+                                        uri,
+                                        path.substringAfterLast('/').ifBlank { "/" },
+                                        rightPane.backend,
+                                        rightPane.safTreeUri
+                                    )
+                                },
+                                onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
+                                onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
+                                onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
+                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
+                                onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
+                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
+                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
+                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
+                                onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
+                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
+                                onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
+                                onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
+                                showPathBar = preferences.showPathBar,
+                                showPaneFooter = preferences.showPaneFooter,
+                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                modifier = Modifier
+                                    .weight(1f - liveRatio)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                    LayoutMode.SPLIT_HORIZONTAL -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            PaneView(
+                                state = leftPane,
+                                isActive = activePaneId == PaneId.LEFT,
+                                isCompactSideBySide = false,
+                                onActivate = { viewModel.setActivePane(PaneId.LEFT) },
+                                onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                onBreadcrumbClick = { path, uri ->
+                                    viewModel.loadDirectory(
+                                        PaneId.LEFT,
+                                        path,
+                                        uri,
+                                        path.substringAfterLast('/').ifBlank { "/" },
+                                        leftPane.backend,
+                                        leftPane.safTreeUri
+                                    )
+                                },
+                                onOpenStorageSheet = { storageSheetPane = PaneId.LEFT },
+                                onOpenSortSheet = { sortSheetPane = PaneId.LEFT },
+                                onToggleSearch = { viewModel.toggleSearch(PaneId.LEFT) },
+                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.LEFT, it) },
+                                onToggleGridView = { viewModel.toggleGridView(PaneId.LEFT) },
+                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.LEFT) },
+                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.LEFT, it) },
+                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.LEFT, it) },
+                                onItemClick = { viewModel.onItemClicked(PaneId.LEFT, it) },
+                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.LEFT, it) },
+                                onToggleSelect = { viewModel.toggleSelection(PaneId.LEFT, it) },
+                                onPlayFolder = { viewModel.playFolderAudio(PaneId.LEFT) },
+                                showPathBar = preferences.showPathBar,
+                                showPaneFooter = preferences.showPaneFooter,
+                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                modifier = Modifier
+                                    .weight(liveRatio)
+                                    .fillMaxWidth()
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .pointerInput(totalHeightPx) {
+                                        detectDragGestures(
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                liveRatio = (liveRatio + dragAmount.y / totalHeightPx).coerceIn(0.32f, 0.68f)
+                                            },
+                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.outline)
+                                )
+                            }
+
+                            PaneView(
+                                state = rightPane,
+                                isActive = activePaneId == PaneId.RIGHT,
+                                isCompactSideBySide = false,
+                                onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
+                                onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                onBreadcrumbClick = { path, uri ->
+                                    viewModel.loadDirectory(
+                                        PaneId.RIGHT,
+                                        path,
+                                        uri,
+                                        path.substringAfterLast('/').ifBlank { "/" },
+                                        rightPane.backend,
+                                        rightPane.safTreeUri
+                                    )
+                                },
+                                onOpenStorageSheet = { storageSheetPane = PaneId.RIGHT },
+                                onOpenSortSheet = { sortSheetPane = PaneId.RIGHT },
+                                onToggleSearch = { viewModel.toggleSearch(PaneId.RIGHT) },
+                                onSearchQueryChange = { viewModel.updateSearchQuery(PaneId.RIGHT, it) },
+                                onToggleGridView = { viewModel.toggleGridView(PaneId.RIGHT) },
+                                onCollapseAll = { viewModel.collapseAllInPane(PaneId.RIGHT) },
+                                onTreeRowClick = { viewModel.onTreeRowClicked(PaneId.RIGHT, it) },
+                                onTreeRowLongClick = { viewModel.onTreeRowLongClicked(PaneId.RIGHT, it) },
+                                onItemClick = { viewModel.onItemClicked(PaneId.RIGHT, it) },
+                                onItemLongClick = { viewModel.onItemLongPressed(PaneId.RIGHT, it) },
+                                onToggleSelect = { viewModel.toggleSelection(PaneId.RIGHT, it) },
+                                onPlayFolder = { viewModel.playFolderAudio(PaneId.RIGHT) },
+                                showPathBar = preferences.showPathBar,
+                                showPaneFooter = preferences.showPaneFooter,
+                                onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                modifier = Modifier
+                                    .weight(1f - liveRatio)
+                                    .fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live Floating Now Playing Mini-Bar (controls background audio service directly!)
+            val np = nowPlaying
+            if (np != null && preferences.showMiniPlayerBar && viewerTarget == null && !showMusicLibrary && !showVideoLibrary) {
+                val safeDur = np.durationMs.coerceAtLeast(1L)
+                val progress = (np.positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (visualStyle.isGlassEnabled) visualStyle.chromeAlpha else 0.96f),
+                    shape = RoundedCornerShape(14.dp),
+                    tonalElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { viewModel.reopenNowPlaying() }
+                        .testTag("main_mini_now_playing")
+                ) {
+                    Column {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(2.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = np.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = np.subtitle.ifBlank { np.playlistLabel.ifBlank { "Now Playing" } },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { AudioPlaybackController.skipPrevious() }) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(onClick = { AudioPlaybackController.togglePlayPause() }) {
+                                Icon(
+                                    if (np.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (np.isPlaying) "Pause" else "Play",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = { AudioPlaybackController.skipNext() }) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(onClick = { viewModel.stopAudioPlayback() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Stop playback", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Adaptive Transfer Action Bar (optional minimalist mode hides this in favor of touch-and-hold gestures)
+            AnimatedVisibility(visible = !preferences.hideBottomActionBar) {
+                TransferActionBar(
+                    activePaneId = activePaneId,
+                    selectedCount = activePane.selectedIds.size,
+                    clipboardCount = clipboard?.nodes?.size ?: 0,
+                    onCopyToOpposite = { viewModel.transferSelectedToOpposite(move = false) },
+                    onMoveToOpposite = { viewModel.transferSelectedToOpposite(move = true) },
+                    onPaste = { viewModel.pasteClipboardIntoPane(activePaneId) },
+                    onZipToOpposite = { activeDialog = ActiveDialog.ZIP_NAME },
+                    onRename = { activeDialog = ActiveDialog.RENAME },
+                    onDelete = {
+                        if (preferences.confirmDelete) activeDialog = ActiveDialog.DELETE
+                        else viewModel.deleteSelected()
+                    },
+                    onInfo = { viewModel.inspectSelectedProperties() },
+                    onEditTags = { viewModel.openMetadataEditorForSelected() },
+                    onShare = { viewModel.selectedNodes(activePaneId).firstOrNull()?.let(viewModel::shareNode) },
+                    onNewFolder = { activeDialog = ActiveDialog.NEW_FOLDER },
+                    onNewFile = { activeDialog = ActiveDialog.NEW_FILE },
+                    onImportMedia = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    onSelectAll = { viewModel.selectAll(activePaneId) },
+                    onSwapPanes = { viewModel.swapPanes() },
+                    onOpenAddons = { viewModel.openAddonManager() },
+                    onOpenThemeStudio = { viewModel.openThemeStudio() },
+                    onPlayFolder = { viewModel.playFolderAudio(activePaneId) },
+                    onClearSelection = { viewModel.clearSelection(activePaneId) }
+                )
+            }
+        }
+
+        // Snackbar Host floating cleanly above bottom toolbar
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 78.dp, start = 12.dp, end = 12.dp)
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                shape = RoundedCornerShape(12.dp)
+            )
+        }
+
+        // Full-Screen Multimedia Overlays
+        when (val target = viewerTarget) {
+            is ViewerTarget.ImageGallery -> ImageGalleryViewer(
+                items = target.items,
+                initialIndex = target.initialIndex,
+                onMaterialize = viewModel::materializeForViewer,
+                onShare = viewModel::shareNode,
+                onOpenWith = viewModel::openWithExternal,
+                onInspectInfo = viewModel::inspectProperties,
+                onEditMetadata = { viewModel.openMetadataEditor(it, false) },
+                onCopyToOpposite = { node ->
+                    viewModel.selectSingleNode(activePaneId, node.id)
+                    viewModel.transferSelectedToOpposite(move = false)
+                },
+                onMoveToOpposite = { node ->
+                    viewModel.selectSingleNode(activePaneId, node.id)
+                    viewModel.transferSelectedToOpposite(move = true)
+                },
+                onRename = { node ->
+                    viewModel.dismissViewer()
+                    viewModel.selectSingleNode(activePaneId, node.id)
+                    activeDialog = ActiveDialog.RENAME
+                },
+                onDelete = { node ->
+                    viewModel.dismissViewer()
+                    viewModel.selectSingleNode(activePaneId, node.id)
+                    if (preferences.confirmDelete) activeDialog = ActiveDialog.DELETE
+                    else viewModel.deleteSelected()
+                },
+                onClose = viewModel::dismissViewer
+            )
+            is ViewerTarget.VideoPlayer -> EnhancedVideoPlayerViewer(
+                node = target.node,
+                playlist = target.playlist,
+                initialIndex = target.initialIndex,
+                siblingSubtitlesProvider = viewModel.mediaMetadata::findSiblingSubtitles,
+                clipsExportDir = viewModel.mediaMetadata.clipsExportDir,
+                subtitleScale = preferences.subtitleFontScale,
+                keepScreenOnPref = preferences.keepVideoScreenOn,
+                isInPipMode = inPipMode,
+                favoriteIds = favoriteIds,
+                videoPlaylists = videoPlaylists,
+                onSubtitleScaleChange = viewModel::saveSubtitleScale,
+                onGetResumePosition = viewModel::getVideoResumePosition,
+                onSaveResumePosition = viewModel::saveVideoPosition,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onAddNodesToPlaylist = viewModel::addNodesToPlaylist,
+                onCreatePlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.VIDEO, nodes) },
+                onEnterPip = { w, h -> hostActivity?.enterVideoPipMode(w, h) },
+                onEditMetadata = { viewModel.openMetadataEditor(it, false) },
+                onClipExported = viewModel::onClipExported,
+                onShareFile = viewModel::shareFile,
+                onMaterialize = viewModel::materializeForViewer,
+                onShare = viewModel::shareNode,
+                onClose = viewModel::dismissViewer
+            )
+            is ViewerTarget.AudioPlayer -> EnhancedAudioPlayerViewer(
+                preferences = preferences,
+                favoriteIds = favoriteIds,
+                playlists = audioPlaylists,
+                onSaveEq = viewModel::saveEqSettings,
+                onSaveCrossfade = viewModel::saveCrossfadeSeconds,
+                onToggleOffline = viewModel::toggleTrackOffline,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onAddNodesToPlaylist = viewModel::addNodesToPlaylist,
+                onCreatePlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.AUDIO, nodes) },
+                onEditMetadata = { viewModel.openMetadataEditor(it, false) },
+                onEditLyrics = { viewModel.openMetadataEditor(it, true) },
+                onShare = viewModel::shareNode,
+                onStopAndClose = viewModel::stopAudioPlayback,
+                onMinimize = viewModel::dismissViewer
+            )
+            is ViewerTarget.TextEditor -> TextCodeEditorViewer(
+                node = target.node,
+                initialContent = target.content,
+                isReadOnly = target.isReadOnly,
+                tabs = editorTabs,
+                activeTabId = activeEditorTabId ?: target.node.id,
+                onSelectTab = viewModel::switchEditorTab,
+                onCloseTab = viewModel::closeEditorTab,
+                onTabContentChange = viewModel::updateEditorTabContent,
+                onToggleWordWrap = viewModel::toggleEditorTabWrap,
+                onSave = { nodeToSave, text -> viewModel.saveTextFile(nodeToSave, text) },
+                onShare = viewModel::shareNode,
+                onClose = viewModel::dismissViewer
+            )
+            is ViewerTarget.PdfViewer -> PdfDocumentViewer(
+                node = target.node,
+                onMaterialize = viewModel::materializeForViewer,
+                onShare = { viewModel.shareNode(target.node) },
+                onClose = viewModel::dismissViewer
+            )
+            is ViewerTarget.ArchiveInspector -> ArchiveStudioSheet(
+                node = target.node,
+                entries = target.entries,
+                details = target.details,
+                activePassword = target.password,
+                oppositeLabel = viewModel.getOppositePane().currentLabel,
+                isBusy = archiveBusy,
+                onUnlockWithPassword = { pwd -> viewModel.reloadArchiveInspector(target.node, pwd) },
+                onExtractAll = { viewModel.extractArchiveSelection(target.node, null, target.password) },
+                onExtractSelected = { sel -> viewModel.extractArchiveSelection(target.node, sel, target.password) },
+                onAddFromOpposite = { sub -> viewModel.addOppositeSelectionToArchive(target.node, sub, target.password) },
+                onDeleteEntries = { names -> viewModel.deleteEntriesFromArchive(target.node, names, target.password) },
+                onRenameEntry = { oldN, newN -> viewModel.renameEntryInArchive(target.node, oldN, newN, target.password) },
+                onCreateFolder = { folder -> viewModel.createFolderInsideArchive(target.node, folder, target.password) },
+                onVerify = { viewModel.verifyArchiveIntegrity(target.node, target.password) },
+                onRepair = { viewModel.repairDamagedArchive(target.node, target.password) },
+                onConvert = { opts -> viewModel.convertArchiveToFormat(target.node, opts, target.password) },
+                onDismiss = viewModel::dismissViewer
+            )
+            is ViewerTarget.PropertiesSheet -> FilePropertiesSheet(
+                info = target.info,
+                rootEnabled = rootActive,
+                onApplyChmod = { mode -> viewModel.applyChmod(target.info.node, mode) },
+                onDismiss = viewModel::dismissViewer
+            )
+            null -> Unit
+        }
+
+        if (showMusicLibrary && viewerTarget == null) {
+            MusicLibraryOverlay(
+                tracks = musicTracks,
+                playlists = audioPlaylists,
+                videoPlaylists = videoPlaylists,
+                favoriteIds = favoriteIds,
+                nowPlaying = nowPlaying,
+                isLoading = musicLoading,
+                sortBy = musicSortBy,
+                ascending = musicAscending,
+                offlineOnly = musicOfflineOnly,
+                onChangeSort = viewModel::updateMusicSort,
+                onToggleOfflineOnly = viewModel::toggleMusicOfflineOnly,
+                onRefresh = viewModel::scanMusicLibrary,
+                onPlayTrack = viewModel::playFromMusicLibrary,
+                onPlayVideoPlaylist = viewModel::playVideoPlaylist,
+                onOpenNowPlaying = viewModel::reopenNowPlaying,
+                onTogglePlayPause = { AudioPlaybackController.togglePlayPause() },
+                onSkipNext = { AudioPlaybackController.skipNext() },
+                onSkipPrevious = { AudioPlaybackController.skipPrevious() },
+                onStopPlayback = viewModel::stopAudioPlayback,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onCreatePlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.AUDIO, nodes) },
+                onCreateVideoPlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.VIDEO, nodes) },
+                onRenamePlaylist = viewModel::renamePlaylist,
+                onDeletePlaylist = viewModel::deletePlaylist,
+                onAddNodesToPlaylist = viewModel::addNodesToPlaylist,
+                onRemoveFromPlaylist = viewModel::removeFromPlaylist,
+                onMoveInPlaylist = viewModel::moveInPlaylist,
+                onExportPlaylistM3u8 = viewModel::exportPlaylistM3u8,
+                onEditTags = viewModel::openMetadataEditor,
+                onClose = viewModel::closeMusicLibrary
+            )
+        }
+
+        if (showVideoLibrary && viewerTarget == null && !showMusicLibrary) {
+            VideoLibraryOverlay(
+                videos = videoItems,
+                videoPlaylists = videoPlaylists,
+                favoriteIds = favoriteIds,
+                isLoading = videoLoading,
+                onRefresh = viewModel::scanVideoLibrary,
+                onPlayVideos = viewModel::playFromVideoLibrary,
+                onPlayVideoPlaylist = viewModel::playVideoPlaylist,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onAddNodesToPlaylist = viewModel::addNodesToPlaylist,
+                onCreateVideoPlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.VIDEO, nodes) },
+                onClose = viewModel::closeVideoLibrary
+            )
+        }
+
+        if (showAddonManager && viewerTarget == null && !showMusicLibrary && !showVideoLibrary) {
+            AddonManagerOverlay(
+                addons = addons,
+                selectedNodes = viewModel.selectedNodes(activePaneId),
+                activePaneLabel = activePane.currentLabel,
+                oppositePaneLabel = viewModel.getOppositePane().currentLabel,
+                addonMatchesSelection = viewModel.addonExecutor::actionMatchesSelection,
+                readmeText = remember(showAddonManager) { viewModel.getAddonsReadmeText() },
+                onImportPackage = { addonPickerLauncher.launch(arrayOf("*/*")) },
+                onCreateStarterTemplate = viewModel::createAddonTemplate,
+                onOpenAddonsFolder = viewModel::openAddonsFolder,
+                onToggleEnabled = viewModel::toggleAddonEnabled,
+                onUninstall = viewModel::uninstallAddon,
+                onRunAction = viewModel::requestRunAddonAction,
+                onClose = viewModel::closeAddonManager
+            )
+        }
+
+        if (showThemeStudio && viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showAddonManager) {
+            ThemeStudioOverlay(
+                currentThemeMode = preferences.themeMode,
+                activeCustomThemeId = preferences.activeCustomThemeId,
+                activeUiFontId = preferences.activeUiFontId,
+                activeMonoFontId = preferences.activeMonoFontId,
+                installedThemes = installedThemes,
+                installedFonts = installedFonts,
+                resolveFontFamily = viewModel.fontRepository::resolveFontFamily,
+                onSelectBuiltInMode = viewModel::setThemeMode,
+                onApplyCustomTheme = viewModel::applyCustomTheme,
+                onSaveAndApplyTheme = viewModel::saveAndApplyCustomTheme,
+                onExportThemeToWorkspace = viewModel::exportThemeToWorkspace,
+                onExportThemeWithPicker = { spec ->
+                    pendingExportTheme = spec
+                    val fileName = "${viewModel.themeRepository.slugifyFileName(spec.name)}.pvtheme"
+                    themeExportLauncher.launch(fileName)
+                },
+                onShareTheme = viewModel::shareTheme,
+                onImportTheme = { themeImportLauncher.launch(arrayOf("*/*")) },
+                onDeleteTheme = viewModel::deleteCustomTheme,
+                onPickBackgroundImage = { themeIdHint, onReady ->
+                    pendingWallpaperCallback = themeIdHint to onReady
+                    wallpaperPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onImportFont = { fontImportLauncher.launch(arrayOf("*/*")) },
+                onSelectUiFont = viewModel::setActiveUiFont,
+                onSelectMonoFont = viewModel::setActiveMonoFont,
+                onDeleteFont = viewModel::deleteInstalledFont,
+                onOpenThemesFolder = viewModel::openThemesFolder,
+                onOpenFontsFolder = viewModel::openFontsFolder,
+                onClose = viewModel::closeThemeStudio
+            )
+        }
+
+        if (showSettingsSheet && viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showAddonManager && !showThemeStudio) {
+            Windows11SettingsOverlay(
+                preferences = preferences,
+                rootStatus = rootStatus,
+                allFilesAccessGranted = allFilesAccessGranted,
+                storageLocations = locations,
+                addonCount = addons.size,
+                customThemeCount = installedThemes.size,
+                activeThemeName = activeCustomTheme?.name
+                    ?: preferences.themeMode.name.lowercase().replaceFirstChar { it.uppercase() },
+                installedAppsCount = installedApps.size,
+                onSetTheme = viewModel::setThemeMode,
+                onSetUiFontScale = viewModel::setUiFontScale,
+                onSetFileListFontScale = viewModel::setFileListFontScale,
+                onSetLayout = viewModel::setLayoutMode,
+                onToggleHideBottomBar = viewModel::setHideBottomActionBar,
+                onToggleShowTopQuickActions = viewModel::setShowTopQuickActions,
+                onToggleShowMiniPlayerBar = viewModel::setShowMiniPlayerBar,
+                onToggleShowPaneFooter = viewModel::setShowPaneFooter,
+                onToggleShowPathBar = viewModel::setShowPathBar,
+                onToggleShowFuturisticHud = viewModel::setShowFuturisticHud,
+                onToggleKeepVideoScreenOn = viewModel::setKeepVideoScreenOn,
+                onToggleAutoBackgroundMediaScan = viewModel::setAutoBackgroundMediaScan,
+                onToggleHidden = viewModel::setShowHiddenFiles,
+                onToggleConfirmDelete = viewModel::setConfirmDelete,
+                onToggleRoot = viewModel::toggleRootMode,
+                onOpenThemeStudio = {
+                    showSettingsSheet = false
+                    viewModel.openThemeStudio()
+                },
+                onOpenAddons = {
+                    showSettingsSheet = false
+                    viewModel.openAddonManager()
+                },
+                onOpenMusicLibrary = {
+                    showSettingsSheet = false
+                    viewModel.openMusicLibrary()
+                },
+                onOpenVideoLibrary = {
+                    showSettingsSheet = false
+                    viewModel.openVideoLibrary()
+                },
+                onOpenAppManager = {
+                    showSettingsSheet = false
+                    viewModel.openAppManager()
+                },
+                onOpenDefaultApps = {
+                    showSettingsSheet = false
+                    runCatching {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                        context.startActivity(intent)
+                    }
+                },
+                onOpenSystemDisplaySettings = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+                },
+                onOpenSystemSoundSettings = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+                },
+                onOpenSystemStorageSettings = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+                },
+                onRequestAllFilesAccess = { requestFullStorageAccess() },
+                onMountAndroidDataSaf = {
+                    showSettingsSheet = false
+                    safFolderLauncher.launch(viewModel.repository.androidDataSafInitialUri())
+                },
+                onClose = { showSettingsSheet = false }
+            )
+        }
+    }
+
+    // Modal Bottom Sheets
+    storageSheetPane?.let { paneId ->
+        StorageLocationsSheet(
+            paneId = paneId,
+            locations = locations,
+            onSelectLocation = { loc -> viewModel.navigateToLocation(paneId, loc) },
+            onRemoveBookmark = viewModel::removeSafBookmark,
+            onMountSafFolder = {
+                viewModel.setActivePane(paneId)
+                safFolderLauncher.launch(null)
+            },
+            onImportMedia = {
+                viewModel.setActivePane(paneId)
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            },
+            onImportDocs = {
+                viewModel.setActivePane(paneId)
+                docsPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onSyncOpposite = { viewModel.syncOppositeToActive() },
+            onDismiss = { storageSheetPane = null }
+        )
+    }
+
+    sortSheetPane?.let { paneId ->
+        val pState = if (paneId == PaneId.LEFT) leftPane else rightPane
+        SortAndViewSheet(
+            paneId = paneId,
+            currentSortBy = pState.sortBy,
+            currentOrder = pState.sortOrder,
+            viewMode = pState.viewMode,
+            onApplySort = { by, order -> viewModel.updateSort(paneId, by, order) },
+            onSetViewMode = { mode -> viewModel.setViewMode(paneId, mode) },
+            onToggleSearch = { viewModel.toggleSearch(paneId) },
+            onDismiss = { sortSheetPane = null }
+        )
+    }
+
+    contextMenuTarget?.let { (cmPaneId, cmNode) ->
+        val oppPane = if (cmPaneId == PaneId.LEFT) rightPane else leftPane
+        ItemContextMenuSheet(
+            paneId = cmPaneId,
+            node = cmNode,
+            oppositeLabel = oppPane.currentLabel,
+            clipboard = clipboard,
+            rootActive = rootActive,
+            onOpen = { viewModel.onItemClicked(cmPaneId, cmNode) },
+            onInfoInOppositePane = { viewModel.displayInfoInOppositePane(cmPaneId, cmNode) },
+            onFullProperties = { viewModel.inspectProperties(cmNode) },
+            onCopyToOpposite = {
+                viewModel.selectSingleNode(cmPaneId, cmNode.id)
+                viewModel.transferSelectedToOpposite(move = false)
+            },
+            onMoveToOpposite = {
+                viewModel.selectSingleNode(cmPaneId, cmNode.id)
+                viewModel.transferSelectedToOpposite(move = true)
+            },
+            onCut = { viewModel.setClipboard(cmPaneId, listOf(cmNode), isCut = true) },
+            onCopy = { viewModel.setClipboard(cmPaneId, listOf(cmNode), isCut = false) },
+            onPasteHere = { viewModel.pasteClipboardIntoPane(cmPaneId) },
+            onRename = {
+                viewModel.selectSingleNode(cmPaneId, cmNode.id)
+                activeDialog = ActiveDialog.RENAME
+            },
+            onDelete = {
+                viewModel.selectSingleNode(cmPaneId, cmNode.id)
+                if (preferences.confirmDelete) activeDialog = ActiveDialog.DELETE
+                else viewModel.deleteSelected()
+            },
+            onCreateArchive = {
+                viewModel.selectSingleNode(cmPaneId, cmNode.id)
+                activeDialog = ActiveDialog.ZIP_NAME
+            },
+            onInspectArchive = { viewModel.openArchiveInspector(cmNode) },
+            onExtractHere = { viewModel.extractArchiveHere(cmPaneId, cmNode) },
+            onExtractToOpposite = { viewModel.extractArchiveToOpposite(cmNode) },
+            onInspectPackage = { viewModel.inspectPackageNode(cmNode) },
+            onEditTags = { viewModel.openMetadataEditor(cmNode, false) },
+            onEditLyrics = { viewModel.openMetadataEditor(cmNode, true) },
+            onPlayFolderAudio = { viewModel.playFolderAudio(cmPaneId, cmNode) },
+            onAddToPlaylist = { showAddPlaylistNode = cmNode },
+            onToggleMultiSelect = { viewModel.toggleSelection(cmPaneId, cmNode.id) },
+            onOpenWith = { viewModel.openWithExternal(cmNode) },
+            onShare = { viewModel.shareNode(cmNode) },
+            onDismiss = viewModel::dismissContextMenu
+        )
+    }
+
+    if (showAppManager) {
+        AppManagerSheet(
+            apps = installedApps,
+            isLoading = appsLoading,
+            rootEnabled = rootActive,
+            activePaneLabel = activePane.currentLabel,
+            onRefresh = viewModel::refreshInstalledApps,
+            onExportApp = viewModel::exportInstalledAppToActivePane,
+            onOpenAppInfo = { viewModel.openSystemAppInfo(it.packageName) },
+            onUninstallApp = { viewModel.requestUninstallApp(it.packageName) },
+            onClearCacheRoot = viewModel::clearAppCacheRoot,
+            onClearDataRoot = viewModel::clearAppDataRoot,
+            onDismiss = viewModel::closeAppManager
+        )
+    }
+
+    inspectingPackage?.let { result ->
+        PackageInspectorSheet(
+            result = result,
+            oppositePaneLabel = viewModel.getOppositePane().currentLabel,
+            onExtractBundle = { toOpposite ->
+                val node = viewModel.repository.fileNodeFromLocal(result.file)
+                viewModel.dismissPackageInspector()
+                if (toOpposite) viewModel.extractArchiveToOpposite(node)
+                else viewModel.extractArchiveHere(activePaneId, node)
+            },
+            onInspectArchiveEntries = {
+                val node = viewModel.repository.fileNodeFromLocal(result.file)
+                viewModel.dismissPackageInspector()
+                viewModel.openArchiveInspector(node)
+            },
+            onOpenWithAndroid = { viewModel.openApkExternally(result.file) },
+            onOpenInstalledAppInfo = { pkg -> viewModel.openSystemAppInfo(pkg) },
+            onShare = { viewModel.shareFile(result.file) },
+            onDismiss = viewModel::dismissPackageInspector
+        )
+    }
+
+    showAddPlaylistNode?.let { mediaNode ->
+        val isVideo = mediaNode.category == FileCategory.VIDEO
+        val kind = if (isVideo) MediaPlaylistKind.VIDEO else MediaPlaylistKind.AUDIO
+        AddToPlaylistSheet(
+            title = "Add \"${mediaNode.name}\" to Playlist",
+            playlists = if (isVideo) videoPlaylists else audioPlaylists,
+            onSelectPlaylist = { pl ->
+                viewModel.addNodesToPlaylist(pl.id, listOf(mediaNode))
+                showAddPlaylistNode = null
+            },
+            onCreateNew = { name ->
+                viewModel.createPlaylist(name, kind, listOf(mediaNode))
+                showAddPlaylistNode = null
+            },
+            onDismiss = { showAddPlaylistNode = null }
+        )
+    }
+
+    editingMetadata?.let { (node, data) ->
+        MetadataEditorSheet(
+            node = node,
+            initial = data,
+            initialLyricsMode = editingMetadataLyricsMode,
+            onPlayAudioForSync = { audioNode ->
+                viewModel.playFromMusicLibrary(listOf(audioNode), 0, false, "Lyrics Studio")
+            },
+            onSave = { updated -> viewModel.saveEditedMetadata(node, updated) },
+            onDismiss = viewModel::dismissMetadataEditor
+        )
+    }
+
+    pendingAddonInput?.let { (pkg, action) ->
+        AddonInputDialog(
+            pkg = pkg,
+            action = action,
+            onSubmit = { inputs -> viewModel.executeAddonAction(pkg, action, inputs) },
+            onDismiss = viewModel::dismissAddonInput
+        )
+    }
+
+    addonResult?.let { result ->
+        AddonResultDialog(
+            result = result,
+            onSaveText = viewModel::saveAddonTextOutput,
+            onApplyRename = viewModel::applyBatchRename,
+            onDismiss = viewModel::dismissAddonResult
+        )
+    }
+
+    // Action Dialogs
+    when (activeDialog) {
+        ActiveDialog.NEW_FOLDER -> TextInputDialog(
+            title = "New Folder",
+            label = "Folder name",
+            confirmLabel = "Create",
+            onConfirm = {
+                viewModel.createFolder(it)
+                activeDialog = ActiveDialog.NONE
+            },
+            onDismiss = { activeDialog = ActiveDialog.NONE }
+        )
+        ActiveDialog.NEW_FILE -> TextInputDialog(
+            title = "New File",
+            label = "File name (e.g. notes.md)",
+            initialValue = "untitled.txt",
+            confirmLabel = "Create",
+            onConfirm = {
+                viewModel.createFile(it)
+                activeDialog = ActiveDialog.NONE
+            },
+            onDismiss = { activeDialog = ActiveDialog.NONE }
+        )
+        ActiveDialog.RENAME -> {
+            val currentName = viewModel.selectedNodes(activePaneId).firstOrNull()?.name.orEmpty()
+            TextInputDialog(
+                title = "Rename Item",
+                label = "New name",
+                initialValue = currentName,
+                confirmLabel = "Rename",
+                onConfirm = {
+                    viewModel.renameSelected(it)
+                    activeDialog = ActiveDialog.NONE
+                },
+                onDismiss = { activeDialog = ActiveDialog.NONE }
+            )
+        }
+        ActiveDialog.ZIP_NAME -> {
+            val selectedItems = viewModel.selectedNodes(activePaneId)
+            CreateArchiveStudioDialog(
+                selectedCount = selectedItems.size,
+                firstItemName = selectedItems.firstOrNull()?.name.orEmpty(),
+                oppositeLabel = viewModel.getOppositePane().currentLabel,
+                onCreate = { opts ->
+                    viewModel.createArchiveAdvanced(opts)
+                    activeDialog = ActiveDialog.NONE
+                },
+                onDismiss = { activeDialog = ActiveDialog.NONE }
+            )
+        }
+        ActiveDialog.DELETE -> {
+            val items = viewModel.selectedNodes(activePaneId)
+            ConfirmDeleteDialog(
+                count = items.size,
+                firstName = items.firstOrNull()?.name.orEmpty(),
+                onConfirm = {
+                    viewModel.deleteSelected()
+                    activeDialog = ActiveDialog.NONE
+                },
+                onDismiss = { activeDialog = ActiveDialog.NONE }
+            )
+        }
+        ActiveDialog.NONE -> Unit
+    }
+
+    archiveIntegrityReport?.let { report ->
+        val currentArchive = (viewerTarget as? ViewerTarget.ArchiveInspector)
+        ArchiveIntegrityReportDialog(
+            report = report,
+            onRepairNow = {
+                currentArchive?.let { viewModel.repairDamagedArchive(it.node, it.password) }
+            },
+            onDismiss = viewModel::dismissArchiveIntegrityReport
+        )
+    }
+
+    archiveRepairReport?.let { report ->
+        ArchiveRepairReportDialog(
+            report = report,
+            onDismiss = viewModel::dismissArchiveRepairReport
+        )
+    }
+
+    transferProgress?.let { progress ->
+        TransferProgressDialog(
+            progress = progress,
+            onCancel = viewModel::cancelActiveTransfer
+        )
+    }
+}
+
+@Composable
+private fun HudMetricChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String
+) {
+    val mono = LocalPaneVaultStyle.current.monoFontFamily
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1
+            )
+        }
+    }
+}
