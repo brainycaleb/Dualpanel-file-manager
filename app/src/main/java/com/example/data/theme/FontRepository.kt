@@ -47,7 +47,7 @@ class FontRepository(private val context: Context) {
         const val BUILTIN_JETBRAINS_MONO = "builtin:jetbrains_mono"
     }
 
-    /** Public folder visible in PaneVault's X-plore tree for dropping `.ttf`/`.otf` fonts */
+    /** Public folder visible in PaneVault's tree view for dropping `.ttf`/`.otf` fonts */
     val workspaceFontsDir: File
         get() = File(context.filesDir, "Fonts").apply { mkdirs() }
 

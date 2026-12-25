@@ -24,15 +24,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,11 +45,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
@@ -63,6 +70,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewColumn
@@ -79,6 +88,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -94,6 +104,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -134,6 +145,9 @@ import com.example.ui.components.AppManagerSheet
 import com.example.ui.components.ArchiveIntegrityReportDialog
 import com.example.ui.components.ArchiveRepairReportDialog
 import com.example.ui.components.ArchiveStudioSheet
+import com.example.ui.components.BackgroundProgressPill
+import com.example.ui.components.CommandAction
+import com.example.ui.components.CommandPaletteOverlay
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.CreateArchiveStudioDialog
 import com.example.ui.components.CreateItemDialog
@@ -143,9 +157,13 @@ import com.example.ui.components.DiskMapSheet
 import com.example.ui.components.DuplicateFinderSheet
 import com.example.ui.components.FilePropertiesSheet
 import com.example.ui.components.ItemContextMenuSheet
+import com.example.ui.components.LocalFoldPosture
 import com.example.ui.components.MetadataEditorSheet
+import com.example.ui.components.OperationCenterSheet
 import com.example.ui.components.PackageInspectorSheet
 import com.example.ui.components.PaneView
+import com.example.ui.components.RecycleBinSheet
+import com.example.ui.components.RemoteConnectionsSheet
 import com.example.ui.components.SortAndViewSheet
 import com.example.ui.components.StorageLocationsSheet
 import com.example.ui.components.TextInputDialog
@@ -154,6 +172,7 @@ import com.example.ui.components.TransferActionBar
 import com.example.ui.components.TransferProgressDialog
 import com.example.ui.components.Windows11SettingsOverlay
 import com.example.ui.components.desktopSplitResizeCursor
+import com.example.ui.components.rememberFoldPosture
 import com.example.ui.media.AddToPlaylistSheet
 import com.example.ui.media.EnhancedAudioPlayerViewer
 import com.example.ui.media.EnhancedVideoPlayerViewer
@@ -185,6 +204,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val locations by viewModel.storageLocations.collectAsStateWithLifecycle()
     val viewerTarget by viewModel.viewerTarget.collectAsStateWithLifecycle()
     val transferProgress by viewModel.transferProgress.collectAsStateWithLifecycle()
+    val progressDialogHidden by viewModel.progressDialogHidden.collectAsStateWithLifecycle()
     val allFilesAccessGranted by viewModel.allFilesAccessGranted.collectAsStateWithLifecycle()
     val activeTrackTags by viewModel.activeTrackTags.collectAsStateWithLifecycle()
     val editingMetadata by viewModel.editingMetadata.collectAsStateWithLifecycle()
@@ -237,6 +257,15 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val editorTabs by viewModel.editorTabs.collectAsStateWithLifecycle()
     val activeEditorTabId by viewModel.activeEditorTabId.collectAsStateWithLifecycle()
     val editingMetadataLyricsMode by viewModel.editingMetadataLyricsMode.collectAsStateWithLifecycle()
+    val operationJobs by viewModel.operationJobs.collectAsStateWithLifecycle()
+    val operationLogs by viewModel.operationLogs.collectAsStateWithLifecycle()
+    val recycleBinItems by viewModel.recycleBinItems.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val remoteProfiles by viewModel.remoteProfiles.collectAsStateWithLifecycle()
+    val showRecycleBin by viewModel.showRecycleBin.collectAsStateWithLifecycle()
+    val showOperationCenter by viewModel.showOperationCenter.collectAsStateWithLifecycle()
+    val showRemoteSheet by viewModel.showRemoteSheet.collectAsStateWithLifecycle()
+    val showCommandPalette by viewModel.showCommandPalette.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAllFilesAccessStatus()
@@ -432,11 +461,17 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         !showDiskMap &&
         !showAdvancedSearch &&
         !showDuplicateFinder &&
+        !showRecycleBin &&
+        !showOperationCenter &&
+        !showRemoteSheet &&
+        !showCommandPalette &&
         contextMenuTarget == null &&
         inspectingPackage == null &&
         activeDialog == ActiveDialog.NONE
 
-    Box(
+    var autoFoldAdapt by remember { mutableStateOf(true) }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -452,7 +487,27 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (!isWorkspaceInteractive) return@onPreviewKeyEvent false
                 val ctrl = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
                 val alt = keyEvent.isAltPressed
+                if (keyEvent.key == Key.Escape) {
+                    return@onPreviewKeyEvent when {
+                        activePane.selectedIds.isNotEmpty() -> {
+                            viewModel.clearSelection(activePaneId)
+                            true
+                        }
+                        activePane.isSearchVisible -> {
+                            viewModel.toggleSearch(activePaneId)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                if (!preferences.featureDesktopShortcutsEnabled) return@onPreviewKeyEvent false
                 when {
+                    ctrl && keyEvent.isShiftPressed && keyEvent.key == Key.P -> {
+                        if (!preferences.featureCommandPaletteEnabled) false else {
+                            viewModel.toggleCommandPalette()
+                            true
+                        }
+                    }
                     keyEvent.key == Key.F1 || (ctrl && keyEvent.key == Key.K) -> {
                         showShortcutsDialog = true
                         true
@@ -462,36 +517,46 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         true
                     }
                     keyEvent.key == Key.F3 -> {
-                        viewModel.inspectSelectedProperties()
-                        true
+                        if (preferences.featurePropertiesHashesEnabled) {
+                            viewModel.inspectSelectedProperties()
+                            true
+                        } else false
                     }
                     keyEvent.key == Key.F4 -> {
-                        viewModel.openActiveOrSelectedInEditor()
-                        true
+                        if (preferences.featureTextEditorEnabled) {
+                            viewModel.openActiveOrSelectedInEditor()
+                            true
+                        } else false
                     }
                     keyEvent.key == Key.F5 || (ctrl && keyEvent.key == Key.R) -> {
                         viewModel.refreshBoth()
                         true
                     }
                     keyEvent.key == Key.F6 -> {
-                        viewModel.setActivePane(activePaneId.opposite())
-                        true
+                        if (preferences.featureDualPaneEnabled) {
+                            viewModel.setActivePane(activePaneId.opposite())
+                            true
+                        } else false
                     }
                     alt && keyEvent.key == Key.One -> {
                         viewModel.setActivePane(PaneId.LEFT)
                         true
                     }
                     alt && keyEvent.key == Key.Two -> {
-                        viewModel.setActivePane(PaneId.RIGHT)
-                        true
+                        if (preferences.featureDualPaneEnabled) {
+                            viewModel.setActivePane(PaneId.RIGHT)
+                            true
+                        } else false
                     }
                     keyEvent.key == Key.F7 -> {
                         activeDialog = ActiveDialog.NEW_FOLDER
                         true
                     }
                     keyEvent.key == Key.F9 -> {
-                        viewModel.cycleLayoutMode()
-                        true
+                        if (preferences.featureDualPaneEnabled) {
+                            viewModel.cycleLayoutMode()
+                            true
+                        } else false
                     }
                     keyEvent.key == Key.F10 -> {
                         showSettingsSheet = true
@@ -544,45 +609,41 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         viewModel.navigateUp(activePaneId)
                         true
                     }
-                    keyEvent.key == Key.Escape -> {
-                        when {
-                            activePane.selectedIds.isNotEmpty() -> {
-                                viewModel.clearSelection(activePaneId)
-                                true
-                            }
-                            activePane.isSearchVisible -> {
-                                viewModel.toggleSearch(activePaneId)
-                                true
-                            }
-                            else -> false
-                        }
-                    }
                     else -> false
                 }
             }
     ) {
-        // Optional full-screen wallpaper background with live blur & dim scrim
-        if (wallpaperModel != null) {
-            AsyncImage(
-                model = wallpaperModel,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && visualStyle.backgroundBlurDp > 0.5.dp) {
-                            Modifier.blur(visualStyle.backgroundBlurDp)
-                        } else Modifier
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = visualStyle.backgroundScrimAlpha))
-            )
-        }
+        val foldPosture = rememberFoldPosture(
+            windowWidthPx = constraints.maxWidth,
+            windowHeightPx = constraints.maxHeight
+        )
+        CompositionLocalProvider(LocalFoldPosture provides foldPosture) {
+            // Optional full-screen wallpaper background with live blur & dim scrim
+            if (wallpaperModel != null) {
+                AsyncImage(
+                    model = wallpaperModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && visualStyle.backgroundBlurDp > 0.5.dp) {
+                                Modifier.blur(visualStyle.backgroundBlurDp)
+                            } else Modifier
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = visualStyle.backgroundScrimAlpha))
+                )
+            }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+        ) {
             // Top Precision Commander Bar (frosted glass when enabled)
             Surface(
                 color = if (visualStyle.isGlassEnabled) {
@@ -603,11 +664,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = if (foldPosture.isCoverOrCompactFlip) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(if (foldPosture.isCoverOrCompactFlip) 4.dp else 8.dp))
                     // Root Status / Quick Toggle Pill
                     Surface(
                         color = if (rootActive) ext.rootContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -637,26 +699,52 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         }
                     }
 
+                    if (foldPosture.badgeLabel.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            color = if (autoFoldAdapt) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable { autoFoldAdapt = !autoFoldAdapt }
+                                .testTag("fold_posture_pill")
+                        ) {
+                            Text(
+                                text = foldPosture.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (autoFoldAdapt) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (preferences.showTopQuickActions) {
-                        IconButton(
-                            onClick = { viewModel.openMusicLibrary() },
-                            modifier = Modifier.testTag("top_music_btn")
-                        ) {
-                            Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music Library", modifier = Modifier.size(20.dp))
+                    if (preferences.showTopQuickActions && !foldPosture.isCoverOrCompactFlip) {
+                        if (preferences.featureMusicLibraryEnabled) {
+                            IconButton(
+                                onClick = { viewModel.openMusicLibrary() },
+                                modifier = Modifier.testTag("top_music_btn")
+                            ) {
+                                Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music Library", modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { viewModel.openVideoLibrary() },
-                            modifier = Modifier.testTag("top_video_btn")
-                        ) {
-                            Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
+                        if (preferences.featureVideoLibraryEnabled) {
+                            IconButton(
+                                onClick = { viewModel.openVideoLibrary() },
+                                modifier = Modifier.testTag("top_video_btn")
+                            ) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { viewModel.openAppManager() },
-                            modifier = Modifier.testTag("top_apps_btn")
-                        ) {
-                            Icon(Icons.Rounded.Android, contentDescription = "App & Package Manager", modifier = Modifier.size(20.dp))
+                        if (preferences.featureAppManagerEnabled) {
+                            IconButton(
+                                onClick = { viewModel.openAppManager() },
+                                modifier = Modifier.testTag("top_apps_btn")
+                            ) {
+                                Icon(Icons.Rounded.Android, contentDescription = "App & Package Manager", modifier = Modifier.size(20.dp))
+                            }
                         }
                         IconButton(
                             onClick = { viewModel.refreshBoth() },
@@ -664,25 +752,29 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh), modifier = Modifier.size(20.dp))
                         }
-                        IconButton(
-                            onClick = { viewModel.cycleLayoutMode() },
-                            modifier = Modifier.testTag("top_layout_btn")
-                        ) {
-                            Icon(
-                                imageVector = when (preferences.layoutMode) {
-                                    LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
-                                    LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
-                                    LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
-                                },
-                                contentDescription = stringResource(R.string.cd_toggle_layout),
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (preferences.featureDualPaneEnabled) {
+                            IconButton(
+                                onClick = { viewModel.cycleLayoutMode() },
+                                modifier = Modifier.testTag("top_layout_btn")
+                            ) {
+                                Icon(
+                                    imageVector = when (preferences.layoutMode) {
+                                        LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
+                                        LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
+                                        LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
+                                    },
+                                    contentDescription = stringResource(R.string.cd_toggle_layout),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = { showShortcutsDialog = true },
-                            modifier = Modifier.testTag("top_shortcuts_btn")
-                        ) {
-                            Icon(Icons.Rounded.Keyboard, contentDescription = "Desktop Shortcuts (F1)", modifier = Modifier.size(20.dp))
+                        if (preferences.featureDesktopShortcutsEnabled) {
+                            IconButton(
+                                onClick = { showShortcutsDialog = true },
+                                modifier = Modifier.testTag("top_shortcuts_btn")
+                            ) {
+                                Icon(Icons.Rounded.Keyboard, contentDescription = "Desktop Shortcuts (F1)", modifier = Modifier.size(20.dp))
+                            }
                         }
                         IconButton(
                             onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
@@ -694,6 +786,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                        if (preferences.featureCommandPaletteEnabled) {
+                            IconButton(
+                                onClick = { viewModel.openCommandPalette() },
+                                modifier = Modifier.testTag("top_command_palette_btn")
+                            ) {
+                                Icon(Icons.Rounded.Terminal, contentDescription = "Command Palette (Ctrl+Shift+P)", modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                     IconButton(
@@ -730,6 +830,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             // Futuristic Commander Telemetry HUD Strip
             AnimatedVisibility(
                 visible = preferences.showFuturisticHud &&
+                    !foldPosture.isCoverOrCompactFlip &&
                     viewerTarget == null &&
                     !showMusicLibrary &&
                     !showVideoLibrary &&
@@ -773,42 +874,54 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             onClick = { activeDialog = ActiveDialog.CREATE_UNIFIED },
                             tag = "hud_create_chip"
                         )
-                        HudActionPill(
-                            icon = Icons.Rounded.PieChart,
-                            label = "Disk Map",
-                            onClick = { viewModel.openDiskMap(activePaneId) },
-                            tag = "hud_diskmap_chip"
-                        )
-                        HudActionPill(
-                            icon = Icons.Rounded.ManageSearch,
-                            label = "Search+",
-                            onClick = { viewModel.openAdvancedSearch() },
-                            tag = "hud_advsearch_chip"
-                        )
-                        HudActionPill(
-                            icon = Icons.Rounded.FilterNone,
-                            label = "Duplicates",
-                            onClick = { viewModel.openDuplicateFinder() },
-                            tag = "hud_duplicates_chip"
-                        )
-                        HudActionPill(
-                            icon = Icons.Rounded.LibraryMusic,
-                            label = "Music (${musicTracks.size})",
-                            onClick = { viewModel.openMusicLibrary() },
-                            tag = "hud_music_chip"
-                        )
-                        HudActionPill(
-                            icon = Icons.Rounded.VideoLibrary,
-                            label = "Videos (${videoItems.size})",
-                            onClick = { viewModel.openVideoLibrary() },
-                            tag = "hud_video_chip"
-                        )
-                        HudActionPill(
-                            icon = Icons.Rounded.Android,
-                            label = "Apps",
-                            onClick = { viewModel.openAppManager() },
-                            tag = "hud_apps_chip"
-                        )
+                        if (preferences.featureDiskMapEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.PieChart,
+                                label = "Disk Map",
+                                onClick = { viewModel.openDiskMap(activePaneId) },
+                                tag = "hud_diskmap_chip"
+                            )
+                        }
+                        if (preferences.featureAdvancedSearchEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.ManageSearch,
+                                label = "Search+",
+                                onClick = { viewModel.openAdvancedSearch() },
+                                tag = "hud_advsearch_chip"
+                            )
+                        }
+                        if (preferences.featureDuplicateFinderEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.FilterNone,
+                                label = "Duplicates",
+                                onClick = { viewModel.openDuplicateFinder() },
+                                tag = "hud_duplicates_chip"
+                            )
+                        }
+                        if (preferences.featureMusicLibraryEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.LibraryMusic,
+                                label = "Music (${musicTracks.size})",
+                                onClick = { viewModel.openMusicLibrary() },
+                                tag = "hud_music_chip"
+                            )
+                        }
+                        if (preferences.featureVideoLibraryEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.VideoLibrary,
+                                label = "Videos (${videoItems.size})",
+                                onClick = { viewModel.openVideoLibrary() },
+                                tag = "hud_video_chip"
+                            )
+                        }
+                        if (preferences.featureAppManagerEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.Android,
+                                label = "Apps",
+                                onClick = { viewModel.openAppManager() },
+                                tag = "hud_apps_chip"
+                            )
+                        }
                         val clip = clipboard
                         if (clip != null && clip.nodes.isNotEmpty()) {
                             HudActionPill(
@@ -823,12 +936,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             icon = Icons.Rounded.DeveloperBoard,
                             label = "ABI $primaryAbi"
                         )
-                        HudActionPill(
-                            icon = Icons.Rounded.Keyboard,
-                            label = "Keys (F1)",
-                            onClick = { showShortcutsDialog = true },
-                            tag = "hud_keys_chip"
-                        )
+                        if (preferences.featureDesktopShortcutsEnabled) {
+                            HudActionPill(
+                                icon = Icons.Rounded.Keyboard,
+                                label = "Keys (F1)",
+                                onClick = { showShortcutsDialog = true },
+                                tag = "hud_keys_chip"
+                            )
+                        }
                         HudActionPill(
                             icon = Icons.Rounded.DashboardCustomize,
                             label = if (preferences.hideBottomActionBar) "Show Bar" else "Minimal UI",
@@ -852,7 +967,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 val totalWidthPx = with(density) { workspaceMaxWidth.toPx() }.coerceAtLeast(1f)
                 val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
                 var liveRatio by remember(preferences.splitRatio) { mutableFloatStateOf(preferences.splitRatio) }
-                val isCompactSideBySide = preferences.layoutMode == LayoutMode.SPLIT_VERTICAL && workspaceMaxWidth < 520.dp
+                val effectiveLayout = when {
+                    !preferences.featureDualPaneEnabled -> LayoutMode.SINGLE_EXPANDED
+                    autoFoldAdapt && foldPosture.isCoverOrCompactFlip -> LayoutMode.SINGLE_EXPANDED
+                    autoFoldAdapt && foldPosture.isBook -> LayoutMode.SPLIT_VERTICAL
+                    autoFoldAdapt && foldPosture.isTabletop -> LayoutMode.SPLIT_HORIZONTAL
+                    else -> preferences.layoutMode
+                }
+                val isHingeSnapActive = autoFoldAdapt && foldPosture.hasPhysicalHinge &&
+                    ((effectiveLayout == LayoutMode.SPLIT_VERTICAL && foldPosture.isBook) ||
+                        (effectiveLayout == LayoutMode.SPLIT_HORIZONTAL && foldPosture.isTabletop))
+                val activeSplitRatio = if (isHingeSnapActive) foldPosture.hingeFraction else liveRatio
+                val activeDividerDp = if (isHingeSnapActive) foldPosture.hingeGapDp else 10.dp
+                val isCompactSideBySide = effectiveLayout == LayoutMode.SPLIT_VERTICAL && workspaceMaxWidth < 520.dp
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (isDesktopWide) {
@@ -870,61 +997,79 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 icon = { Icon(Icons.Rounded.FolderSpecial, contentDescription = "Drives & OTG") },
                                 label = { Text("Drives", maxLines = 1) }
                             )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openMusicLibrary() },
-                                icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music") },
-                                label = { Text("Music", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openVideoLibrary() },
-                                icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
-                                label = { Text("Videos", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openAppManager() },
-                                icon = { Icon(Icons.Rounded.Android, contentDescription = "Apps") },
-                                label = { Text("Apps", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openAddonManager() },
-                                icon = { Icon(Icons.Rounded.Extension, contentDescription = "Add-ons") },
-                                label = { Text("Add-ons", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openDiskMap(activePaneId) },
-                                icon = { Icon(Icons.Rounded.PieChart, contentDescription = "Disk Map") },
-                                label = { Text("Disk Map", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openAdvancedSearch() },
-                                icon = { Icon(Icons.Rounded.ManageSearch, contentDescription = "Adv Search") },
-                                label = { Text("Search", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openDuplicateFinder() },
-                                icon = { Icon(Icons.Rounded.FilterNone, contentDescription = "Duplicates") },
-                                label = { Text("Dupes", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { viewModel.openThemeStudio() },
-                                icon = { Icon(Icons.Rounded.Palette, contentDescription = "Themes") },
-                                label = { Text("Themes", maxLines = 1) }
-                            )
+                            if (preferences.featureMusicLibraryEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openMusicLibrary() },
+                                    icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music") },
+                                    label = { Text("Music", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureVideoLibraryEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openVideoLibrary() },
+                                    icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
+                                    label = { Text("Videos", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureAppManagerEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openAppManager() },
+                                    icon = { Icon(Icons.Rounded.Android, contentDescription = "Apps") },
+                                    label = { Text("Apps", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureAddonsEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openAddonManager() },
+                                    icon = { Icon(Icons.Rounded.Extension, contentDescription = "Add-ons") },
+                                    label = { Text("Add-ons", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureDiskMapEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openDiskMap(activePaneId) },
+                                    icon = { Icon(Icons.Rounded.PieChart, contentDescription = "Disk Map") },
+                                    label = { Text("Disk Map", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureAdvancedSearchEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openAdvancedSearch() },
+                                    icon = { Icon(Icons.Rounded.ManageSearch, contentDescription = "Adv Search") },
+                                    label = { Text("Search", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureDuplicateFinderEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openDuplicateFinder() },
+                                    icon = { Icon(Icons.Rounded.FilterNone, contentDescription = "Duplicates") },
+                                    label = { Text("Dupes", maxLines = 1) }
+                                )
+                            }
+                            if (preferences.featureThemeStudioEnabled) {
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { viewModel.openThemeStudio() },
+                                    icon = { Icon(Icons.Rounded.Palette, contentDescription = "Themes") },
+                                    label = { Text("Themes", maxLines = 1) }
+                                )
+                            }
                             Spacer(Modifier.weight(1f))
-                            NavigationRailItem(
-                                selected = showShortcutsDialog,
-                                onClick = { showShortcutsDialog = true },
-                                icon = { Icon(Icons.Rounded.Keyboard, contentDescription = "Shortcuts") },
-                                label = { Text("Keys", maxLines = 1) }
-                            )
+                            if (preferences.featureDesktopShortcutsEnabled) {
+                                NavigationRailItem(
+                                    selected = showShortcutsDialog,
+                                    onClick = { showShortcutsDialog = true },
+                                    icon = { Icon(Icons.Rounded.Keyboard, contentDescription = "Shortcuts") },
+                                    label = { Text("Keys", maxLines = 1) }
+                                )
+                            }
                             NavigationRailItem(
                                 selected = showSettingsSheet,
                                 onClick = { showSettingsSheet = true },
@@ -940,7 +1085,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             .fillMaxHeight()
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
-                        when (preferences.layoutMode) {
+                        when (effectiveLayout) {
                             LayoutMode.SINGLE_EXPANDED -> {
                                 val paneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
                                 PaneView(
@@ -980,6 +1125,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     showPathBar = preferences.showPathBar,
                                     showPaneFooter = preferences.showPaneFooter,
                                     onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
+                                    isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == paneState.currentPath && it.backend == paneState.backend },
+                                    onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(paneState.id) }) else null,
+                                    onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(paneState.id, idx) }) else null,
+                                    onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(paneState.id) }) else null,
+                                    onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(paneState.id, idx) }) else null,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1022,34 +1172,46 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         showPathBar = preferences.showPathBar,
                                         showPaneFooter = preferences.showPaneFooter,
                                         onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                        isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == leftPane.currentPath && it.backend == leftPane.backend },
+                                        onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(PaneId.LEFT) }) else null,
+                                        onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.LEFT, idx) }) else null,
+                                        onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.LEFT) }) else null,
+                                        onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.LEFT, idx) }) else null,
                                         modifier = Modifier
-                                            .weight(liveRatio)
+                                            .weight(activeSplitRatio)
                                             .fillMaxHeight()
                                     )
 
-                                    // Draggable Split Divider with desktop horizontal resize cursor
+                                    // Draggable Split Divider (snaps cleanly to physical hinge in Book posture)
                                     Box(
                                         modifier = Modifier
-                                            .width(10.dp)
+                                            .width(activeDividerDp)
                                             .fillMaxHeight()
                                             .pointerHoverIcon(desktopSplitResizeCursor(true, context))
-                                            .pointerInput(totalWidthPx) {
-                                                detectDragGestures(
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        liveRatio = (liveRatio + dragAmount.x / totalWidthPx).coerceIn(0.32f, 0.68f)
-                                                    },
-                                                    onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
-                                                )
-                                            },
+                                            .then(
+                                                if (!isHingeSnapActive) {
+                                                    Modifier.pointerInput(totalWidthPx) {
+                                                        detectDragGestures(
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                liveRatio = (liveRatio + dragAmount.x / totalWidthPx).coerceIn(0.32f, 0.68f)
+                                                            },
+                                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                                        )
+                                                    }
+                                                } else Modifier
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .width(3.dp)
-                                                .height(44.dp)
+                                                .width(if (isHingeSnapActive) 4.dp else 3.dp)
+                                                .height(if (isHingeSnapActive) 64.dp else 44.dp)
                                                 .clip(RoundedCornerShape(50))
-                                                .background(MaterialTheme.colorScheme.outline)
+                                                .background(
+                                                    if (isHingeSnapActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                    else MaterialTheme.colorScheme.outline
+                                                )
                                         )
                                     }
 
@@ -1090,8 +1252,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         showPathBar = preferences.showPathBar,
                                         showPaneFooter = preferences.showPaneFooter,
                                         onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                        isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == rightPane.currentPath && it.backend == rightPane.backend },
+                                        onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(PaneId.RIGHT) }) else null,
+                                        onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.RIGHT, idx) }) else null,
+                                        onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.RIGHT) }) else null,
+                                        onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.RIGHT, idx) }) else null,
                                         modifier = Modifier
-                                            .weight(1f - liveRatio)
+                                            .weight(1f - activeSplitRatio)
                                             .fillMaxHeight()
                                     )
                                 }
@@ -1135,33 +1302,45 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         showPathBar = preferences.showPathBar,
                                         showPaneFooter = preferences.showPaneFooter,
                                         onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.LEFT) },
+                                        isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == leftPane.currentPath && it.backend == leftPane.backend },
+                                        onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(PaneId.LEFT) }) else null,
+                                        onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.LEFT, idx) }) else null,
+                                        onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.LEFT) }) else null,
+                                        onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.LEFT, idx) }) else null,
                                         modifier = Modifier
-                                            .weight(liveRatio)
+                                            .weight(activeSplitRatio)
                                             .fillMaxWidth()
                                     )
 
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(10.dp)
+                                            .height(activeDividerDp)
                                             .pointerHoverIcon(desktopSplitResizeCursor(false, context))
-                                            .pointerInput(totalHeightPx) {
-                                                detectDragGestures(
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        liveRatio = (liveRatio + dragAmount.y / totalHeightPx).coerceIn(0.32f, 0.68f)
-                                                    },
-                                                    onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
-                                                )
-                                            },
+                                            .then(
+                                                if (!isHingeSnapActive) {
+                                                    Modifier.pointerInput(totalHeightPx) {
+                                                        detectDragGestures(
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                liveRatio = (liveRatio + dragAmount.y / totalHeightPx).coerceIn(0.32f, 0.68f)
+                                                            },
+                                                            onDragEnd = { viewModel.updateSplitRatio(liveRatio) }
+                                                        )
+                                                    }
+                                                } else Modifier
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .width(44.dp)
-                                                .height(3.dp)
+                                                .width(if (isHingeSnapActive) 64.dp else 44.dp)
+                                                .height(if (isHingeSnapActive) 4.dp else 3.dp)
                                                 .clip(RoundedCornerShape(50))
-                                                .background(MaterialTheme.colorScheme.outline)
+                                                .background(
+                                                    if (isHingeSnapActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                    else MaterialTheme.colorScheme.outline
+                                                )
                                         )
                                     }
 
@@ -1202,8 +1381,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         showPathBar = preferences.showPathBar,
                                         showPaneFooter = preferences.showPaneFooter,
                                         onDismissPinnedInfo = { viewModel.clearPinnedInfo(PaneId.RIGHT) },
+                                        isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == rightPane.currentPath && it.backend == rightPane.backend },
+                                        onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(PaneId.RIGHT) }) else null,
+                                        onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.RIGHT, idx) }) else null,
+                                        onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.RIGHT) }) else null,
+                                        onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.RIGHT, idx) }) else null,
                                         modifier = Modifier
-                                            .weight(1f - liveRatio)
+                                            .weight(1f - activeSplitRatio)
                                             .fillMaxWidth()
                                     )
                                 }
@@ -1232,6 +1416,8 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     Column {
                         LinearProgressIndicator(
                             progress = { progress },
+                            color = ext.musicPlayerAccent,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                             modifier = Modifier.fillMaxWidth().height(2.dp)
                         )
                         Row(
@@ -1243,7 +1429,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             Icon(
                                 Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = ext.musicPlayerAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -1269,7 +1455,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 Icon(
                                     if (np.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (np.isPlaying) "Pause" else "Play",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = ext.musicPlayerAccent
                                 )
                             }
                             IconButton(onClick = { AudioPlaybackController.skipNext() }) {
@@ -1703,8 +1889,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     showSettingsSheet = false
                     safFolderLauncher.launch(viewModel.repository.androidDataSafInitialUri())
                 },
+                onSetFeatureEnabled = viewModel::setFeatureEnabled,
+                onSetAllFeaturesEnabled = viewModel::setAllFeaturesEnabled,
+                onApplyCoreOnlyFeatures = viewModel::applyCoreOnlyFeatures,
+                onSetEqEnabled = viewModel::setEqEnabled,
                 onClose = { showSettingsSheet = false }
             )
+        }
         }
     }
 
@@ -1760,7 +1951,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             oppositeLabel = oppPane.currentLabel,
             clipboard = clipboard,
             rootActive = rootActive,
-            onOpen = { viewModel.onItemClicked(cmPaneId, cmNode) },
+            onOpen = { viewModel.openNodeFromContextMenu(cmPaneId, cmNode) },
             onViewAs = { mode -> viewModel.openNodeAs(cmPaneId, cmNode, mode) },
             onHexEdit = { viewModel.openHexEditor(cmNode) },
             onInfoInOppositePane = { viewModel.displayInfoInOppositePane(cmPaneId, cmNode) },
@@ -1840,7 +2031,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onInspectArchiveEntries = {
                 val node = viewModel.repository.fileNodeFromLocal(result.file)
                 viewModel.dismissPackageInspector()
-                viewModel.openArchiveInspector(node)
+                viewModel.openNodeAs(activePaneId, node, OpenAsMode.ARCHIVE)
             },
             onOpenWithAndroid = { viewModel.openApkExternally(result.file) },
             onOpenInstalledAppInfo = { pkg -> viewModel.openSystemAppInfo(pkg) },
@@ -1967,11 +2158,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         }
         ActiveDialog.DELETE -> {
             val items = viewModel.selectedNodes(activePaneId)
+            val canTrash = preferences.featureRecycleBinEnabled &&
+                items.isNotEmpty() &&
+                items.all { it.backend == com.example.data.BackendType.LOCAL && !it.isVirtualArchiveEntry }
             ConfirmDeleteDialog(
                 count = items.size,
                 firstName = items.firstOrNull()?.name.orEmpty(),
+                canMoveToTrash = canTrash,
+                onMoveToTrash = {
+                    viewModel.deleteSelected(moveToTrash = true)
+                    activeDialog = ActiveDialog.NONE
+                },
                 onConfirm = {
-                    viewModel.deleteSelected()
+                    viewModel.deleteSelected(moveToTrash = false)
                     activeDialog = ActiveDialog.NONE
                 },
                 onDismiss = { activeDialog = ActiveDialog.NONE }
@@ -1999,14 +2198,134 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     }
 
     transferProgress?.let { progress ->
-        TransferProgressDialog(
-            progress = progress,
-            onCancel = viewModel::cancelActiveTransfer
-        )
+        if (progressDialogHidden) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 84.dp),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                BackgroundProgressPill(
+                    progress = progress,
+                    onRestore = viewModel::showProgressDialog,
+                    onTogglePause = viewModel::togglePauseTransfer,
+                    onCancel = viewModel::cancelActiveTransfer
+                )
+            }
+        } else {
+            TransferProgressDialog(
+                progress = progress,
+                onHide = viewModel::hideProgressDialog,
+                onTogglePause = viewModel::togglePauseTransfer,
+                onCancel = viewModel::cancelActiveTransfer
+            )
+        }
     }
 
     if (showShortcutsDialog) {
         DesktopShortcutsDialog(onDismiss = { showShortcutsDialog = false })
+    }
+
+    if (showRecycleBin) {
+        RecycleBinSheet(
+            items = recycleBinItems,
+            onRestore = viewModel::restoreFromRecycleBin,
+            onDeleteForever = viewModel::deleteRecycleBinItemForever,
+            onEmptyTrash = viewModel::emptyRecycleBin,
+            onClose = viewModel::closeRecycleBin
+        )
+    }
+
+    if (showOperationCenter) {
+        OperationCenterSheet(
+            jobs = operationJobs,
+            logs = operationLogs,
+            onTogglePauseJob = viewModel::toggleQueueJobPause,
+            onCancelJob = viewModel::cancelQueueJob,
+            onClearFinishedJobs = viewModel::clearFinishedQueueJobs,
+            onClearLogs = viewModel::clearOperationLogs,
+            onNotify = { viewModel.notifyMessage(it) },
+            onClose = viewModel::closeOperationCenter
+        )
+    }
+
+    if (showRemoteSheet) {
+        val selectedUpload = viewModel.selectedNodes(activePaneId)
+            .firstOrNull { !it.isDirectory && it.backend == com.example.data.BackendType.LOCAL && !it.isVirtualArchiveEntry }
+            ?.let { java.io.File(it.path) }
+        RemoteConnectionsSheet(
+            profiles = remoteProfiles,
+            activeLocalDirPath = activePane.currentPath.ifBlank { viewModel.repository.workspaceDir.absolutePath },
+            selectedUploadFile = selectedUpload,
+            getPassword = viewModel::getRemoteSessionPassword,
+            onSaveProfile = viewModel::saveRemoteProfile,
+            onDeleteProfile = viewModel::deleteRemoteProfile,
+            onRefreshLocalAfterDownload = viewModel::refreshBoth,
+            onNotify = viewModel::notifyMessage,
+            onClose = viewModel::closeRemoteSheet
+        )
+    }
+
+    if (showCommandPalette && preferences.featureCommandPaletteEnabled) {
+        val paletteActions = remember(activePaneId, activePane.currentLabel, bookmarks, recycleBinItems.size, operationJobs, remoteProfiles.size, preferences) {
+            buildList {
+                if (preferences.featureRecycleBinEnabled) {
+                    add(CommandAction("recycle_bin", "Open Recycle Bin", "Storage", "${recycleBinItems.size} item(s)", icon = Icons.Rounded.DeleteOutline) { viewModel.openRecycleBin() })
+                }
+                if (preferences.featureOperationQueueEnabled) {
+                    add(CommandAction("ops_center", "Operation Queue & Diagnostics", "System", "${operationJobs.count { it.isActive }} active job(s)", icon = Icons.Rounded.History) { viewModel.openOperationCenter() })
+                }
+                if (preferences.featureRemoteStorageEnabled) {
+                    add(CommandAction("remote", "Remote Storage (WebDAV / FTP)", "Network", "${remoteProfiles.size} saved profile(s)", icon = Icons.Rounded.Cloud) { viewModel.openRemoteSheet() })
+                }
+                if (preferences.featureFolderTabsEnabled) {
+                    add(CommandAction("new_tab", "New Folder Tab in Active Pane", "Tabs", activePane.currentLabel, icon = Icons.Rounded.Tab) { viewModel.addPaneTab(activePaneId) })
+                }
+                if (preferences.featureBookmarksEnabled) {
+                    add(CommandAction("bookmark", "Pin / Unpin Current Folder", "Bookmarks", activePane.currentLabel, icon = Icons.Rounded.Bookmark) { viewModel.togglePaneBookmark(activePaneId) })
+                }
+                if (preferences.featureDiskMapEnabled) {
+                    add(CommandAction("disk_map", "Disk Map Analyzer", "Tools", activePane.currentLabel, icon = Icons.Rounded.PieChart) { viewModel.openDiskMap(activePaneId) })
+                }
+                if (preferences.featureAdvancedSearchEnabled) {
+                    add(CommandAction("adv_search", "Advanced Search", "Tools", "Filter by size, date, extension", "Ctrl+F", icon = Icons.Rounded.ManageSearch) { viewModel.openAdvancedSearch() })
+                }
+                if (preferences.featureDuplicateFinderEnabled) {
+                    add(CommandAction("dup_finder", "Duplicate Finder & Fixer", "Tools", activePane.currentLabel, icon = Icons.Rounded.FilterNone) { viewModel.openDuplicateFinder() })
+                }
+                if (preferences.featureThemeStudioEnabled) {
+                    add(CommandAction("theme_studio", "Theme Studio", "Appearance", "Customize colors, glass, fonts", icon = Icons.Rounded.Palette) { viewModel.openThemeStudio() })
+                }
+                if (preferences.featureMusicLibraryEnabled) {
+                    add(CommandAction("music", "Music Library", "Media", "Browse & play audio", icon = Icons.Rounded.LibraryMusic) { viewModel.openMusicLibrary() })
+                }
+                if (preferences.featureVideoLibraryEnabled) {
+                    add(CommandAction("video", "Video Library", "Media", "Browse & play video", icon = Icons.Rounded.VideoLibrary) { viewModel.openVideoLibrary() })
+                }
+                if (preferences.featureAppManagerEnabled) {
+                    add(CommandAction("apps", "App & Package Manager", "System", "Inspect, export APKs", icon = Icons.Rounded.Android) { viewModel.openAppManager() })
+                }
+                if (preferences.featureAddonsEnabled) {
+                    add(CommandAction("addons", "Add-ons Manager", "Tools", "Extend workspace tools", icon = Icons.Rounded.Extension) { viewModel.openAddonManager() })
+                }
+                if (preferences.featureDualPaneEnabled) {
+                    add(CommandAction("layout", "Cycle Layout Mode", "View", "Split vertical / horizontal / single", "F9", icon = Icons.Rounded.ViewColumn) { viewModel.cycleLayoutMode() })
+                }
+                add(CommandAction("settings", "Settings", "System", "Preferences & permissions", "F10", icon = Icons.Rounded.Settings) { showSettingsSheet = true })
+                if (preferences.featureDesktopShortcutsEnabled) {
+                    add(CommandAction("shortcuts", "Keyboard Shortcuts", "Help", "Desktop keybindings", "F1", icon = Icons.Rounded.Keyboard) { showShortcutsDialog = true })
+                }
+                if (preferences.featureBookmarksEnabled) {
+                    bookmarks.take(8).forEach { bm ->
+                        add(CommandAction("bm_${bm.id}", "Go to ${bm.label}", "Bookmark", bm.path, icon = Icons.Rounded.FolderSpecial) { viewModel.openBookmarkInPane(activePaneId, bm) })
+                    }
+                }
+            }
+        }
+        CommandPaletteOverlay(
+            actions = paletteActions,
+            onDismiss = viewModel::closeCommandPalette
+        )
     }
 }
 
@@ -2016,6 +2335,7 @@ private fun HudMetricChip(
     label: String
 ) {
     val mono = LocalPaneVaultStyle.current.monoFontFamily
+    val badgeAccent = LocalPaneVaultColors.current.badgeAccent
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
@@ -2025,7 +2345,7 @@ private fun HudMetricChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = badgeAccent)
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),

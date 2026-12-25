@@ -1,0 +1,179 @@
+package com.example.ui.components
+
+import android.graphics.Rect
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
+import kotlinx.coroutines.flow.emptyFlow
+
+/**
+ * Semantic foldable & flip hardware posture derived from Jetpack WindowManager
+ * plus compact cover-screen heuristics for flip outer displays.
+ */
+enum class HingeKind(val badgeLabel: String) {
+    FLAT(""),
+    BOOK("BOOK"),
+    TABLETOP("FLEX"),
+    SEPARATING_VERTICAL("DUAL"),
+    SEPARATING_HORIZONTAL("DUAL-H")
+}
+
+@Immutable
+data class FoldPosture(
+    val hingeKind: HingeKind = HingeKind.FLAT,
+    val isHalfOpened: Boolean = false,
+    val isSeparating: Boolean = false,
+    val isOccluding: Boolean = false,
+    val hingeFraction: Float = 0.5f,
+    val hingeGapDp: Dp = 10.dp,
+    val isCoverOrCompactFlip: Boolean = false,
+    val isUnfoldedLarge: Boolean = false
+) {
+    val isBook: Boolean
+        get() = hingeKind == HingeKind.BOOK || hingeKind == HingeKind.SEPARATING_VERTICAL
+
+    val isTabletop: Boolean
+        get() = hingeKind == HingeKind.TABLETOP || hingeKind == HingeKind.SEPARATING_HORIZONTAL
+
+    val hasPhysicalHinge: Boolean
+        get() = hingeKind != HingeKind.FLAT
+
+    val badgeLabel: String
+        get() = when {
+            hingeKind != HingeKind.FLAT -> hingeKind.badgeLabel
+            isCoverOrCompactFlip -> "COVER"
+            else -> ""
+        }
+
+    companion object {
+        val FLAT = FoldPosture()
+    }
+}
+
+val LocalFoldPosture = compositionLocalOf { FoldPosture.FLAT }
+
+/**
+ * Pure posture resolver kept free of Android UI dependencies so every foldable/flip
+ * edge case can be unit-tested deterministically.
+ */
+fun computeFoldPosture(
+    windowWidthPx: Int,
+    windowHeightPx: Int,
+    density: Float,
+    foldingBounds: Rect?,
+    orientationIsVertical: Boolean,
+    isHalfOpened: Boolean,
+    isSeparating: Boolean,
+    isOccluding: Boolean
+): FoldPosture {
+    val safeDensity = density.coerceAtLeast(0.5f)
+    val widthDp = windowWidthPx / safeDensity
+    val heightDp = windowHeightPx / safeDensity
+    val isCover = widthDp < 360f || heightDp < 460f
+    val isUnfolded = widthDp >= 600f && heightDp >= 480f
+
+    if (foldingBounds == null || (!isHalfOpened && !isSeparating && !isOccluding)) {
+        return FoldPosture(
+            hingeKind = HingeKind.FLAT,
+            isHalfOpened = false,
+            isSeparating = false,
+            isOccluding = false,
+            hingeFraction = 0.5f,
+            hingeGapDp = 10.dp,
+            isCoverOrCompactFlip = isCover,
+            isUnfoldedLarge = isUnfolded
+        )
+    }
+
+    val kind = when {
+        orientationIsVertical && isHalfOpened -> HingeKind.BOOK
+        !orientationIsVertical && isHalfOpened -> HingeKind.TABLETOP
+        orientationIsVertical -> HingeKind.SEPARATING_VERTICAL
+        else -> HingeKind.SEPARATING_HORIZONTAL
+    }
+
+    val rawFraction = if (orientationIsVertical && windowWidthPx > 0) {
+        foldingBounds.exactCenterX() / windowWidthPx.toFloat()
+    } else if (!orientationIsVertical && windowHeightPx > 0) {
+        foldingBounds.exactCenterY() / windowHeightPx.toFloat()
+    } else {
+        0.5f
+    }
+    val fraction = rawFraction.coerceIn(0.32f, 0.68f)
+
+    val rawSpanPx = if (orientationIsVertical) foldingBounds.width() else foldingBounds.height()
+    val minSafeGapDp = if (isOccluding || isSeparating) 16.dp else 12.dp
+    val computedGapDp = (rawSpanPx / safeDensity).dp
+    val safeGap = computedGapDp.coerceIn(minSafeGapDp, 48.dp)
+
+    return FoldPosture(
+        hingeKind = kind,
+        isHalfOpened = isHalfOpened,
+        isSeparating = isSeparating,
+        isOccluding = isOccluding,
+        hingeFraction = fraction,
+        hingeGapDp = safeGap,
+        isCoverOrCompactFlip = isCover && kind == HingeKind.FLAT,
+        isUnfoldedLarge = isUnfolded
+    )
+}
+
+/**
+ * Observes live Jetpack WindowManager folding features and computes [FoldPosture].
+ * Falls back cleanly to flat / size-class detection on standard phones and previews.
+ */
+@Composable
+fun rememberFoldPosture(
+    windowWidthPx: Int,
+    windowHeightPx: Int
+): FoldPosture {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val activity = remember(context) { context.findActivityOrNull() }
+    val layoutFlow = remember(activity) {
+        if (activity != null) {
+            runCatching { WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity) }
+                .getOrElse { emptyFlow() }
+        } else {
+            emptyFlow()
+        }
+    }
+    val layoutInfo by layoutFlow.collectAsStateWithLifecycle(initialValue = WindowLayoutInfo(emptyList()))
+    val folding = layoutInfo.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
+
+    return remember(windowWidthPx, windowHeightPx, density, folding) {
+        if (folding != null) {
+            computeFoldPosture(
+                windowWidthPx = windowWidthPx,
+                windowHeightPx = windowHeightPx,
+                density = density,
+                foldingBounds = folding.bounds,
+                orientationIsVertical = folding.orientation == FoldingFeature.Orientation.VERTICAL,
+                isHalfOpened = folding.state == FoldingFeature.State.HALF_OPENED,
+                isSeparating = folding.isSeparating,
+                isOccluding = folding.occlusionType == FoldingFeature.OcclusionType.FULL
+            )
+        } else {
+            computeFoldPosture(
+                windowWidthPx = windowWidthPx,
+                windowHeightPx = windowHeightPx,
+                density = density,
+                foldingBounds = null,
+                orientationIsVertical = true,
+                isHalfOpened = false,
+                isSeparating = false,
+                isOccluding = false
+            )
+        }
+    }
+}

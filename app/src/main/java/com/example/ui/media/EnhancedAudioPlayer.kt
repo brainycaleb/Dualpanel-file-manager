@@ -104,6 +104,7 @@ import com.example.data.audio.EqConstants
 import com.example.data.media.AudioPlaybackController
 import com.example.data.media.MediaPlaylist
 import com.example.data.media.RepeatCycle
+import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
 
 /**
@@ -131,6 +132,8 @@ fun EnhancedAudioPlayerViewer(
 ) {
     BackHandler(onBack = onMinimize)
     val state by AudioPlaybackController.state.collectAsStateWithLifecycle()
+    val ext = LocalPaneVaultColors.current
+    val musicAccent = ext.musicPlayerAccent
     val mono = LocalPaneVaultStyle.current.monoFontFamily
 
     val current = state.currentTrack ?: run {
@@ -495,8 +498,8 @@ fun EnhancedAudioPlayerViewer(
                 value = (state.positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { AudioPlaybackController.seekTo((it * safeDur).toLong()) },
                 colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFF34D399),
-                    activeTrackColor = Color(0xFF34D399),
+                    thumbColor = musicAccent,
+                    activeTrackColor = musicAccent,
                     inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                 )
             )
@@ -517,13 +520,13 @@ fun EnhancedAudioPlayerViewer(
                     Icon(
                         Icons.Rounded.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (state.shuffleEnabled) Color(0xFF34D399) else Color.White.copy(alpha = 0.55f)
+                        tint = if (state.shuffleEnabled) musicAccent else Color.White.copy(alpha = 0.55f)
                     )
                 }
                 IconButton(onClick = { AudioPlaybackController.skipPrevious() }, modifier = Modifier.testTag("audio_prev_btn")) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = Color.White, modifier = Modifier.size(34.dp))
                 }
-                Surface(shape = CircleShape, color = Color(0xFF34D399)) {
+                Surface(shape = CircleShape, color = musicAccent) {
                     IconButton(
                         onClick = { AudioPlaybackController.togglePlayPause() },
                         modifier = Modifier
@@ -533,7 +536,7 @@ fun EnhancedAudioPlayerViewer(
                         Icon(
                             if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = Color(0xFF062118),
+                            tint = Color(0xFF06101B),
                             modifier = Modifier.size(36.dp)
                         )
                     }
@@ -545,7 +548,7 @@ fun EnhancedAudioPlayerViewer(
                     Icon(
                         if (state.repeatMode == RepeatCycle.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = "Repeat mode",
-                        tint = if (state.repeatMode == RepeatCycle.OFF) Color.White.copy(alpha = 0.55f) else Color(0xFF34D399)
+                        tint = if (state.repeatMode == RepeatCycle.OFF) Color.White.copy(alpha = 0.55f) else musicAccent
                     )
                 }
             }

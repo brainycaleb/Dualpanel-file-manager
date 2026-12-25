@@ -49,6 +49,7 @@ tukaaniXz = "1.10"
 zip4j = "2.11.5"
 junrar = "7.5.5"
 brotliDec = "0.1.2"
+window = "1.4.0"
 
 
 [libraries]
@@ -118,6 +119,7 @@ tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "tukaaniXz" }
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 brotli-dec = { group = "org.brotli", name = "dec", version.ref = "brotliDec" }
+androidx-window = { group = "androidx.window", name = "window", version.ref = "window" }
 
 
 [plugins]

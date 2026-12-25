@@ -65,6 +65,7 @@ import com.example.data.DiskMapItem
 import com.example.data.FileCategory
 import com.example.data.FileClassifier
 import com.example.data.FileNode
+import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
 import java.io.File
 
@@ -88,6 +89,7 @@ fun DiskMapSheet(
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
+    val ext = LocalPaneVaultColors.current
     val mono = LocalPaneVaultStyle.current.monoFontFamily
     var categoryFilter by remember { mutableStateOf<FileCategory?>(null) }
 
@@ -152,7 +154,10 @@ fun DiskMapSheet(
             }
 
             if (isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    color = ext.diskMapTint,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -160,7 +165,7 @@ fun DiskMapSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(color = ext.diskMapTint)
                         Spacer(Modifier.height(12.dp))
                         Text(
                             text = statusText.ifBlank { "Mapping storage…" },
@@ -227,7 +232,7 @@ fun DiskMapSheet(
                     Text(
                         text = "Interactive Space Map (tap block to drill in or inspect)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = ext.diskMapTint,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
                     Surface(

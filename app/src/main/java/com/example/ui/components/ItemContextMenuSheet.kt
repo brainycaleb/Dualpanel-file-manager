@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import com.example.ui.theme.LocalPaneVaultColors
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -190,7 +191,7 @@ fun ItemContextMenuSheet(
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = LocalPaneVaultColors.current.contextMenuBg,
             tonalElevation = 8.dp,
             shadowElevation = 14.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -227,7 +228,7 @@ fun ItemContextMenuSheet(
                     }
                 }
 
-                // Quick icon action ribbon (Windows 11 Explorer top icon bar)
+                // Quick icon action ribbon (Windows 11 Files top icon bar)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -437,7 +438,7 @@ fun ItemContextMenuSheet(
                                     CompactMenuRow(Icons.Rounded.Archive, "Browse as Folder") {
                                         onDismiss(); onBrowseArchiveAsFolder()
                                     }
-                                    CompactMenuRow(Icons.Rounded.Build, "Archive Studio (Verify / Repair)") {
+                                    CompactMenuRow(Icons.Rounded.Build, "Verify / Repair / Convert…") {
                                         onDismiss(); onInspectArchive()
                                     }
                                     CompactMenuRow(Icons.Rounded.Unarchive, "Extract Here") {

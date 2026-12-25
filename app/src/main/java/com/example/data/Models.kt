@@ -108,6 +108,18 @@ data class TreeRow(
 )
 
 @Immutable
+data class PaneTab(
+    val id: String,
+    val label: String,
+    val path: String,
+    val uri: Uri? = null,
+    val backend: BackendType = BackendType.LOCAL,
+    val safTreeUri: Uri? = null,
+    val viewMode: PaneViewMode = PaneViewMode.TREE,
+    val focusedDirKey: String? = null
+)
+
+@Immutable
 data class PaneState(
     val id: PaneId,
     val currentPath: String = "",
@@ -120,6 +132,7 @@ data class PaneState(
     val expandedKeys: Set<String> = emptySet(),
     val loadingKeys: Set<String> = emptySet(),
     val focusedDirKey: String? = null,
+    val lastFocusedNodeId: String? = null,
     val viewMode: PaneViewMode = PaneViewMode.TREE,
     val selectedIds: Set<String> = emptySet(),
     val searchQuery: String = "",
@@ -132,7 +145,9 @@ data class PaneState(
     val breadcrumbs: List<BreadcrumbSegment> = emptyList(),
     val historyBackStack: List<HistoryEntry> = emptyList(),
     val safTreeUri: Uri? = null,
-    val pinnedInfo: FilePropertiesInfo? = null
+    val pinnedInfo: FilePropertiesInfo? = null,
+    val tabs: List<PaneTab> = emptyList(),
+    val activeTabIndex: Int = 0
 )
 
 @Immutable
@@ -270,7 +285,10 @@ data class TransferProgress(
     val isScanning: Boolean = false,
     val isIndeterminate: Boolean = false,
     val isExactEta: Boolean = false,
-    val canCancel: Boolean = true
+    val canCancel: Boolean = true,
+    val isPaused: Boolean = false,
+    val canPause: Boolean = true,
+    val operationKind: String = "Operation"
 )
 
 data class TransferPlan(
@@ -305,5 +323,31 @@ data class AppPreferences(
     val showFuturisticHud: Boolean = true,
     val keepVideoScreenOn: Boolean = true,
     val autoBackgroundMediaScan: Boolean = true,
-    val confirmDelete: Boolean = true
+    val confirmDelete: Boolean = true,
+    // Per-feature master switches
+    val featureDualPaneEnabled: Boolean = true,
+    val featureFolderTabsEnabled: Boolean = true,
+    val featureBookmarksEnabled: Boolean = true,
+    val featureRecycleBinEnabled: Boolean = true,
+    val featureDragAndDropEnabled: Boolean = true,
+    val featureDesktopShortcutsEnabled: Boolean = true,
+    val featureCommandPaletteEnabled: Boolean = true,
+    val featureInlineArchiveBrowseEnabled: Boolean = true,
+    val featureArchiveStudioEnabled: Boolean = true,
+    val featureDiskMapEnabled: Boolean = true,
+    val featureAdvancedSearchEnabled: Boolean = true,
+    val featureDuplicateFinderEnabled: Boolean = true,
+    val featureHexEditorEnabled: Boolean = true,
+    val featureTextEditorEnabled: Boolean = true,
+    val featurePdfViewerEnabled: Boolean = true,
+    val featurePropertiesHashesEnabled: Boolean = true,
+    val featureMusicLibraryEnabled: Boolean = true,
+    val featureVideoLibraryEnabled: Boolean = true,
+    val featureImageGalleryEnabled: Boolean = true,
+    val featureAppManagerEnabled: Boolean = true,
+    val featureAddonsEnabled: Boolean = true,
+    val featureRemoteStorageEnabled: Boolean = true,
+    val featureBackgroundOpsServiceEnabled: Boolean = true,
+    val featureOperationQueueEnabled: Boolean = true,
+    val featureThemeStudioEnabled: Boolean = true
 )

@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -74,6 +78,7 @@ import com.example.ui.theme.LocalPaneVaultStyle
 import kotlin.math.roundToInt
 
 private enum class Win11SettingsCategory(val label: String, val icon: ImageVector) {
+    FEATURES("Features", Icons.Rounded.Tune),
     SYSTEM("System", Icons.Rounded.Build),
     DISPLAY("Display & Scale", Icons.Rounded.DisplaySettings),
     PERSONALIZATION("Personalization", Icons.Rounded.Palette),
@@ -121,10 +126,14 @@ fun Windows11SettingsOverlay(
     onOpenSystemStorageSettings: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountAndroidDataSaf: () -> Unit,
+    onSetFeatureEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onSetAllFeaturesEnabled: (Boolean) -> Unit = {},
+    onApplyCoreOnlyFeatures: () -> Unit = {},
+    onSetEqEnabled: (Boolean) -> Unit = {},
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
-    var category by remember { mutableStateOf(Win11SettingsCategory.DISPLAY) }
+    var category by remember { mutableStateOf(Win11SettingsCategory.FEATURES) }
     val mono = LocalPaneVaultStyle.current.monoFontFamily
 
     Column(
@@ -158,36 +167,240 @@ fun Windows11SettingsOverlay(
             }
         }
 
-        // Category Rail / Scrollable Navigation Pills
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Win11SettingsCategory.entries.forEach { item ->
-                FilterChip(
-                    selected = category == item,
-                    onClick = { category = item },
-                    leadingIcon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(item.label) },
-                    modifier = Modifier.testTag("win11_cat_${item.name.lowercase()}")
-                )
+        // Category Rail / Scrollable Navigation Pills (adapts to side-by-side pane on unfolded foldables & tablets)
+        val foldPosture = LocalFoldPosture.current
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val useTwoPaneSettings = maxWidth >= 600.dp || foldPosture.isBook
+            if (useTwoPaneSettings) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .width(210.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Win11SettingsCategory.entries.forEach { item ->
+                            val selected = category == item
+                            Surface(
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { category = item }
+                                    .testTag("win11_cat_${item.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        item.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        item.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(if (foldPosture.isBook) foldPosture.hingeGapDp else 1.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsDetailContent(
+                            category = category,
+                            preferences = preferences,
+                            rootStatus = rootStatus,
+                            allFilesAccessGranted = allFilesAccessGranted,
+                            storageLocations = storageLocations,
+                            addonCount = addonCount,
+                            customThemeCount = customThemeCount,
+                            activeThemeName = activeThemeName,
+                            installedAppsCount = installedAppsCount,
+                            mono = mono,
+                            onSetTheme = onSetTheme,
+                            onSetUiFontScale = onSetUiFontScale,
+                            onSetFileListFontScale = onSetFileListFontScale,
+                            onSetLayout = onSetLayout,
+                            onToggleHideBottomBar = onToggleHideBottomBar,
+                            onToggleShowTopQuickActions = onToggleShowTopQuickActions,
+                            onToggleShowMiniPlayerBar = onToggleShowMiniPlayerBar,
+                            onToggleShowPaneFooter = onToggleShowPaneFooter,
+                            onToggleShowPathBar = onToggleShowPathBar,
+                            onToggleShowFuturisticHud = onToggleShowFuturisticHud,
+                            onToggleKeepVideoScreenOn = onToggleKeepVideoScreenOn,
+                            onToggleAutoBackgroundMediaScan = onToggleAutoBackgroundMediaScan,
+                            onToggleHidden = onToggleHidden,
+                            onToggleConfirmDelete = onToggleConfirmDelete,
+                            onToggleRoot = onToggleRoot,
+                            onOpenThemeStudio = onOpenThemeStudio,
+                            onOpenAddons = onOpenAddons,
+                            onOpenMusicLibrary = onOpenMusicLibrary,
+                            onOpenVideoLibrary = onOpenVideoLibrary,
+                            onOpenAppManager = onOpenAppManager,
+                            onOpenDefaultApps = onOpenDefaultApps,
+                            onOpenSystemDisplaySettings = onOpenSystemDisplaySettings,
+                            onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                            onOpenSystemStorageSettings = onOpenSystemStorageSettings,
+                            onRequestAllFilesAccess = onRequestAllFilesAccess,
+                            onMountAndroidDataSaf = onMountAndroidDataSaf,
+                            onSetFeatureEnabled = onSetFeatureEnabled,
+                            onSetAllFeaturesEnabled = onSetAllFeaturesEnabled,
+                            onApplyCoreOnlyFeatures = onApplyCoreOnlyFeatures,
+                            onSetEqEnabled = onSetEqEnabled
+                        )
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Win11SettingsCategory.entries.forEach { item ->
+                            FilterChip(
+                                selected = category == item,
+                                onClick = { category = item },
+                                leadingIcon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(item.label) },
+                                modifier = Modifier.testTag("win11_cat_${item.name.lowercase()}")
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsDetailContent(
+                            category = category,
+                            preferences = preferences,
+                            rootStatus = rootStatus,
+                            allFilesAccessGranted = allFilesAccessGranted,
+                            storageLocations = storageLocations,
+                            addonCount = addonCount,
+                            customThemeCount = customThemeCount,
+                            activeThemeName = activeThemeName,
+                            installedAppsCount = installedAppsCount,
+                            mono = mono,
+                            onSetTheme = onSetTheme,
+                            onSetUiFontScale = onSetUiFontScale,
+                            onSetFileListFontScale = onSetFileListFontScale,
+                            onSetLayout = onSetLayout,
+                            onToggleHideBottomBar = onToggleHideBottomBar,
+                            onToggleShowTopQuickActions = onToggleShowTopQuickActions,
+                            onToggleShowMiniPlayerBar = onToggleShowMiniPlayerBar,
+                            onToggleShowPaneFooter = onToggleShowPaneFooter,
+                            onToggleShowPathBar = onToggleShowPathBar,
+                            onToggleShowFuturisticHud = onToggleShowFuturisticHud,
+                            onToggleKeepVideoScreenOn = onToggleKeepVideoScreenOn,
+                            onToggleAutoBackgroundMediaScan = onToggleAutoBackgroundMediaScan,
+                            onToggleHidden = onToggleHidden,
+                            onToggleConfirmDelete = onToggleConfirmDelete,
+                            onToggleRoot = onToggleRoot,
+                            onOpenThemeStudio = onOpenThemeStudio,
+                            onOpenAddons = onOpenAddons,
+                            onOpenMusicLibrary = onOpenMusicLibrary,
+                            onOpenVideoLibrary = onOpenVideoLibrary,
+                            onOpenAppManager = onOpenAppManager,
+                            onOpenDefaultApps = onOpenDefaultApps,
+                            onOpenSystemDisplaySettings = onOpenSystemDisplaySettings,
+                            onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                            onOpenSystemStorageSettings = onOpenSystemStorageSettings,
+                            onRequestAllFilesAccess = onRequestAllFilesAccess,
+                            onMountAndroidDataSaf = onMountAndroidDataSaf,
+                            onSetFeatureEnabled = onSetFeatureEnabled,
+                            onSetAllFeaturesEnabled = onSetAllFeaturesEnabled,
+                            onApplyCoreOnlyFeatures = onApplyCoreOnlyFeatures,
+                            onSetEqEnabled = onSetEqEnabled
+                        )
+                    }
+                }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+@Composable
+private fun SettingsDetailContent(
+    category: Win11SettingsCategory,
+    preferences: AppPreferences,
+    rootStatus: RootStatus,
+    allFilesAccessGranted: Boolean,
+    storageLocations: List<StorageLocation>,
+    addonCount: Int,
+    customThemeCount: Int,
+    activeThemeName: String,
+    installedAppsCount: Int,
+    mono: androidx.compose.ui.text.font.FontFamily,
+    onSetTheme: (ThemeMode) -> Unit,
+    onSetUiFontScale: (Float) -> Unit,
+    onSetFileListFontScale: (Float) -> Unit,
+    onSetLayout: (LayoutMode) -> Unit,
+    onToggleHideBottomBar: (Boolean) -> Unit,
+    onToggleShowTopQuickActions: (Boolean) -> Unit,
+    onToggleShowMiniPlayerBar: (Boolean) -> Unit,
+    onToggleShowPaneFooter: (Boolean) -> Unit,
+    onToggleShowPathBar: (Boolean) -> Unit,
+    onToggleShowFuturisticHud: (Boolean) -> Unit,
+    onToggleKeepVideoScreenOn: (Boolean) -> Unit,
+    onToggleAutoBackgroundMediaScan: (Boolean) -> Unit,
+    onToggleHidden: (Boolean) -> Unit,
+    onToggleConfirmDelete: (Boolean) -> Unit,
+    onToggleRoot: (Boolean) -> Unit,
+    onOpenThemeStudio: () -> Unit,
+    onOpenAddons: () -> Unit,
+    onOpenMusicLibrary: () -> Unit,
+    onOpenVideoLibrary: () -> Unit,
+    onOpenAppManager: () -> Unit,
+    onOpenDefaultApps: () -> Unit,
+    onOpenSystemDisplaySettings: () -> Unit,
+    onOpenSystemSoundSettings: () -> Unit,
+    onOpenSystemStorageSettings: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onMountAndroidDataSaf: () -> Unit,
+    onSetFeatureEnabled: (String, Boolean) -> Unit,
+    onSetAllFeaturesEnabled: (Boolean) -> Unit,
+    onApplyCoreOnlyFeatures: () -> Unit,
+    onSetEqEnabled: (Boolean) -> Unit
+) {
             when (category) {
+                Win11SettingsCategory.FEATURES -> {
+                    FeatureTogglesContent(
+                        preferences = preferences,
+                        onSetFeatureEnabled = onSetFeatureEnabled,
+                        onSetAllFeaturesEnabled = onSetAllFeaturesEnabled,
+                        onApplyCoreOnly = onApplyCoreOnlyFeatures,
+                        onSetEqEnabled = onSetEqEnabled
+                    )
+                }
                 Win11SettingsCategory.SYSTEM -> {
                     SettingsSectionCard(title = "Window & Dual-Pane Layout") {
                         Row(
@@ -512,7 +725,7 @@ fun Windows11SettingsOverlay(
                             RootAvailability.CHECKING -> "Detecting root availability…"
                         }
                         SettingsSwitchRow(
-                            title = "Enable Root Explorer Mode",
+                            title = "Enable Root Access Mode",
                             subtitle = rootAvailLabel,
                             checked = preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED,
                             onCheckedChange = onToggleRoot
@@ -543,8 +756,6 @@ fun Windows11SettingsOverlay(
                     }
                 }
             }
-        }
-    }
 }
 
 @Composable

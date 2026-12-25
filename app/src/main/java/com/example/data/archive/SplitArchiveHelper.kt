@@ -197,15 +197,16 @@ object SplitArchiveHelper {
         val createdParts = mutableListOf<File>()
         val buffer = ByteArray(BUF)
 
+        var out: BufferedOutputStream? = null
         try {
             BufferedInputStream(FileInputStream(sourceArchive), BUF).use { input ->
                 var partIndex = 1
                 var bytesRemainingInPart = partSizeBytes
-                var out: BufferedOutputStream? = null
                 var currentPart: File? = null
 
                 fun openNextPart() {
                     out?.close()
+                    out = null
                     val partName = String.format(Locale.US, "%s.%03d", baseName, partIndex++)
                     val partFile = File(parent, partName)
                     if (partFile.exists()) partFile.delete()
@@ -233,14 +234,19 @@ object SplitArchiveHelper {
                     bytesRemainingInPart -= read
                     onProgress?.invoke(currentPart?.name ?: baseName, read.toLong(), 0)
                 }
-                out?.close()
             }
+            out?.close()
+            out = null
             if (deleteOriginal) sourceArchive.delete()
             return createdParts
         } catch (e: Throwable) {
+            runCatching { out?.close() }
+            out = null
             // Clean up incomplete part files on failure or cancellation
             createdParts.forEach { runCatching { it.delete() } }
             throw e
+        } finally {
+            runCatching { out?.close() }
         }
     }
 

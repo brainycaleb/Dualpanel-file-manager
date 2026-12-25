@@ -15,7 +15,7 @@ data class CustomThemeSpec(
     val name: String,
     val author: String = "User",
     val description: String = "",
-    val version: String = "2.0.0",
+    val version: String = "3.0.0",
     val isDark: Boolean = true,
     // Core Material 3 colors
     val primary: String = "#60A5FA",
@@ -41,6 +41,16 @@ data class CustomThemeSpec(
     val codeColor: String = "#34D399",
     val pdfColor: String = "#F87171",
     val systemColor: String = "#FB923C",
+    // Workspace, Tools & Media colors (schemaVersion 3)
+    val workingFolderHighlight: String = "#38BDF8",
+    val contextMenuBg: String = "#162033",
+    val progressAccent: String = "#38BDF8",
+    val hexEditorBg: String = "#0B1120",
+    val hexEditorAccent: String = "#22D3EE",
+    val diskMapTint: String = "#60A5FA",
+    val musicPlayerAccent: String = "#A78BFA",
+    val videoControlsAccent: String = "#F472B6",
+    val badgeAccent: String = "#38BDF8",
     // Background & Glass styling
     val backgroundMode: String = BG_MODE_COLOR, // "color" or "image"
     val backgroundImageRef: String = "",        // "builtin:ios27_glass", "builtin:studio_landscape", or local file path
@@ -82,6 +92,15 @@ data class CustomThemeSpec(
             put("codeColor", codeColor)
             put("pdfColor", pdfColor)
             put("systemColor", systemColor)
+            put("workingFolderHighlight", workingFolderHighlight)
+            put("contextMenuBg", contextMenuBg)
+            put("progressAccent", progressAccent)
+            put("hexEditorBg", hexEditorBg)
+            put("hexEditorAccent", hexEditorAccent)
+            put("diskMapTint", diskMapTint)
+            put("musicPlayerAccent", musicPlayerAccent)
+            put("videoControlsAccent", videoControlsAccent)
+            put("badgeAccent", badgeAccent)
         }
         val bgObj = JSONObject().apply {
             put("mode", backgroundMode)
@@ -107,7 +126,7 @@ data class CustomThemeSpec(
         }
         return JSONObject().apply {
             put("format", "panevault-theme")
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("id", id)
             put("name", name)
             put("author", author)
@@ -176,6 +195,15 @@ data class CustomThemeSpec(
                 codeColor = "#059669",
                 pdfColor = "#DC2626",
                 systemColor = "#EA580C",
+                workingFolderHighlight = "#2563EB",
+                contextMenuBg = "#F8FAFC",
+                progressAccent = "#1D4ED8",
+                hexEditorBg = "#F8FAFC",
+                hexEditorAccent = "#0284C7",
+                diskMapTint = "#2563EB",
+                musicPlayerAccent = "#7C3AED",
+                videoControlsAccent = "#DB2777",
+                badgeAccent = "#0284C7",
                 glassBorderHex = "#FFFFFF"
             )
 
@@ -184,7 +212,7 @@ data class CustomThemeSpec(
             name = "iOS 27 Glassy",
             author = "PaneVault",
             description = "Translucent liquid-glass surfaces with luminous sapphire/lavender wallpaper, specular rims, soft blur, and rounded geometry.",
-            version = "2.0.0",
+            version = "3.0.0",
             isDark = true,
             primary = "#7DD3FC",
             secondary = "#6EE7B7",
@@ -208,6 +236,15 @@ data class CustomThemeSpec(
             codeColor = "#6EE7B7",
             pdfColor = "#FDA4AF",
             systemColor = "#FDBA74",
+            workingFolderHighlight = "#7DD3FC",
+            contextMenuBg = "#172747",
+            progressAccent = "#38BDF8",
+            hexEditorBg = "#0C152B",
+            hexEditorAccent = "#67E8F9",
+            diskMapTint = "#7DD3FC",
+            musicPlayerAccent = "#C4B5FD",
+            videoControlsAccent = "#F9A8D4",
+            badgeAccent = "#7DD3FC",
             backgroundMode = BG_MODE_IMAGE,
             backgroundImageRef = BG_BUILTIN_IOS27,
             backgroundScrimAlpha = 0.22f,

@@ -111,11 +111,14 @@ object DuplicateFinderEngine {
             } else {
                 val rootDir = File(rootPath)
                 if (!rootDir.exists()) error("Directory not found: $rootPath")
+                val visitedDirs = HashSet<String>()
                 val stack = ArrayDeque<File>()
                 stack.push(rootDir)
                 while (stack.isNotEmpty()) {
                     ctx.ensureActive()
                     val dir = stack.pop()
+                    val canon = runCatching { dir.canonicalPath }.getOrNull() ?: continue
+                    if (!visitedDirs.add(canon)) continue
                     val list = dir.listFiles() ?: continue
                     for (child in list) {
                         ctx.ensureActive()
@@ -285,7 +288,10 @@ object DuplicateFinderEngine {
                         }
                         val moved = src.renameTo(dst) || runCatching {
                             src.copyTo(dst, overwrite = true)
-                            src.delete()
+                            if (dst.length() == src.length()) src.delete() else {
+                                runCatching { dst.delete() }
+                                false
+                            }
                         }.getOrDefault(false)
                         if (moved) {
                             removedCount++

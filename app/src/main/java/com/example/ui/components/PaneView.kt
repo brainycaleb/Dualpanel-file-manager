@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -41,9 +44,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -71,7 +76,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -97,6 +107,7 @@ import com.example.data.TreeRow
 import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun PaneView(
@@ -126,6 +137,11 @@ fun PaneView(
     showPathBar: Boolean = true,
     showPaneFooter: Boolean = true,
     onDismissPinnedInfo: () -> Unit = {},
+    isBookmarked: Boolean = false,
+    onToggleBookmark: (() -> Unit)? = null,
+    onSelectTab: ((Int) -> Unit)? = null,
+    onAddTab: (() -> Unit)? = null,
+    onCloseTab: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPaneVaultColors.current
@@ -181,7 +197,7 @@ fun PaneView(
         tonalElevation = if (isActive && !style.isGlassEnabled) 2.dp else 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Classic Commander / X-plore Pane Header Bar
+            // Pane Header Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,91 +328,265 @@ fun PaneView(
                 }
             }
 
-            // Target Path Bar (shows exact focused folder destination in X-plore style!)
-            if (showPathBar) {
+            // Compact Browser-Style Folder Tab Strip
+            if (state.tabs.isNotEmpty() && onSelectTab != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                if (state.viewMode != PaneViewMode.TREE) {
-                    IconButton(
-                        onClick = onNavigateUp,
-                        enabled = state.canNavigateUp,
-                        modifier = Modifier.testTag("${tagPrefix}_up_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_parent_dir),
-                            tint = if (state.canNavigateUp) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "▸",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 5.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (state.viewMode == PaneViewMode.TREE) {
-                        Text(
-                            text = state.currentLabel,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    } else {
-                        state.breadcrumbs.forEachIndexed { idx, seg ->
-                            val isLast = idx == state.breadcrumbs.lastIndex
-                            Text(
-                                text = seg.label,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (isLast) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable { onBreadcrumbClick(seg.path, seg.uri) }
-                                    .padding(horizontal = 3.dp, vertical = 4.dp),
-                                maxLines = 1
-                            )
-                            if (!isLast) {
-                                Text("/", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    state.tabs.forEachIndexed { idx, tab ->
+                        val isSelected = idx == state.activeTabIndex
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isSelected) ext.workingFolderHighlight.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.5.dp,
+                                    color = if (isSelected) ext.workingFolderHighlight else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable { onSelectTab(idx) }
+                                .testTag("${tagPrefix}_tab_$idx")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 8.dp, end = if (state.tabs.size > 1 && onCloseTab != null) 2.dp else 8.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = tab.label.ifBlank { "Folder" },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                if (state.tabs.size > 1 && onCloseTab != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onCloseTab(idx) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "×",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-
-                if (isCompactSideBySide) {
-                    IconButton(
-                        onClick = onOpenStorageSheet,
-                        modifier = Modifier.testTag("${tagPrefix}_storage_compact_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Storage,
-                            contentDescription = stringResource(R.string.cd_storage_drawer),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    if (onAddTab != null) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onAddTab)
+                                .testTag("${tagPrefix}_add_tab_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ext.badgeAccent
+                            )
+                        }
+                    }
+                    if (onToggleBookmark != null && state.currentPath.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onToggleBookmark)
+                                .testTag("${tagPrefix}_bookmark_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isBookmarked) "★" else "☆",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isBookmarked) ext.badgeAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
+
+            // Target Path Bar (shows exact focused folder or archive destination with glowing highlight)
+            if (showPathBar) {
+                val wfAccent = ext.workingFolderHighlight
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isActive) wfAccent.copy(alpha = if (style.isGlassEnabled) 0.14f else 0.08f)
+                            else MaterialTheme.colorScheme.surfaceContainerLow
+                        )
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.viewMode != PaneViewMode.TREE) {
+                        IconButton(
+                            onClick = onNavigateUp,
+                            enabled = state.canNavigateUp,
+                            modifier = Modifier.testTag("${tagPrefix}_up_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_parent_dir),
+                                tint = if (state.canNavigateUp) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 6.dp, end = 6.dp)
+                                .size(if (isActive) 8.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(if (isActive) wfAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (state.viewMode == PaneViewMode.TREE) {
+                            // Show compact parent trail + glowing active working folder pill
+                            val crumbs = state.breadcrumbs
+                            if (crumbs.size > 1) {
+                                crumbs.dropLast(1).takeLast(2).forEach { parent ->
+                                    Text(
+                                        text = parent.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "›",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isActive) wfAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    width = if (isActive) 1.dp else 0.75.dp,
+                                    color = if (isActive) wfAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = if (isActive) wfAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = state.currentLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = style.monoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (isActive) wfAccent else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            state.breadcrumbs.forEachIndexed { idx, seg ->
+                                val isLast = idx == state.breadcrumbs.lastIndex
+                                if (isLast) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isActive) wfAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                                        border = BorderStroke(
+                                            width = if (isActive) 1.dp else 0.75.dp,
+                                            color = if (isActive) wfAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable { onBreadcrumbClick(seg.path, seg.uri) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isActive) wfAccent else MaterialTheme.colorScheme.outline)
+                                            )
+                                            Text(
+                                                text = seg.label,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = style.monoFontFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = if (isActive) wfAccent else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = seg.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable { onBreadcrumbClick(seg.path, seg.uri) }
+                                            .padding(horizontal = 3.dp, vertical = 4.dp),
+                                        maxLines = 1
+                                    )
+                                    Text("›", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                                }
+                            }
+                        }
+                    }
+
+                    if (isCompactSideBySide) {
+                        IconButton(
+                            onClick = onOpenStorageSheet,
+                            modifier = Modifier.testTag("${tagPrefix}_storage_compact_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = stringResource(R.string.cd_storage_drawer),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Optional Search Filter Strip
@@ -512,7 +702,7 @@ fun PaneView(
                 }
             }
 
-            // Main Folder Body: X-plore Tree View / Flat List / Grid View
+            // Main Folder Body: Hierarchical Tree View / Flat List / Grid View
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -521,7 +711,7 @@ fun PaneView(
                 when (state.viewMode) {
                     PaneViewMode.TREE -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(vertical = 2.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("${tagPrefix}_tree_list")
@@ -533,14 +723,17 @@ fun PaneView(
                                     when {
                                         row.isDriveRoot -> "drive"
                                         row.node.isDirectory -> "dir"
+                                        row.isArchiveContainer -> "archive"
                                         else -> "file"
                                     }
                                 }
                             ) { row ->
-                                XploreTreeRow(
+                                VaultTreeRow(
                                     row = row,
                                     isSelected = !row.isDriveRoot && row.node.id in state.selectedIds,
-                                    isFocusedDir = isActive && row.key == state.focusedDirKey,
+                                    isFocusedDir = row.key == state.focusedDirKey,
+                                    isActivePane = isActive,
+                                    isLastFocusedNode = !row.isDriveRoot && row.node.id == state.lastFocusedNodeId,
                                     selectionMode = state.selectedIds.isNotEmpty(),
                                     isCompact = isCompactSideBySide,
                                     onClick = { onTreeRowClick(row) },
@@ -576,6 +769,7 @@ fun PaneView(
                                     FileGridCard(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
+                                        isFocused = node.id == state.lastFocusedNodeId,
                                         onClick = { onItemClick(node) },
                                         onLongClickAt = { ax, ay ->
                                             if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
@@ -614,6 +808,7 @@ fun PaneView(
                                     FileListRow(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
+                                        isFocused = node.id == state.lastFocusedNodeId,
                                         selectionMode = state.selectedIds.isNotEmpty(),
                                         isCompact = isCompactSideBySide,
                                         onClick = { onItemClick(node) },
@@ -631,7 +826,7 @@ fun PaneView(
                 }
             }
 
-            // Compact X-plore Footer Status Strip
+            // Compact Pane Footer Status Strip
             if (showPaneFooter) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
@@ -665,19 +860,21 @@ fun PaneView(
 }
 
 /**
- * Symbian X-plore style hierarchical tree row featuring:
- * - Orthogonal Canvas guide lines (│, ├─, └─) at every ancestor depth
- * - Classic square [+] / [-] expand box for drives and folders
- * - Open/closed amber folder icons reminiscent of Symbian X-plore
- * - Drive root free-space indicator bar
- * - High-density right-aligned monospace size/permissions
+ * Modern PaneVault hierarchical tree row featuring:
+ * - Soft curved Canvas branch connectors at every ancestor depth
+ * - Spring-animated chevron disclosure pills for drives, folders, and archives
+ * - Rounded card-lite focus highlight with left accent strip
+ * - Distinct inline badges for archive containers and virtual entries
+ * - Clean right-aligned monospace metadata pills
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun XploreTreeRow(
+private fun VaultTreeRow(
     row: TreeRow,
     isSelected: Boolean,
     isFocusedDir: Boolean,
+    isActivePane: Boolean,
+    isLastFocusedNode: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
     onClick: () -> Unit,
@@ -691,28 +888,48 @@ private fun XploreTreeRow(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val baseHeightDp = ((if (row.isDriveRoot) 44f else 38f) * listScale).coerceIn(32f, 64f).dp
-    val guideColor = ext.treeLineColor.copy(alpha = 0.72f)
-    val indentWidthDp = if (isCompact) 13.dp else 16.dp
+    val baseHeightDp = ((if (row.isDriveRoot) 48f else 40f) * listScale).coerceIn(36f, 68f).dp
+    val rowCorner = RoundedCornerShape(if (row.isDriveRoot) 10.dp else 8.dp)
+    val wfAccent = ext.workingFolderHighlight
+    val guideColor = if (isFocusedDir && isActivePane) wfAccent.copy(alpha = 0.80f) else ext.treeLineColor.copy(alpha = if (isFocusedDir) 0.72f else 0.42f)
+    val indentWidthDp = if (isCompact) 14.dp else 18.dp
+    val folderTint = ext.folderColor
     val rowBg = when {
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.58f else 0.72f)
-        isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-        isFocusedDir -> MaterialTheme.colorScheme.primary.copy(alpha = if (style.isGlassEnabled) 0.20f else 0.14f)
-        row.isDriveRoot -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.45f else 1f)
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.64f else 0.80f)
+        isFocusedDir && isActivePane -> wfAccent.copy(alpha = if (style.isGlassEnabled) 0.24f else 0.16f)
+        isFocusedDir -> wfAccent.copy(alpha = if (style.isGlassEnabled) 0.12f else 0.08f)
+        isLastFocusedNode -> wfAccent.copy(alpha = 0.09f)
+        isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f)
+        row.isDriveRoot -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.56f else 0.92f)
         else -> Color.Transparent
     }
-    val xploreFolderTint = ext.folderColor
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+        isFocusedDir && isActivePane -> wfAccent.copy(alpha = 0.52f)
+        isFocusedDir -> wfAccent.copy(alpha = 0.28f)
+        isLastFocusedNode -> wfAccent.copy(alpha = 0.26f)
+        row.isDriveRoot -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        else -> Color.Transparent
+    }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = if (row.isDriveRoot) 6.dp else 4.dp,
+                vertical = if (row.isDriveRoot) 3.dp else 1.dp
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = baseHeightDp)
                 .onGloballyPositioned { rowCoords = it }
+                .clip(rowCorner)
                 .background(rowBg)
                 .then(
-                    if (isFocusedDir) {
-                        Modifier.border(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    if (borderColor != Color.Transparent) {
+                        Modifier.border(if (isFocusedDir && isActivePane) 1.dp else 0.85.dp, borderColor, rowCorner)
                     } else {
                         Modifier
                     }
@@ -737,11 +954,23 @@ private fun XploreTreeRow(
                         onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
                     }
                 )
-                .padding(end = 6.dp)
+                .padding(end = 8.dp)
                 .testTag("tree_row_${row.node.name}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Orthogonal Symbian X-plore Tree Guide Lines drawn with Canvas
+            // Prominent glowing left accent strip for active working folder / focused item
+            if ((isFocusedDir || isLastFocusedNode) && !row.isDriveRoot) {
+                Box(
+                    modifier = Modifier
+                        .width(if (isFocusedDir && isActivePane) 3.5.dp else 2.5.dp)
+                        .height(baseHeightDp * if (isFocusedDir) 0.64f else 0.44f)
+                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                        .background(if (isFocusedDir && isActivePane) wfAccent else wfAccent.copy(alpha = 0.55f))
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+            }
+
+            // Smooth curved branch guides drawn with Canvas
             if (row.depth > 0) {
                 Row(modifier = Modifier.height(baseHeightDp)) {
                     for (col in 0 until row.depth) {
@@ -758,65 +987,76 @@ private fun XploreTreeRow(
                         ) {
                             val cx = size.width * 0.5f
                             val cy = size.height * 0.5f
-                            val strokeW = 1.dp.toPx()
+                            val strokeW = 1.15.dp.toPx()
+                            val curveRadius = minOf(size.width * 0.42f, cy * 0.55f)
                             if (isCurrentConnector) {
-                                // Vertical segment from top down to center (or bottom if not last child)
-                                drawLine(
+                                val elbowPath = Path().apply {
+                                    moveTo(cx, 0f)
+                                    lineTo(cx, (cy - curveRadius).coerceAtLeast(0f))
+                                    quadraticTo(
+                                        cx, cy,
+                                        (cx + curveRadius).coerceAtMost(size.width), cy
+                                    )
+                                    lineTo(size.width - 1.dp.toPx(), cy)
+                                }
+                                drawPath(
+                                    path = elbowPath,
                                     color = guideColor,
-                                    start = Offset(cx, 0f),
-                                    end = Offset(cx, if (row.isLastChild) cy else size.height),
-                                    strokeWidth = strokeW
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
-                                // Horizontal elbow toward disclosure box / icon
-                                drawLine(
-                                    color = guideColor,
-                                    start = Offset(cx, cy),
-                                    end = Offset(size.width, cy),
-                                    strokeWidth = strokeW
-                                )
+                                if (!row.isLastChild) {
+                                    drawLine(
+                                        color = guideColor,
+                                        start = Offset(cx, (cy - curveRadius).coerceAtLeast(0f)),
+                                        end = Offset(cx, size.height),
+                                        strokeWidth = strokeW,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
                             } else if (ancestorContinues) {
-                                // Continuing vertical line for parent sibling below
                                 drawLine(
-                                    color = guideColor,
+                                    color = guideColor.copy(alpha = 0.55f),
                                     start = Offset(cx, 0f),
                                     end = Offset(cx, size.height),
-                                    strokeWidth = strokeW
+                                    strokeWidth = strokeW,
+                                    cap = StrokeCap.Round
                                 )
                             }
                         }
                     }
                 }
             } else {
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
             }
 
-            // Classic X-plore square [+] / [-] box on expandable drives, folders, and archives
+            // Rounded animated chevron disclosure indicator on drives, folders, and archives
             if (row.isDriveRoot || row.node.isDirectory || row.isArchiveContainer) {
                 Box(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (row.isLoading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.5.dp,
+                            strokeWidth = 1.6.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
                     } else {
-                        TreeDisclosureBox(
+                        TreeDisclosureChevron(
                             expanded = row.isExpanded,
-                            borderColor = guideColor,
-                            signColor = MaterialTheme.colorScheme.onSurface
+                            isActive = isFocusedDir || row.isExpanded,
+                            accentColor = if (row.isArchiveContainer) ext.archiveColor else MaterialTheme.colorScheme.primary,
+                            idleColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(5.dp))
             } else {
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
 
             val iconSizeDp = ((if (isCompact) 19f else 21f) * listScale).coerceIn(16f, 34f)
-            // Node Icon (Drive / Open-Closed Folder / Thumbnail or Category Icon)
+            // Node Icon (Drive badge / Open-Closed Folder / Archive Container / Thumbnail)
             when {
                 row.isDriveRoot -> {
                     val driveIcon = when {
@@ -829,18 +1069,43 @@ private fun XploreTreeRow(
                         row.node.backend == BackendType.SAF -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.primary
                     }
-                    Icon(
-                        imageVector = driveIcon,
-                        contentDescription = null,
-                        tint = driveColor,
-                        modifier = Modifier.size(iconSizeDp.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size((iconSizeDp + 7f).dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(driveColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = driveIcon,
+                            contentDescription = null,
+                            tint = driveColor,
+                            modifier = Modifier.size((iconSizeDp - 2f).dp)
+                        )
+                    }
+                }
+                row.isArchiveContainer -> {
+                    val archTint = ext.archiveColor
+                    Box(
+                        modifier = Modifier
+                            .size((iconSizeDp + 5f).dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(archTint.copy(alpha = if (row.isExpanded) 0.22f else 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.FolderZip,
+                            contentDescription = null,
+                            tint = archTint,
+                            modifier = Modifier.size((iconSizeDp - 2f).dp)
+                        )
+                    }
                 }
                 row.node.isDirectory -> {
                     Icon(
                         imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
                         contentDescription = null,
-                        tint = xploreFolderTint,
+                        tint = if (row.isVirtualArchiveEntry) ext.archiveColor.copy(alpha = 0.9f) else folderTint,
                         modifier = Modifier.size(iconSizeDp.dp)
                     )
                 }
@@ -849,9 +1114,9 @@ private fun XploreTreeRow(
                 }
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
-            // Node Name + Optional Drive Free-Space Bar
+            // Node Name + Optional Drive Capacity Bar / Inline Error
             Column(modifier = Modifier.weight(1f)) {
                 val baseTitleStyle = when {
                     row.isDriveRoot -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
@@ -866,7 +1131,9 @@ private fun XploreTreeRow(
                     ),
                     color = when {
                         row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
-                        isFocusedDir -> MaterialTheme.colorScheme.primary
+                        isFocusedDir -> wfAccent
+                        isLastFocusedNode -> wfAccent
+                        row.isArchiveContainer && row.isExpanded -> ext.archiveColor
                         else -> MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
@@ -874,19 +1141,19 @@ private fun XploreTreeRow(
                 )
                 if (row.isDriveRoot && row.totalBytes > 0L) {
                     val usedFraction = ((row.totalBytes - row.freeBytes).toFloat() / row.totalBytes.toFloat()).coerceIn(0f, 1f)
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LinearProgressIndicator(
                             progress = { usedFraction },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp)),
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp)),
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                         )
                         if (!isCompact) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "${FileClassifier.formatBytes(row.freeBytes)} free",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
@@ -906,9 +1173,9 @@ private fun XploreTreeRow(
                 }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
-            // Right-aligned X-plore monospace attribute/size column + desktop hover checkbox
+            // Right-aligned metadata pill + hover/multi-select checkbox
             if (!row.isDriveRoot && (selectionMode || isSelected || isHovered)) {
                 Box(
                     modifier = Modifier
@@ -920,20 +1187,51 @@ private fun XploreTreeRow(
                         imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                         contentDescription = "Select ${row.node.name}",
                         tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             } else if (!row.isDriveRoot) {
                 val metaText = when {
+                    row.isArchiveContainer -> {
+                        val badge = row.node.extension.uppercase(Locale.ROOT).ifBlank { "ARC" }
+                        if (row.isExpanded) "OPEN" else badge
+                    }
                     row.node.isDirectory -> if (row.node.childCount != null) "${row.node.childCount}" else "DIR"
                     else -> FileClassifier.formatBytes(row.node.sizeBytes)
                 }
-                Text(
-                    text = metaText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+                val isPill = row.isArchiveContainer || row.node.isDirectory
+                if (isPill) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = when {
+                            isFocusedDir && isActivePane -> wfAccent.copy(alpha = 0.22f)
+                            row.isArchiveContainer -> ext.archiveColor.copy(alpha = if (row.isExpanded) 0.22f else 0.12f)
+                            else -> ext.badgeAccent.copy(alpha = 0.12f)
+                        }
+                    ) {
+                        Text(
+                            text = if (isFocusedDir && isActivePane && row.node.isDirectory && !row.isArchiveContainer) "ACTIVE" else metaText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
+                                fontWeight = if (row.isArchiveContainer || (isFocusedDir && isActivePane)) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = when {
+                                isFocusedDir && isActivePane -> wfAccent
+                                row.isArchiveContainer -> ext.archiveColor
+                                else -> ext.badgeAccent
+                            },
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
             } else if (isCompact && row.freeBytes > 0L) {
                 Text(
                     text = FileClassifier.formatBytes(row.freeBytes),
@@ -943,47 +1241,42 @@ private fun XploreTreeRow(
                 )
             }
         }
-        if (row.isDriveRoot) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        }
     }
 }
 
 /**
- * Classic crisp square [+] / [-] tree disclosure box inspired by Symbian X-plore.
+ * Spring-animated chevron pill disclosure control for PaneVault's tree view.
  */
 @Composable
-private fun TreeDisclosureBox(
+private fun TreeDisclosureChevron(
     expanded: Boolean,
-    borderColor: Color,
-    signColor: Color
+    isActive: Boolean,
+    accentColor: Color,
+    idleColor: Color
 ) {
-    Canvas(modifier = Modifier.size(12.dp)) {
-        val stroke = 1.dp.toPx()
-        // Outer square frame
-        drawRect(
-            color = borderColor,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "tree_chevron_rotation"
+    )
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .clip(CircleShape)
+            .background(
+                if (isActive) accentColor.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = if (expanded) "Collapse" else "Expand",
+            tint = if (isActive) accentColor else idleColor,
+            modifier = Modifier
+                .size(13.dp)
+                .graphicsLayer { rotationZ = rotation }
         )
-        val pad = 2.6.dp.toPx()
-        val cy = size.height / 2f
-        val cx = size.width / 2f
-        // Horizontal minus bar
-        drawLine(
-            color = signColor,
-            start = Offset(pad, cy),
-            end = Offset(size.width - pad, cy),
-            strokeWidth = 1.2.dp.toPx()
-        )
-        // Vertical bar if collapsed (+)
-        if (!expanded) {
-            drawLine(
-                color = signColor,
-                start = Offset(cx, pad),
-                end = Offset(cx, size.height - pad),
-                strokeWidth = 1.2.dp.toPx()
-            )
-        }
     }
 }
 
@@ -1021,6 +1314,7 @@ private fun EmptyPaneState(isCompactSideBySide: Boolean, modifier: Modifier = Mo
 private fun FileListRow(
     node: FileNode,
     isSelected: Boolean,
+    isFocused: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
     onClick: () -> Unit,
@@ -1028,12 +1322,15 @@ private fun FileListRow(
     onToggleSelect: () -> Unit,
     onRangeSelect: () -> Unit
 ) {
+    val ext = LocalPaneVaultColors.current
     val listScale = LocalPaneVaultStyle.current.fileListFontScale
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val wfAccent = ext.workingFolderHighlight
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isFocused -> wfAccent.copy(alpha = 0.13f)
         isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.surface
     }
@@ -1068,6 +1365,16 @@ private fun FileListRow(
             .testTag("file_row_${node.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (isFocused && !isSelected) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(wfAccent)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         FileThumbnail(node = node, sizeDp = thumbSize)
         Spacer(modifier = Modifier.width(if (isCompact) 7.dp else 10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1121,21 +1428,26 @@ private fun FileListRow(
 private fun FileGridCard(
     node: FileNode,
     isSelected: Boolean,
+    isFocused: Boolean,
     onClick: () -> Unit,
     onLongClickAt: (Int?, Int?) -> Unit,
     onToggleSelect: () -> Unit,
     onRangeSelect: () -> Unit
 ) {
+    val ext = LocalPaneVaultColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val wfAccent = ext.workingFolderHighlight
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
+        isFocused -> wfAccent.copy(alpha = 0.72f)
         isHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        isFocused -> wfAccent.copy(alpha = 0.14f)
         isHovered -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
@@ -1146,7 +1458,7 @@ private fun FileGridCard(
             .onGloballyPositioned { cardCoords = it }
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
-            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .border(if (isSelected || isFocused) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
             .desktopPointerItem(
                 interactionSource = interactionSource,
                 onSecondaryClick = {

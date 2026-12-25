@@ -22,12 +22,12 @@ class ThemeRepository(private val context: Context) {
 
     companion object {
         const val EXTENSION = ".pvtheme"
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
         private const val MAX_THEME_FILE_BYTES = 3L * 1024L * 1024L // 3 MB (allows embedded wallpaper)
         private const val MAX_WALLPAPER_EMBED_BYTES = 1500L * 1024L // 1.5 MB embed cap
         private const val MAX_WALLPAPER_COPY_BYTES = 12L * 1024L * 1024L // 12 MB local copy cap
         private val ID_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,80}$")
-        private const val SEED_MARKER = ".panevault_themes_seeded_v2"
+        private const val SEED_MARKER = ".panevault_themes_seeded_v3"
 
         fun isThemeFileName(name: String): Boolean =
             name.lowercase(Locale.ROOT).endsWith(EXTENSION)
@@ -261,7 +261,7 @@ class ThemeRepository(private val context: Context) {
             name = name,
             author = root.optString("author", "Community").trim().take(40).ifBlank { "Community" },
             description = root.optString("description", "").trim().take(200),
-            version = root.optString("version", "2.0.0").trim().take(16).ifBlank { "2.0.0" },
+            version = root.optString("version", "3.0.0").trim().take(16).ifBlank { "3.0.0" },
             isDark = isDark,
             primary = color("primary", base.primary),
             secondary = color("secondary", base.secondary),
@@ -285,6 +285,15 @@ class ThemeRepository(private val context: Context) {
             codeColor = color("codeColor", base.codeColor),
             pdfColor = color("pdfColor", base.pdfColor),
             systemColor = color("systemColor", base.systemColor),
+            workingFolderHighlight = color("workingFolderHighlight", color("primary", base.workingFolderHighlight)),
+            contextMenuBg = color("contextMenuBg", color("surfaceVariant", base.contextMenuBg)),
+            progressAccent = color("progressAccent", color("primary", base.progressAccent)),
+            hexEditorBg = color("hexEditorBg", color("background", base.hexEditorBg)),
+            hexEditorAccent = color("hexEditorAccent", color("secondary", base.hexEditorAccent)),
+            diskMapTint = color("diskMapTint", color("primary", base.diskMapTint)),
+            musicPlayerAccent = color("musicPlayerAccent", color("audioColor", base.musicPlayerAccent)),
+            videoControlsAccent = color("videoControlsAccent", color("videoColor", base.videoControlsAccent)),
+            badgeAccent = color("badgeAccent", color("primary", base.badgeAccent)),
             backgroundMode = if (bgMode == CustomThemeSpec.BG_MODE_IMAGE && resolvedImgRef.isNotBlank()) {
                 CustomThemeSpec.BG_MODE_IMAGE
             } else {
@@ -348,10 +357,10 @@ class ThemeRepository(private val context: Context) {
     private fun buildStarterThemes(): List<CustomThemeSpec> = listOf(
         CustomThemeSpec.ios27Glassy(),
         CustomThemeSpec(
-            id = "symbian_classic",
-            name = "Symbian Classic",
+            id = "cobalt_vault",
+            name = "Cobalt Vault",
             author = "PaneVault",
-            description = "Deep navy X-plore nostalgia with crisp amber folders and electric cyan selection.",
+            description = "Deep midnight navy with crisp amber folders and electric cyan accents.",
             isDark = true,
             primary = "#38BDF8",
             secondary = "#4ADE80",
@@ -375,6 +384,15 @@ class ThemeRepository(private val context: Context) {
             codeColor = "#4ADE80",
             pdfColor = "#FB7185",
             systemColor = "#FB923C",
+            workingFolderHighlight = "#38BDF8",
+            contextMenuBg = "#131F36",
+            progressAccent = "#38BDF8",
+            hexEditorBg = "#070D1A",
+            hexEditorAccent = "#2DD4BF",
+            diskMapTint = "#38BDF8",
+            musicPlayerAccent = "#A78BFA",
+            videoControlsAccent = "#F472B6",
+            badgeAccent = "#38BDF8",
             cornerRadiusDp = 8f,
             isBuiltIn = true
         ),
@@ -406,6 +424,15 @@ class ThemeRepository(private val context: Context) {
             codeColor = "#A3BE8C",
             pdfColor = "#BF616A",
             systemColor = "#D08770",
+            workingFolderHighlight = "#88C0D0",
+            contextMenuBg = "#353C4B",
+            progressAccent = "#88C0D0",
+            hexEditorBg = "#242933",
+            hexEditorAccent = "#8FBCBB",
+            diskMapTint = "#81A1C1",
+            musicPlayerAccent = "#B48EAD",
+            videoControlsAccent = "#BF616A",
+            badgeAccent = "#88C0D0",
             cornerRadiusDp = 12f,
             isBuiltIn = true
         ),
@@ -437,6 +464,15 @@ class ThemeRepository(private val context: Context) {
             codeColor = "#10B981",
             pdfColor = "#FB7185",
             systemColor = "#F59E0B",
+            workingFolderHighlight = "#10B981",
+            contextMenuBg = "#102018",
+            progressAccent = "#34D399",
+            hexEditorBg = "#050A07",
+            hexEditorAccent = "#22D3EE",
+            diskMapTint = "#10B981",
+            musicPlayerAccent = "#A3E635",
+            videoControlsAccent = "#E879F9",
+            badgeAccent = "#34D399",
             cornerRadiusDp = 6f,
             uiFontId = FontRepository.BUILTIN_JETBRAINS_MONO,
             monoFontId = FontRepository.BUILTIN_JETBRAINS_MONO,
@@ -470,6 +506,15 @@ class ThemeRepository(private val context: Context) {
             codeColor = "#859900",
             pdfColor = "#DC322F",
             systemColor = "#CB4B16",
+            workingFolderHighlight = "#268BD2",
+            contextMenuBg = "#F5EEDB",
+            progressAccent = "#268BD2",
+            hexEditorBg = "#FDF6E3",
+            hexEditorAccent = "#2AA198",
+            diskMapTint = "#268BD2",
+            musicPlayerAccent = "#6C71C4",
+            videoControlsAccent = "#D33682",
+            badgeAccent = "#268BD2",
             cornerRadiusDp = 12f,
             isBuiltIn = true
         )

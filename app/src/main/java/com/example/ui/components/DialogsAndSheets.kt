@@ -20,10 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
@@ -35,12 +37,15 @@ import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +139,8 @@ fun TextInputDialog(
 fun ConfirmDeleteDialog(
     count: Int,
     firstName: String,
+    canMoveToTrash: Boolean = false,
+    onMoveToTrash: () -> Unit = {},
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -140,23 +148,50 @@ fun ConfirmDeleteDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete $count item${if (count == 1) "" else "s"}?", style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Text(
-                if (count == 1) "\"$firstName\" will be permanently removed."
-                else "$count selected items will be permanently removed from disk.",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (canMoveToTrash) {
+                        if (count == 1) "Move \"$firstName\" to the Recycle Bin so you can restore it later, or delete it permanently?"
+                        else "Move $count selected items to the Recycle Bin, or delete them permanently?"
+                    } else {
+                        if (count == 1) "\"$firstName\" will be permanently removed."
+                        else "$count selected items will be permanently removed from disk."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         },
         confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.testTag("delete_confirm_btn")
-            ) {
-                Text("Delete")
+            if (canMoveToTrash) {
+                Button(
+                    onClick = onMoveToTrash,
+                    modifier = Modifier.testTag("delete_trash_btn")
+                ) {
+                    Text("Move to Bin")
+                }
+            } else {
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("delete_confirm_btn")
+                ) {
+                    Text("Delete")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (canMoveToTrash) {
+                    TextButton(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("delete_confirm_btn")
+                    ) {
+                        Text("Delete Forever")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
         }
     )
 }
@@ -164,9 +199,16 @@ fun ConfirmDeleteDialog(
 @Composable
 fun TransferProgressDialog(
     progress: TransferProgress,
+    onHide: () -> Unit = {},
+    onTogglePause: () -> Unit = {},
     onCancel: () -> Unit = {}
 ) {
-    val mono = LocalPaneVaultStyle.current.monoFontFamily
+    val ext = LocalPaneVaultColors.current
+    val style = LocalPaneVaultStyle.current
+    val mono = style.monoFontFamily
+    val pausedAmber = Color(0xFFF59E0B)
+    val accentColor = if (progress.isPaused) pausedAmber else ext.progressAccent
+
     val rawFraction = when {
         progress.isScanning || progress.isIndeterminate -> 0f
         progress.totalBytes > 0L -> (progress.bytesProcessed.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -181,37 +223,76 @@ fun TransferProgressDialog(
     val percent = (rawFraction * 100f).toInt().coerceIn(0, 100)
 
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = onHide,
+        containerColor = if (style.isGlassEnabled) ext.contextMenuBg.copy(alpha = 0.92f) else ext.contextMenuBg,
+        shape = RoundedCornerShape(style.cornerRadius.coerceAtLeast(14.dp)),
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accentColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = progress.operationKind.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = mono,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = accentColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (progress.isPaused) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = pausedAmber.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, pausedAmber.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "PAUSED",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = mono,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = pausedAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (!progress.isScanning && !progress.isIndeterminate) {
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = mono,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = accentColor
+                        )
+                    }
+                }
                 Text(
                     text = progress.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (!progress.isScanning && !progress.isIndeterminate) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "$percent%",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = mono,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
             }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = progress.currentFile,
+                    text = if (progress.isPaused) "Paused on: ${progress.currentFile}" else progress.currentFile,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -219,11 +300,35 @@ fun TransferProgressDialog(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 if (progress.isScanning || progress.isIndeterminate) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    if (progress.isPaused) {
+                        LinearProgressIndicator(
+                            progress = { smoothFraction.coerceAtLeast(0.35f) },
+                            color = accentColor,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = accentColor,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                    }
                 } else {
                     LinearProgressIndicator(
                         progress = { smoothFraction },
-                        modifier = Modifier.fillMaxWidth()
+                        color = accentColor,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -245,14 +350,23 @@ fun TransferProgressDialog(
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (!progress.isScanning && progress.speedBytesPerSec > 0L) {
+                    if (progress.isPaused) {
+                        Text(
+                            text = "0 B/s (paused)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = mono,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = pausedAmber
+                        )
+                    } else if (!progress.isScanning && progress.speedBytesPerSec > 0L) {
                         Text(
                             text = FileClassifier.formatSpeed(progress.speedBytesPerSec),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = mono,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = MaterialTheme.colorScheme.primary
+                            color = accentColor
                         )
                     } else if (progress.total > 1 && progress.totalBytes > 0L) {
                         Text(
@@ -263,18 +377,18 @@ fun TransferProgressDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Elapsed & Exact / Estimated Remaining Duration
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -283,10 +397,10 @@ fun TransferProgressDialog(
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val etaText = if (progress.isScanning) {
-                            "Estimating total…"
-                        } else {
-                            FileClassifier.formatEta(progress.etaMillis, progress.isExactEta)
+                        val etaText = when {
+                            progress.isPaused -> "Waiting to resume"
+                            progress.isScanning -> "Estimating total…"
+                            else -> FileClassifier.formatEta(progress.etaMillis, progress.isExactEta)
                         }
                         Text(
                             text = etaText,
@@ -294,24 +408,230 @@ fun TransferProgressDialog(
                                 fontFamily = mono,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (progress.isPaused) pausedAmber else MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Action strip: Hide (Background), Pause/Resume, Cancel (all >= 48.dp touch target)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onHide,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("hide_transfer_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = "Hide to background",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Hide", maxLines = 1)
+                    }
+                    if (progress.canPause) {
+                        Button(
+                            onClick = onTogglePause,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = Color(0xFF08101C)
+                            ),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("pause_resume_transfer_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (progress.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = if (progress.isPaused) "Resume operation" else "Pause operation",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (progress.isPaused) "Resume" else "Pause", maxLines = 1)
+                        }
+                    }
+                }
+                if (progress.canCancel) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("cancel_transfer_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel operation",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cancel Operation", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         },
         confirmButton = {},
-        dismissButton = {
-            if (progress.canCancel) {
-                TextButton(
-                    onClick = onCancel,
-                    modifier = Modifier.testTag("cancel_transfer_btn")
-                ) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+        dismissButton = {},
+        modifier = Modifier.testTag("transfer_progress_dialog")
+    )
+}
+
+/**
+ * Floating compact pill displayed when an active operation is hidden to the background.
+ * Tap the body to restore the full progress popup, or use inline Pause/Resume & Cancel controls.
+ */
+@Composable
+fun BackgroundProgressPill(
+    progress: TransferProgress,
+    onRestore: () -> Unit,
+    onTogglePause: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalPaneVaultColors.current
+    val style = LocalPaneVaultStyle.current
+    val mono = style.monoFontFamily
+    val pausedAmber = Color(0xFFF59E0B)
+    val accentColor = if (progress.isPaused) pausedAmber else ext.progressAccent
+
+    val rawFraction = when {
+        progress.isScanning || progress.isIndeterminate -> 0f
+        progress.totalBytes > 0L -> (progress.bytesProcessed.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+        progress.total > 0 -> (progress.completed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val smoothFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 120),
+        label = "bgPillProgress"
+    )
+    val percent = (rawFraction * 100f).toInt().coerceIn(0, 100)
+
+    Surface(
+        color = ext.contextMenuBg.copy(alpha = if (style.isGlassEnabled) 0.90f else 0.98f),
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onRestore)
+            .testTag("background_progress_pill")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (progress.isScanning || progress.isIndeterminate) {
+                if (progress.isPaused) {
+                    LinearProgressIndicator(
+                        progress = { 0.35f },
+                        color = accentColor,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth().height(3.dp)
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = accentColor,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth().height(3.dp)
+                    )
+                }
+            } else {
+                LinearProgressIndicator(
+                    progress = { smoothFraction },
+                    color = accentColor,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth().height(3.dp)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(accentColor)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${progress.operationKind}: ${progress.title}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!progress.isScanning && !progress.isIndeterminate) {
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = mono,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = accentColor
+                            )
+                        }
+                    }
+                    val subtitle = when {
+                        progress.isPaused -> "PAUSED • Tap to show controls"
+                        progress.isScanning -> progress.currentFile
+                        progress.speedBytesPerSec > 0L ->
+                            "${FileClassifier.formatSpeed(progress.speedBytesPerSec)} • ${progress.currentFile}"
+                        else -> progress.currentFile
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                        color = if (progress.isPaused) pausedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (progress.canPause) {
+                    IconButton(
+                        onClick = onTogglePause,
+                        modifier = Modifier.testTag("bg_pill_pause_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (progress.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = if (progress.isPaused) "Resume operation" else "Pause operation",
+                            tint = accentColor
+                        )
+                    }
+                }
+                if (progress.canCancel) {
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("bg_pill_cancel_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel operation",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

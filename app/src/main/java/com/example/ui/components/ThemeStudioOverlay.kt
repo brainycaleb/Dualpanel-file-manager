@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -110,7 +111,16 @@ private enum class ThemeColorRole(val label: String, val group: String) {
     AUDIO("Audio Files", "Commander"),
     IMAGE("Image Files", "Commander"),
     VIDEO("Video Files", "Commander"),
-    ARCHIVE("Archives", "Commander")
+    ARCHIVE("Archives", "Commander"),
+    WORKING_FOLDER("Working Dir", "Workspace"),
+    PROGRESS_ACCENT("Progress Bar", "Workspace"),
+    BADGE_ACCENT("Badge Accent", "Workspace"),
+    CONTEXT_MENU_BG("Context Menu", "Tools"),
+    HEX_EDITOR_BG("Hex BG", "Tools"),
+    HEX_EDITOR_ACCENT("Hex Accent", "Tools"),
+    DISK_MAP_TINT("Disk Map", "Tools"),
+    MUSIC_ACCENT("Music Player", "Media"),
+    VIDEO_ACCENT("Video Controls", "Media")
 }
 
 private fun CustomThemeSpec.hexFor(role: ThemeColorRole): String = when (role) {
@@ -133,6 +143,15 @@ private fun CustomThemeSpec.hexFor(role: ThemeColorRole): String = when (role) {
     ThemeColorRole.IMAGE -> imageColor
     ThemeColorRole.VIDEO -> videoColor
     ThemeColorRole.ARCHIVE -> archiveColor
+    ThemeColorRole.WORKING_FOLDER -> workingFolderHighlight
+    ThemeColorRole.PROGRESS_ACCENT -> progressAccent
+    ThemeColorRole.BADGE_ACCENT -> badgeAccent
+    ThemeColorRole.CONTEXT_MENU_BG -> contextMenuBg
+    ThemeColorRole.HEX_EDITOR_BG -> hexEditorBg
+    ThemeColorRole.HEX_EDITOR_ACCENT -> hexEditorAccent
+    ThemeColorRole.DISK_MAP_TINT -> diskMapTint
+    ThemeColorRole.MUSIC_ACCENT -> musicPlayerAccent
+    ThemeColorRole.VIDEO_ACCENT -> videoControlsAccent
 }
 
 private fun CustomThemeSpec.withRoleHex(role: ThemeColorRole, hex: String): CustomThemeSpec = when (role) {
@@ -155,6 +174,15 @@ private fun CustomThemeSpec.withRoleHex(role: ThemeColorRole, hex: String): Cust
     ThemeColorRole.IMAGE -> copy(imageColor = hex)
     ThemeColorRole.VIDEO -> copy(videoColor = hex)
     ThemeColorRole.ARCHIVE -> copy(archiveColor = hex)
+    ThemeColorRole.WORKING_FOLDER -> copy(workingFolderHighlight = hex)
+    ThemeColorRole.PROGRESS_ACCENT -> copy(progressAccent = hex)
+    ThemeColorRole.BADGE_ACCENT -> copy(badgeAccent = hex)
+    ThemeColorRole.CONTEXT_MENU_BG -> copy(contextMenuBg = hex)
+    ThemeColorRole.HEX_EDITOR_BG -> copy(hexEditorBg = hex)
+    ThemeColorRole.HEX_EDITOR_ACCENT -> copy(hexEditorAccent = hex)
+    ThemeColorRole.DISK_MAP_TINT -> copy(diskMapTint = hex)
+    ThemeColorRole.MUSIC_ACCENT -> copy(musicPlayerAccent = hex)
+    ThemeColorRole.VIDEO_ACCENT -> copy(videoControlsAccent = hex)
 }
 
 private val QuickSwatches = listOf(
@@ -876,7 +904,7 @@ private fun ThemeCreatorEditor(
 
         // Color role chips
         Text("Customize Every Component Color:", style = MaterialTheme.typography.titleSmall)
-        listOf("Accents", "Surfaces", "Commander").forEach { groupName ->
+        listOf("Accents", "Surfaces", "Commander", "Workspace", "Tools", "Media").forEach { groupName ->
             val roles = remember(groupName) { ThemeColorRole.entries.filter { it.group == groupName } }
             Row(
                 modifier = Modifier
@@ -1242,6 +1270,15 @@ private fun LiveDualPanePreview(
     val codeCol = CustomThemeSpec.parseColorOrFallback(draft.codeColor, Color(0xFF34D399))
     val audioCol = CustomThemeSpec.parseColorOrFallback(draft.audioColor, Color(0xFFA78BFA))
     val imageCol = CustomThemeSpec.parseColorOrFallback(draft.imageColor, Color(0xFF2DD4BF))
+    val workingCol = CustomThemeSpec.parseColorOrFallback(draft.workingFolderHighlight, primary)
+    val progressCol = CustomThemeSpec.parseColorOrFallback(draft.progressAccent, primary)
+    val contextBg = CustomThemeSpec.parseColorOrFallback(draft.contextMenuBg, surfaceVar)
+    val hexBg = CustomThemeSpec.parseColorOrFallback(draft.hexEditorBg, bg)
+    val hexAccent = CustomThemeSpec.parseColorOrFallback(draft.hexEditorAccent, codeCol)
+    val diskCol = CustomThemeSpec.parseColorOrFallback(draft.diskMapTint, primary)
+    val musicCol = CustomThemeSpec.parseColorOrFallback(draft.musicPlayerAccent, audioCol)
+    val videoCol = CustomThemeSpec.parseColorOrFallback(draft.videoControlsAccent, Color(0xFFF472B6))
+    val badgeCol = CustomThemeSpec.parseColorOrFallback(draft.badgeAccent, primary)
     val rimColor = CustomThemeSpec.parseColorOrFallback(draft.glassBorderHex, Color.White)
         .copy(alpha = draft.glassBorderAlpha)
     val radius = draft.cornerRadiusDp.dp
@@ -1257,7 +1294,7 @@ private fun LiveDualPanePreview(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(152.dp)
+            .height(178.dp)
             .clip(RoundedCornerShape(radius))
             .background(bg)
             .border(1.dp, if (draft.glassEnabled) rimColor else outline, RoundedCornerShape(radius))
@@ -1286,7 +1323,7 @@ private fun LiveDualPanePreview(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1301,13 +1338,13 @@ private fun LiveDualPanePreview(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(primary)
+                        .background(badgeCol)
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        if (draft.glassEnabled) "GLASSY" else "LIVE",
+                        if (draft.glassEnabled) "GLASSY" else "LIVE v3",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = uiFont),
-                        color = onPrimary
+                        color = if (badgeCol.luminance() > 0.45f) Color(0xFF0B1220) else Color.White
                     )
                 }
             }
@@ -1332,8 +1369,29 @@ private fun LiveDualPanePreview(
                     ) {
                         Text("Pane A • Tree", style = MaterialTheme.typography.labelSmall.copy(fontFamily = uiFont), color = onSurface, maxLines = 1)
                     }
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PreviewRow(Icons.Rounded.Folder, folderCol, "Themes/", onSurface, monoFont)
+                    Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        // Highlighted working folder row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(workingCol.copy(alpha = 0.22f))
+                                .border(0.75.dp, workingCol.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.5.dp)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(workingCol)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = folderCol, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Active/", style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont, fontWeight = FontWeight.Bold), color = workingCol, maxLines = 1)
+                        }
                         PreviewRow(Icons.Rounded.Code, codeCol, "config.json", onSurface, monoFont)
                         PreviewRow(Icons.Rounded.Code, muted, "notes.md", muted, monoFont)
                     }
@@ -1353,10 +1411,66 @@ private fun LiveDualPanePreview(
                     ) {
                         Text("Pane B • Media", style = MaterialTheme.typography.labelSmall.copy(fontFamily = uiFont), color = muted, maxLines = 1)
                     }
-                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         PreviewRow(Icons.Rounded.AudioFile, audioCol, "track.wav", onSurface, monoFont)
                         PreviewRow(Icons.Rounded.Image, imageCol, "glass.jpg", onSurface, monoFont)
-                        PreviewRow(Icons.Rounded.Folder, folderCol, "Fonts/", muted, monoFont)
+                        // Mini Hex & Context swatch strip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(hexBg)
+                                    .border(0.6.dp, hexAccent.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text("0xAF", style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont), color = hexAccent, maxLines = 1)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(contextBg)
+                                    .border(0.6.dp, outline.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text("Menu", style = MaterialTheme.typography.labelSmall.copy(fontFamily = uiFont), color = onSurface, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            // Mini Progress + Media / Disk accent footer strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(outline.copy(alpha = 0.35f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(progressCol)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf(diskCol, musicCol, videoCol, hexAccent).forEach { dotColor ->
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
                     }
                 }
             }

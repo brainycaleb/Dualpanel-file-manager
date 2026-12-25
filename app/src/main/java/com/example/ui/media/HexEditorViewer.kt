@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -57,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,10 +80,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.BackendType
 import com.example.data.FileClassifier
 import com.example.data.FileNode
+import com.example.data.RandomAccessByteWindow
+import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -105,6 +113,7 @@ fun HexEditorViewer(
 ) {
     BackHandler(onBack = onClose)
 
+    val ext = LocalPaneVaultColors.current
     val mono = LocalPaneVaultStyle.current.monoFontFamily
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -112,6 +121,12 @@ fun HexEditorViewer(
     var isLoading by remember(node.id) { mutableStateOf(true) }
     var loadError by remember(node.id) { mutableStateOf<String?>(null) }
     var isTruncated by remember(node.id) { mutableStateOf(false) }
+    var windowBaseOffset by remember(node.id) { mutableLongStateOf(0L) }
+    var totalFileSize by remember(node.id) { mutableLongStateOf(node.sizeBytes) }
+    val canPageRandomAccess = remember(node.id) {
+        node.backend == BackendType.LOCAL && !node.isVirtualArchiveEntry && File(node.path).let { it.exists() && it.isFile }
+    }
+    var isPagedMode by remember(node.id) { mutableStateOf(false) }
 
     var bytes by remember(node.id) { mutableStateOf(ByteArray(0)) }
     var originalBytes by remember(node.id) { mutableStateOf(ByteArray(0)) }
@@ -134,17 +149,68 @@ fun HexEditorViewer(
     var showAsciiInjectDialog by remember { mutableStateOf(false) }
     var asciiInjectInput by remember { mutableStateOf("") }
 
-    val effectiveReadOnly = isReadOnly || isTruncated
+    val effectiveReadOnly = isReadOnly || isTruncated || isPagedMode
     val isDirty = remember(bytes, originalBytes) { !bytes.contentEquals(originalBytes) }
+
+    fun loadWindowAt(targetOffset: Long) {
+        if (!canPageRandomAccess) return
+        val aligned = (targetOffset / 16L).coerceAtLeast(0L) * 16L
+        scope.launch {
+            isLoading = true
+            loadError = null
+            val res = withContext(Dispatchers.IO) {
+                RandomAccessByteWindow.readWindow(File(node.path), aligned)
+            }
+            res.fold(
+                onSuccess = { win ->
+                    isPagedMode = true
+                    isTruncated = true
+                    windowBaseOffset = win.baseOffset
+                    totalFileSize = win.totalFileSize
+                    bytes = win.bytes
+                    originalBytes = win.bytes.copyOf()
+                    cursorIndex = (targetOffset - win.baseOffset).toInt().coerceIn(0, (win.bytes.size - 1).coerceAtLeast(0))
+                    lowNibbleNext = false
+                    matchedIndices = emptyList()
+                    listState.scrollToItem(0)
+                },
+                onFailure = { err ->
+                    loadError = err.message ?: "Failed to read page at offset"
+                }
+            )
+            isLoading = false
+        }
+    }
 
     LaunchedEffect(node.id) {
         isLoading = true
         loadError = null
+        windowBaseOffset = 0L
+        totalFileSize = node.sizeBytes
+        isPagedMode = false
         onLoadBytes(node).fold(
             onSuccess = { (data, truncated) ->
-                bytes = data
-                originalBytes = data.copyOf()
-                isTruncated = truncated
+                if (truncated && canPageRandomAccess) {
+                    val winRes = withContext(Dispatchers.IO) {
+                        RandomAccessByteWindow.readWindow(File(node.path), 0L)
+                    }
+                    winRes.onSuccess { win ->
+                        isPagedMode = true
+                        isTruncated = true
+                        windowBaseOffset = win.baseOffset
+                        totalFileSize = win.totalFileSize
+                        bytes = win.bytes
+                        originalBytes = win.bytes.copyOf()
+                    }.onFailure {
+                        bytes = data
+                        originalBytes = data.copyOf()
+                        isTruncated = true
+                    }
+                } else {
+                    bytes = data
+                    originalBytes = data.copyOf()
+                    isTruncated = truncated
+                }
                 cursorIndex = 0
                 lowNibbleNext = false
                 undoStack.clear()
@@ -318,7 +384,7 @@ fun HexEditorViewer(
     var bytesPerRowState by remember { mutableIntStateOf(8) }
 
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = ext.hexEditorBg,
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { ev ->
@@ -538,13 +604,59 @@ fun HexEditorViewer(
                         }
                     }
 
-                    if (isTruncated) {
+                    if (isPagedMode) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val prev = (windowBaseOffset - RandomAccessByteWindow.DEFAULT_WINDOW_BYTES).coerceAtLeast(0L)
+                                        loadWindowAt(prev)
+                                    },
+                                    enabled = windowBaseOffset > 0L,
+                                    modifier = Modifier.testTag("hex_prev_page_btn")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Previous 64 KiB page")
+                                }
+                                Text(
+                                    text = "Paged 0x%X–0x%X / %s (read-only)".format(
+                                        windowBaseOffset,
+                                        (windowBaseOffset + bytes.size - 1L).coerceAtLeast(windowBaseOffset),
+                                        FileClassifier.formatBytes(totalFileSize)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val next = windowBaseOffset + RandomAccessByteWindow.DEFAULT_WINDOW_BYTES
+                                        if (next < totalFileSize) loadWindowAt(next)
+                                    },
+                                    enabled = windowBaseOffset + bytes.size < totalFileSize,
+                                    modifier = Modifier.testTag("hex_next_page_btn")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Next 64 KiB page")
+                                }
+                            }
+                        }
+                    } else if (isTruncated) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Previewing first 4 MiB only — editing disabled for oversized file safety.",
+                                text = "Previewing first 8 MiB only — editing disabled for oversized file safety.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -609,13 +721,13 @@ fun HexEditorViewer(
                                 ) {
                                     // Offset column
                                     Text(
-                                        text = "%08X".format(startOffset),
+                                        text = "%08X".format(windowBaseOffset + startOffset),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = mono,
                                             fontSize = 11.sp
                                         ),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.width(66.dp)
+                                        color = ext.hexEditorAccent,
+                                        modifier = Modifier.width(70.dp)
                                     )
 
                                     // Hex bytes columns
@@ -636,7 +748,7 @@ fun HexEditorViewer(
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(
                                                             when {
-                                                                isCursor -> MaterialTheme.colorScheme.primary
+                                                                isCursor -> ext.hexEditorAccent
                                                                 isMatch -> MaterialTheme.colorScheme.tertiaryContainer
                                                                 else -> Color.Transparent
                                                             }
@@ -691,9 +803,9 @@ fun HexEditorViewer(
                                                         fontSize = 12.sp,
                                                         fontWeight = if (isCursor) FontWeight.Bold else FontWeight.Normal
                                                     ),
-                                                    color = if (isCursor) MaterialTheme.colorScheme.onPrimary else if (chInt in 32..126) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                                                    color = if (isCursor) Color(0xFF08101C) else if (chInt in 32..126) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
                                                     modifier = Modifier
-                                                        .background(if (isCursor) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                                        .background(if (isCursor) ext.hexEditorAccent else Color.Transparent)
                                                         .clickable {
                                                             cursorIndex = idx
                                                             lowNibbleNext = false
@@ -830,7 +942,7 @@ fun HexEditorViewer(
     }
 
     if (showGotoDialog) {
-        var offsetText by remember { mutableStateOf("0x" + cursorIndex.toString(16).uppercase(Locale.ROOT)) }
+        var offsetText by remember { mutableStateOf("0x" + (windowBaseOffset + cursorIndex).toString(16).uppercase(Locale.ROOT)) }
         AlertDialog(
             onDismissRequest = { showGotoDialog = false },
             title = { Text("Go to Offset") },
@@ -847,14 +959,19 @@ fun HexEditorViewer(
                 TextButton(onClick = {
                     val trimmed = offsetText.trim()
                     val target = if (trimmed.startsWith("0x", ignoreCase = true)) {
-                        trimmed.substring(2).toIntOrNull(16)
+                        trimmed.substring(2).toLongOrNull(16)
                     } else {
-                        trimmed.toIntOrNull(10) ?: trimmed.toIntOrNull(16)
+                        trimmed.toLongOrNull(10) ?: trimmed.toLongOrNull(16)
                     }
-                    if (target != null && bytes.isNotEmpty()) {
-                        cursorIndex = target.coerceIn(0, bytes.lastIndex)
-                        lowNibbleNext = false
-                        scope.launch { listState.animateScrollToItem(cursorIndex / bytesPerRowState) }
+                    if (target != null) {
+                        if (isPagedMode && canPageRandomAccess) {
+                            val clamped = target.coerceIn(0L, (totalFileSize - 1L).coerceAtLeast(0L))
+                            loadWindowAt(clamped)
+                        } else if (bytes.isNotEmpty()) {
+                            cursorIndex = target.toInt().coerceIn(0, bytes.lastIndex)
+                            lowNibbleNext = false
+                            scope.launch { listState.animateScrollToItem(cursorIndex / bytesPerRowState) }
+                        }
                     }
                     showGotoDialog = false
                 }) { Text("Jump") }

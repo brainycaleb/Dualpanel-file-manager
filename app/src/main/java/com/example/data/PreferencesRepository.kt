@@ -46,6 +46,31 @@ class PreferencesRepository(private val context: Context) {
         val KEEP_VIDEO_SCREEN_ON = booleanPreferencesKey("keep_video_screen_on")
         val AUTO_BG_MEDIA_SCAN = booleanPreferencesKey("auto_bg_media_scan")
         val CONFIRM_DELETE = booleanPreferencesKey("confirm_delete")
+        val FEAT_DUAL_PANE = booleanPreferencesKey("feat_dual_pane")
+        val FEAT_FOLDER_TABS = booleanPreferencesKey("feat_folder_tabs")
+        val FEAT_BOOKMARKS = booleanPreferencesKey("feat_bookmarks")
+        val FEAT_RECYCLE_BIN = booleanPreferencesKey("feat_recycle_bin")
+        val FEAT_DRAG_DROP = booleanPreferencesKey("feat_drag_drop")
+        val FEAT_DESKTOP_SHORTCUTS = booleanPreferencesKey("feat_desktop_shortcuts")
+        val FEAT_COMMAND_PALETTE = booleanPreferencesKey("feat_command_palette")
+        val FEAT_INLINE_ARCHIVE = booleanPreferencesKey("feat_inline_archive")
+        val FEAT_ARCHIVE_STUDIO = booleanPreferencesKey("feat_archive_studio")
+        val FEAT_DISK_MAP = booleanPreferencesKey("feat_disk_map")
+        val FEAT_ADV_SEARCH = booleanPreferencesKey("feat_adv_search")
+        val FEAT_DUP_FINDER = booleanPreferencesKey("feat_dup_finder")
+        val FEAT_HEX_EDITOR = booleanPreferencesKey("feat_hex_editor")
+        val FEAT_TEXT_EDITOR = booleanPreferencesKey("feat_text_editor")
+        val FEAT_PDF_VIEWER = booleanPreferencesKey("feat_pdf_viewer")
+        val FEAT_PROPERTIES_HASHES = booleanPreferencesKey("feat_properties_hashes")
+        val FEAT_MUSIC_LIBRARY = booleanPreferencesKey("feat_music_library")
+        val FEAT_VIDEO_LIBRARY = booleanPreferencesKey("feat_video_library")
+        val FEAT_IMAGE_GALLERY = booleanPreferencesKey("feat_image_gallery")
+        val FEAT_APP_MANAGER = booleanPreferencesKey("feat_app_manager")
+        val FEAT_ADDONS = booleanPreferencesKey("feat_addons")
+        val FEAT_REMOTE_STORAGE = booleanPreferencesKey("feat_remote_storage")
+        val FEAT_BG_OPS_SERVICE = booleanPreferencesKey("feat_bg_ops_service")
+        val FEAT_OP_QUEUE = booleanPreferencesKey("feat_op_queue")
+        val FEAT_THEME_STUDIO = booleanPreferencesKey("feat_theme_studio")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.paneVaultDataStore.data.map { prefs ->
@@ -91,7 +116,32 @@ class PreferencesRepository(private val context: Context) {
             showFuturisticHud = prefs[Keys.SHOW_FUTURISTIC_HUD] ?: true,
             keepVideoScreenOn = prefs[Keys.KEEP_VIDEO_SCREEN_ON] ?: true,
             autoBackgroundMediaScan = prefs[Keys.AUTO_BG_MEDIA_SCAN] ?: true,
-            confirmDelete = prefs[Keys.CONFIRM_DELETE] ?: true
+            confirmDelete = prefs[Keys.CONFIRM_DELETE] ?: true,
+            featureDualPaneEnabled = prefs[Keys.FEAT_DUAL_PANE] ?: true,
+            featureFolderTabsEnabled = prefs[Keys.FEAT_FOLDER_TABS] ?: true,
+            featureBookmarksEnabled = prefs[Keys.FEAT_BOOKMARKS] ?: true,
+            featureRecycleBinEnabled = prefs[Keys.FEAT_RECYCLE_BIN] ?: true,
+            featureDragAndDropEnabled = prefs[Keys.FEAT_DRAG_DROP] ?: true,
+            featureDesktopShortcutsEnabled = prefs[Keys.FEAT_DESKTOP_SHORTCUTS] ?: true,
+            featureCommandPaletteEnabled = prefs[Keys.FEAT_COMMAND_PALETTE] ?: true,
+            featureInlineArchiveBrowseEnabled = prefs[Keys.FEAT_INLINE_ARCHIVE] ?: true,
+            featureArchiveStudioEnabled = prefs[Keys.FEAT_ARCHIVE_STUDIO] ?: true,
+            featureDiskMapEnabled = prefs[Keys.FEAT_DISK_MAP] ?: true,
+            featureAdvancedSearchEnabled = prefs[Keys.FEAT_ADV_SEARCH] ?: true,
+            featureDuplicateFinderEnabled = prefs[Keys.FEAT_DUP_FINDER] ?: true,
+            featureHexEditorEnabled = prefs[Keys.FEAT_HEX_EDITOR] ?: true,
+            featureTextEditorEnabled = prefs[Keys.FEAT_TEXT_EDITOR] ?: true,
+            featurePdfViewerEnabled = prefs[Keys.FEAT_PDF_VIEWER] ?: true,
+            featurePropertiesHashesEnabled = prefs[Keys.FEAT_PROPERTIES_HASHES] ?: true,
+            featureMusicLibraryEnabled = prefs[Keys.FEAT_MUSIC_LIBRARY] ?: true,
+            featureVideoLibraryEnabled = prefs[Keys.FEAT_VIDEO_LIBRARY] ?: true,
+            featureImageGalleryEnabled = prefs[Keys.FEAT_IMAGE_GALLERY] ?: true,
+            featureAppManagerEnabled = prefs[Keys.FEAT_APP_MANAGER] ?: true,
+            featureAddonsEnabled = prefs[Keys.FEAT_ADDONS] ?: true,
+            featureRemoteStorageEnabled = prefs[Keys.FEAT_REMOTE_STORAGE] ?: true,
+            featureBackgroundOpsServiceEnabled = prefs[Keys.FEAT_BG_OPS_SERVICE] ?: true,
+            featureOperationQueueEnabled = prefs[Keys.FEAT_OP_QUEUE] ?: true,
+            featureThemeStudioEnabled = prefs[Keys.FEAT_THEME_STUDIO] ?: true
         )
     }
 
@@ -205,4 +255,87 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setConfirmDelete(confirm: Boolean) {
         context.paneVaultDataStore.edit { it[Keys.CONFIRM_DELETE] = confirm }
     }
+
+    suspend fun setFeatureEnabled(key: String, enabled: Boolean) {
+        val prefKey = keyForFeature(key) ?: return
+        context.paneVaultDataStore.edit { it[prefKey] = enabled }
+    }
+
+    suspend fun setAllFeaturesEnabled(enabled: Boolean) {
+        context.paneVaultDataStore.edit { prefs ->
+            allFeatureKeys().forEach { prefs[it] = enabled }
+        }
+    }
+
+    suspend fun applyCoreOnlyPreset() {
+        val coreKeys = setOf(
+            Keys.FEAT_DUAL_PANE,
+            Keys.FEAT_RECYCLE_BIN,
+            Keys.FEAT_TEXT_EDITOR,
+            Keys.FEAT_INLINE_ARCHIVE,
+            Keys.FEAT_PROPERTIES_HASHES
+        )
+        context.paneVaultDataStore.edit { prefs ->
+            allFeatureKeys().forEach { key ->
+                prefs[key] = key in coreKeys
+            }
+        }
+    }
+
+    private fun keyForFeature(id: String): Preferences.Key<Boolean>? = when (id) {
+        "dual_pane" -> Keys.FEAT_DUAL_PANE
+        "folder_tabs" -> Keys.FEAT_FOLDER_TABS
+        "bookmarks" -> Keys.FEAT_BOOKMARKS
+        "recycle_bin" -> Keys.FEAT_RECYCLE_BIN
+        "drag_drop" -> Keys.FEAT_DRAG_DROP
+        "desktop_shortcuts" -> Keys.FEAT_DESKTOP_SHORTCUTS
+        "command_palette" -> Keys.FEAT_COMMAND_PALETTE
+        "inline_archive" -> Keys.FEAT_INLINE_ARCHIVE
+        "archive_studio" -> Keys.FEAT_ARCHIVE_STUDIO
+        "disk_map" -> Keys.FEAT_DISK_MAP
+        "adv_search" -> Keys.FEAT_ADV_SEARCH
+        "dup_finder" -> Keys.FEAT_DUP_FINDER
+        "hex_editor" -> Keys.FEAT_HEX_EDITOR
+        "text_editor" -> Keys.FEAT_TEXT_EDITOR
+        "pdf_viewer" -> Keys.FEAT_PDF_VIEWER
+        "properties_hashes" -> Keys.FEAT_PROPERTIES_HASHES
+        "music_library" -> Keys.FEAT_MUSIC_LIBRARY
+        "video_library" -> Keys.FEAT_VIDEO_LIBRARY
+        "image_gallery" -> Keys.FEAT_IMAGE_GALLERY
+        "app_manager" -> Keys.FEAT_APP_MANAGER
+        "addons" -> Keys.FEAT_ADDONS
+        "remote_storage" -> Keys.FEAT_REMOTE_STORAGE
+        "bg_ops_service" -> Keys.FEAT_BG_OPS_SERVICE
+        "op_queue" -> Keys.FEAT_OP_QUEUE
+        "theme_studio" -> Keys.FEAT_THEME_STUDIO
+        else -> null
+    }
+
+    private fun allFeatureKeys(): List<Preferences.Key<Boolean>> = listOf(
+        Keys.FEAT_DUAL_PANE,
+        Keys.FEAT_FOLDER_TABS,
+        Keys.FEAT_BOOKMARKS,
+        Keys.FEAT_RECYCLE_BIN,
+        Keys.FEAT_DRAG_DROP,
+        Keys.FEAT_DESKTOP_SHORTCUTS,
+        Keys.FEAT_COMMAND_PALETTE,
+        Keys.FEAT_INLINE_ARCHIVE,
+        Keys.FEAT_ARCHIVE_STUDIO,
+        Keys.FEAT_DISK_MAP,
+        Keys.FEAT_ADV_SEARCH,
+        Keys.FEAT_DUP_FINDER,
+        Keys.FEAT_HEX_EDITOR,
+        Keys.FEAT_TEXT_EDITOR,
+        Keys.FEAT_PDF_VIEWER,
+        Keys.FEAT_PROPERTIES_HASHES,
+        Keys.FEAT_MUSIC_LIBRARY,
+        Keys.FEAT_VIDEO_LIBRARY,
+        Keys.FEAT_IMAGE_GALLERY,
+        Keys.FEAT_APP_MANAGER,
+        Keys.FEAT_ADDONS,
+        Keys.FEAT_REMOTE_STORAGE,
+        Keys.FEAT_BG_OPS_SERVICE,
+        Keys.FEAT_OP_QUEUE,
+        Keys.FEAT_THEME_STUDIO
+    )
 }

@@ -40,6 +40,11 @@ object FileClassifier {
         return isArchiveExtension(ext)
     }
 
+    fun isPureArchiveFileName(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext !in apkBundleExts && isArchiveExtension(ext)
+    }
+
     fun classifyExtension(ext: String): FileCategory {
         val lower = ext.lowercase(Locale.ROOT)
         return when {

@@ -28,6 +28,7 @@ import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -42,6 +43,42 @@ import kotlin.math.sin
 
 fun interface TransferProgressCallback {
     fun onProgress(currentFile: String, bytesDelta: Long, filesCompletedDelta: Int)
+}
+
+/**
+ * Cooperative pause gate shared by active file, archive, and media operations so users can
+ * pause/resume long-running jobs cleanly while keeping cancellation instantaneous.
+ */
+object OperationPauseGate {
+    private val paused = AtomicBoolean(false)
+
+    val isPaused: Boolean get() = paused.get()
+
+    fun setPaused(value: Boolean) {
+        paused.set(value)
+    }
+
+    fun reset() {
+        paused.set(false)
+    }
+
+    fun awaitIfPausedBlocking(ctx: kotlin.coroutines.CoroutineContext) {
+        while (paused.get()) {
+            ctx.ensureActive()
+            try {
+                Thread.sleep(60L)
+            } catch (_: InterruptedException) {
+                ctx.ensureActive()
+            }
+        }
+    }
+
+    suspend fun awaitIfPaused() {
+        while (paused.get()) {
+            currentCoroutineContext().ensureActive()
+            kotlinx.coroutines.delay(60L)
+        }
+    }
 }
 
 class FileSystemRepository(
@@ -809,11 +846,12 @@ class FileSystemRepository(
             )
             val tmpDir = File(context.cacheDir, "pv_mkarch_${System.currentTimeMillis()}").apply { mkdirs() }
             try {
+                val archiveVirtual = parseArchiveVirtualPath(pane.currentPath)
                 val created = when {
-                    parseArchiveVirtualPath(pane.currentPath) != null -> {
+                    archiveVirtual != null -> {
                         val staged = File(tmpDir, cleanName)
                         ArchiveEngine.createArchive(emptyList(), staged, options)
-                        val (containerPath, subPrefix) = parseArchiveVirtualPath(pane.currentPath)!!
+                        val (containerPath, subPrefix) = archiveVirtual
                         val (localArch, isTemp) = obtainContainerLocalFile(containerPath, pane.currentUri, pane.backend, rootEnabled)
                         try {
                             val redirected = performArchiveMutationWithAutoFallback(containerPath, localArch, rootEnabled) { f ->
@@ -1288,6 +1326,7 @@ class FileSystemRepository(
     ) {
         while (true) {
             ctx.ensureActive()
+            OperationPauseGate.awaitIfPausedBlocking(ctx)
             val read = input.read(buffer)
             if (read <= 0) break
             output.write(buffer, 0, read)
@@ -1316,6 +1355,7 @@ class FileSystemRepository(
                         var pos = 0L
                         while (pos < totalSize) {
                             ctx.ensureActive()
+                            OperationPauseGate.awaitIfPausedBlocking(ctx)
                             val remaining = totalSize - pos
                             val transferred = inCh.transferTo(pos, remaining.coerceAtMost(CHANNEL_CHUNK_BYTES), outCh)
                             if (transferred <= 0L) {

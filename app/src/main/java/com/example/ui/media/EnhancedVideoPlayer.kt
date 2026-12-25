@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -149,6 +150,8 @@ import com.example.data.BackendType
 import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.media.MediaPlaylist
+import com.example.ui.theme.LocalPaneVaultColors
+import com.example.ui.components.LocalFoldPosture
 import com.example.ui.theme.LocalPaneVaultStyle
 import kotlinx.coroutines.delay
 import java.io.File
@@ -278,6 +281,7 @@ fun EnhancedVideoPlayerViewer(
     val activity = remember(context) { context.findHostActivity() }
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val playerFocusRequester = remember { FocusRequester() }
+    val videoAccent = LocalPaneVaultColors.current.videoControlsAccent
     val mono = LocalPaneVaultStyle.current.monoFontFamily
 
     val initialList = remember(node, playlist) {
@@ -534,8 +538,8 @@ fun EnhancedVideoPlayerViewer(
         val wasPlaying = if (wasSameTrack) exoPlayer.playWhenReady else true
 
         val builder = MediaItem.Builder().setUri(uri)
-        if (subtitlesEnabled && subtitleUri != null) {
-            val subUri = subtitleUri!!
+        val subUri = subtitleUri
+        if (subtitlesEnabled && subUri != null) {
             val subConfig = MediaItem.SubtitleConfiguration.Builder(subUri)
                 .setMimeType(mimeTypeForSubtitle(subtitleLabel.ifBlank { subUri.toString() }))
                 .setLanguage("en")
@@ -626,8 +630,9 @@ fun EnhancedVideoPlayerViewer(
     // Poll Media3 Transformer export progress
     LaunchedEffect(isExporting, activeTransformer) {
         val holder = ProgressHolder()
-        while (isExporting && activeTransformer != null) {
-            val state = activeTransformer!!.getProgress(holder)
+        val transformer = activeTransformer ?: return@LaunchedEffect
+        while (isExporting) {
+            val state = transformer.getProgress(holder)
             if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
                 exportProgress = (holder.progress / 100f).coerceIn(0f, 1f)
             }
@@ -815,10 +820,17 @@ fun EnhancedVideoPlayerViewer(
                 }
             }
     ) {
-        // Video Surface + Modern Gesture Layer
+    val foldPosture = LocalFoldPosture.current
+    val isFlexTabletop = foldPosture.isTabletop && !isInPipMode
+    val flexTopFraction = if (isFlexTabletop) foldPosture.hingeFraction.coerceIn(0.38f, 0.62f) else 1f
+    val flexBottomFraction = (1f - flexTopFraction).coerceIn(0.32f, 0.58f)
+
+        // Video Surface + Modern Gesture Layer (upper half above horizontal hinge in Flex/Tabletop posture)
         BoxWithConstraints(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .fillMaxHeight(flexTopFraction)
+                .align(Alignment.TopCenter)
                 .pointerInput(controlsLocked, safeDuration) {
                     if (controlsLocked) {
                         detectTapGestures(onTap = { bumpHud() })
@@ -1191,9 +1203,9 @@ fun EnhancedVideoPlayerViewer(
             }
         }
 
-        // Bottom Immersive Transport + Panels
+        // Bottom Immersive Transport + Panels (pinned on lower deck in Flex/Tabletop posture)
         AnimatedVisibility(
-            visible = !isInPipMode && ((controlsVisible && !controlsLocked) || showSubtitleControls || showTrimPanel),
+            visible = !isInPipMode && (isFlexTabletop || (controlsVisible && !controlsLocked) || showSubtitleControls || showTrimPanel),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -1201,13 +1213,43 @@ fun EnhancedVideoPlayerViewer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f), Color(0xFF0A0F18))
-                        )
+                    .then(
+                        if (isFlexTabletop) {
+                            Modifier
+                                .fillMaxHeight(flexBottomFraction)
+                                .background(Color(0xFF0A0F18))
+                                .padding(top = foldPosture.hingeGapDp.coerceAtLeast(8.dp))
+                        } else {
+                            Modifier.background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f), Color(0xFF0A0F18))
+                                )
+                            )
+                        }
                     )
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
+                if (isFlexTabletop) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            color = Color(0xFF1F2937),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "FLEX MODE • HANDS-FREE DECK",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono, fontWeight = FontWeight.Bold),
+                                color = Color(0xFF34D399),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
                 // Quick Utility Chips Row
                 Row(
                     modifier = Modifier
@@ -1370,7 +1412,7 @@ fun EnhancedVideoPlayerViewer(
                             Text(
                                 "Subtitle Size (${String.format(Locale.US, "%.2fx", subtitleScale)})",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
-                                color = Color(0xFF34D399)
+                                color = videoAccent
                             )
                             Text(
                                 "Range 0.5x – 3.0x",
@@ -1384,8 +1426,8 @@ fun EnhancedVideoPlayerViewer(
                             valueRange = 0.5f..3.0f,
                             modifier = Modifier.testTag("subtitle_scale_slider"),
                             colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF34D399),
-                                activeTrackColor = Color(0xFF34D399),
+                                thumbColor = videoAccent,
+                                activeTrackColor = videoAccent,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                             )
                         )
@@ -1519,8 +1561,8 @@ fun EnhancedVideoPlayerViewer(
                             bumpHud()
                         },
                         colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            thumbColor = videoAccent,
+                            activeTrackColor = videoAccent,
                             inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                         )
                     )

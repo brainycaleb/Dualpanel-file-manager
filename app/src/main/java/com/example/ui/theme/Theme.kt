@@ -40,6 +40,15 @@ data class PaneVaultExtendedColors(
     val pdfColor: Color,
     val systemColor: Color,
     val treeLineColor: Color,
+    val workingFolderHighlight: Color,
+    val contextMenuBg: Color,
+    val progressAccent: Color,
+    val hexEditorBg: Color,
+    val hexEditorAccent: Color,
+    val diskMapTint: Color,
+    val musicPlayerAccent: Color,
+    val videoControlsAccent: Color,
+    val badgeAccent: Color,
     val isDark: Boolean
 )
 
@@ -77,6 +86,15 @@ val LocalPaneVaultColors = staticCompositionLocalOf {
         pdfColor = CategoryPdfLight,
         systemColor = CategorySystemLight,
         treeLineColor = OutlineLight,
+        workingFolderHighlight = CobaltPrimaryLight,
+        contextMenuBg = SurfaceContainerHighLight,
+        progressAccent = CobaltPrimaryLight,
+        hexEditorBg = SurfaceLight,
+        hexEditorAccent = CategoryImageLight,
+        diskMapTint = CobaltPrimaryLight,
+        musicPlayerAccent = CategoryAudioLight,
+        videoControlsAccent = CategoryVideoLight,
+        badgeAccent = CobaltPrimaryLight,
         isDark = false
     )
 }
@@ -315,6 +333,15 @@ fun PaneVaultTheme(
             pdfColor = CustomThemeSpec.parseColorOrFallback(customTheme.pdfColor, if (effectiveDark) CategoryPdfDark else CategoryPdfLight),
             systemColor = CustomThemeSpec.parseColorOrFallback(customTheme.systemColor, if (effectiveDark) CategorySystemDark else CategorySystemLight),
             treeLineColor = CustomThemeSpec.parseColorOrFallback(customTheme.treeLineColor, colorScheme.outline),
+            workingFolderHighlight = CustomThemeSpec.parseColorOrFallback(customTheme.workingFolderHighlight, colorScheme.primary),
+            contextMenuBg = CustomThemeSpec.parseColorOrFallback(customTheme.contextMenuBg, colorScheme.surfaceContainerHigh),
+            progressAccent = CustomThemeSpec.parseColorOrFallback(customTheme.progressAccent, colorScheme.primary),
+            hexEditorBg = CustomThemeSpec.parseColorOrFallback(customTheme.hexEditorBg, colorScheme.background),
+            hexEditorAccent = CustomThemeSpec.parseColorOrFallback(customTheme.hexEditorAccent, colorScheme.secondary),
+            diskMapTint = CustomThemeSpec.parseColorOrFallback(customTheme.diskMapTint, colorScheme.primary),
+            musicPlayerAccent = CustomThemeSpec.parseColorOrFallback(customTheme.musicPlayerAccent, CustomThemeSpec.parseColorOrFallback(customTheme.audioColor, colorScheme.primary)),
+            videoControlsAccent = CustomThemeSpec.parseColorOrFallback(customTheme.videoControlsAccent, CustomThemeSpec.parseColorOrFallback(customTheme.videoColor, colorScheme.primary)),
+            badgeAccent = CustomThemeSpec.parseColorOrFallback(customTheme.badgeAccent, colorScheme.primary),
             isDark = effectiveDark
         )
     } else if (darkTheme) {
@@ -334,6 +361,15 @@ fun PaneVaultTheme(
             pdfColor = CategoryPdfDark,
             systemColor = CategorySystemDark,
             treeLineColor = OutlineDark,
+            workingFolderHighlight = CobaltPrimaryDark,
+            contextMenuBg = SurfaceContainerHighDark,
+            progressAccent = CobaltPrimaryDark,
+            hexEditorBg = CanvasDark,
+            hexEditorAccent = CategoryImageDark,
+            diskMapTint = CobaltPrimaryDark,
+            musicPlayerAccent = CategoryAudioDark,
+            videoControlsAccent = CategoryVideoDark,
+            badgeAccent = CobaltPrimaryDark,
             isDark = true
         )
     } else {
@@ -353,6 +389,15 @@ fun PaneVaultTheme(
             pdfColor = CategoryPdfLight,
             systemColor = CategorySystemLight,
             treeLineColor = OutlineLight,
+            workingFolderHighlight = CobaltPrimaryLight,
+            contextMenuBg = SurfaceContainerHighLight,
+            progressAccent = CobaltPrimaryLight,
+            hexEditorBg = SurfaceLight,
+            hexEditorAccent = CategoryImageLight,
+            diskMapTint = CobaltPrimaryLight,
+            musicPlayerAccent = CategoryAudioLight,
+            videoControlsAccent = CategoryVideoLight,
+            badgeAccent = CobaltPrimaryLight,
             isDark = false
         )
     }
