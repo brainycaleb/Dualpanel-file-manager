@@ -25,6 +25,7 @@ import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.FileSystemRepository
 import com.example.data.HistoryEntry
+import com.example.data.InlineTelemetry
 import com.example.data.LayoutMode
 import com.example.data.OpenAsMode
 import com.example.data.OperationPauseGate
@@ -99,6 +100,7 @@ import com.example.data.archive.ArchiveRepairReport
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class DuplicateSelectionMode {
     KEEP_OLDEST, KEEP_NEWEST, KEEP_SHORTEST_PATH, CLEAR
@@ -232,6 +234,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     val archiveBusy: StateFlow<Boolean> = _archiveBusy.asStateFlow()
 
     private val _storageRefreshTick = MutableStateFlow(0)
+
+    private val _inlineTelemetry = MutableStateFlow<Map<String, InlineTelemetry>>(emptyMap())
+    val inlineTelemetry: StateFlow<Map<String, InlineTelemetry>> = _inlineTelemetry.asStateFlow()
+
+    private val _expandedStorageLocationIds = MutableStateFlow<Set<String>>(emptySet())
+    val expandedStorageLocationIds: StateFlow<Set<String>> = _expandedStorageLocationIds.asStateFlow()
+
+    private val inlineTelemetryJobs = ConcurrentHashMap<String, Job>()
+    private val inlineTelemetryStamps = ConcurrentHashMap<String, String>()
 
     private val _showVideoLibrary = MutableStateFlow(false)
     val showVideoLibrary: StateFlow<Boolean> = _showVideoLibrary.asStateFlow()
@@ -4032,6 +4043,165 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         paneFlow(paneId).update { it.copy(pinnedInfo = null) }
     }
 
+    fun toggleInlineInfo(
+        paneId: PaneId,
+        key: String,
+        node: FileNode,
+        isDriveRoot: Boolean = false,
+        totalBytes: Long = 0L,
+        freeBytes: Long = 0L
+    ) {
+        if (!preferences.value.featureInlineTelemetryEnabled) return
+        val currentlyExpanded = key in paneFlow(paneId).value.expandedInfoKeys
+        paneFlow(paneId).update { state ->
+            val next = if (currentlyExpanded) state.expandedInfoKeys - key else state.expandedInfoKeys + key
+            state.copy(expandedInfoKeys = next)
+        }
+        if (currentlyExpanded) {
+            inlineTelemetryJobs.remove(key)?.cancel()
+            return
+        }
+        loadInlineTelemetry(
+            key = key,
+            node = node,
+            isDriveRoot = isDriveRoot,
+            totalBytes = totalBytes,
+            freeBytes = freeBytes
+        )
+    }
+
+    fun toggleStorageLocationInfo(location: StorageLocation) {
+        if (!preferences.value.featureInlineTelemetryEnabled) return
+        val key = "storage:${location.id}"
+        val currentlyExpanded = location.id in _expandedStorageLocationIds.value
+        _expandedStorageLocationIds.update { set ->
+            if (currentlyExpanded) set - location.id else set + location.id
+        }
+        if (currentlyExpanded) {
+            inlineTelemetryJobs.remove(key)?.cancel()
+            return
+        }
+        val storageNode = FileNode(
+            id = key,
+            name = location.label,
+            path = location.path,
+            uri = location.uri,
+            isDirectory = true,
+            sizeBytes = location.totalBytes,
+            lastModifiedMillis = 0L,
+            mimeType = "inode/directory",
+            extension = "",
+            category = FileCategory.FOLDER,
+            permissions = if (location.backend == BackendType.ROOT) "rwx" else "rw-",
+            isReadable = true,
+            isWritable = location.backend != BackendType.ROOT || effectiveRootEnabled(),
+            backend = location.backend
+        )
+        loadInlineTelemetry(
+            key = key,
+            node = storageNode,
+            isDriveRoot = true,
+            totalBytes = location.totalBytes,
+            freeBytes = location.freeBytes
+        )
+    }
+
+    private fun loadInlineTelemetry(
+        key: String,
+        node: FileNode,
+        isDriveRoot: Boolean,
+        totalBytes: Long,
+        freeBytes: Long
+    ) {
+        val hashesAllowed = preferences.value.featurePropertiesHashesEnabled
+        val stamp = "${node.path}|${node.lastModifiedMillis}|${node.sizeBytes}|$totalBytes|$freeBytes|$isDriveRoot|$hashesAllowed|${effectiveRootEnabled()}"
+        val cached = _inlineTelemetry.value[key]
+        if (cached != null && !cached.isLoading && inlineTelemetryStamps[key] == stamp) {
+            return
+        }
+
+        val initial = buildBaselineInlineTelemetry(
+            key = key,
+            node = node,
+            isDriveRoot = isDriveRoot,
+            totalBytes = totalBytes,
+            freeBytes = freeBytes,
+            hashesAllowed = hashesAllowed
+        )
+        _inlineTelemetry.update { it + (key to initial) }
+        if (!initial.isLoading) {
+            inlineTelemetryStamps[key] = stamp
+            return
+        }
+
+        inlineTelemetryJobs.remove(key)?.cancel()
+        inlineTelemetryJobs[key] = viewModelScope.launch {
+            if (isDriveRoot) {
+                val resolved = withContext(Dispatchers.IO) {
+                    val f = if (node.backend == BackendType.LOCAL && node.path.isNotBlank()) File(node.path) else null
+                    val mod = f?.lastModified()?.takeIf { it > 0L } ?: node.lastModifiedMillis
+                    val perm = if (f != null) {
+                        val r = if (f.canRead()) "r" else "-"
+                        val w = if (f.canWrite()) "w" else "-"
+                        val x = if (f.canExecute()) "x" else "-"
+                        "${node.backend.name} ($r$w$x)"
+                    } else {
+                        initial.permissionsText
+                    }
+                    initial.copy(
+                        isLoading = false,
+                        modifiedText = if (mod > 0L) FileClassifier.formatDateFull(mod) else "Live Volume",
+                        permissionsText = perm
+                    )
+                }
+                inlineTelemetryStamps[key] = stamp
+                _inlineTelemetry.update { it + (key to resolved) }
+            } else {
+                repository.inspectProperties(node, effectiveRootEnabled()).fold(
+                    onSuccess = { info ->
+                        val resolved = if (node.isDirectory) {
+                            val items = info.itemCount ?: 0
+                            val files = info.fileCount ?: 0
+                            val dirs = info.folderCount ?: 0
+                            val totalSz = info.totalDirSize ?: 0L
+                            initial.copy(
+                                isLoading = false,
+                                sizeText = "${FileClassifier.formatBytes(totalSz)} • $items items (${files}F/${dirs}D)",
+                                fileTypeText = info.magicDescription.ifBlank { initial.fileTypeText },
+                                sha256 = "— (Directory)",
+                                md5 = "— (Directory)"
+                            )
+                        } else {
+                            val typeSummary = if (info.magicDescription.isNotBlank() && info.magicDescription != "Unknown Binary") {
+                                "${node.mimeType} • ${info.magicDescription}"
+                            } else {
+                                initial.fileTypeText
+                            }
+                            initial.copy(
+                                isLoading = false,
+                                fileTypeText = typeSummary,
+                                sha256 = info.sha256,
+                                md5 = info.md5
+                            )
+                        }
+                        inlineTelemetryStamps[key] = stamp
+                        _inlineTelemetry.update { it + (key to resolved) }
+                    },
+                    onFailure = { err ->
+                        _inlineTelemetry.update {
+                            it + (key to initial.copy(
+                                isLoading = false,
+                                sha256 = "Unavailable",
+                                md5 = "Unavailable",
+                                errorText = err.message ?: "Inspect failed"
+                            ))
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     fun selectSingleNode(paneId: PaneId, nodeId: String) {
         _activePaneId.value = paneId
         paneFlow(paneId).update { it.copy(selectedIds = setOf(nodeId)) }
@@ -4596,4 +4766,70 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
     }
+}
+
+internal fun buildBaselineInlineTelemetry(
+    key: String,
+    node: FileNode,
+    isDriveRoot: Boolean,
+    totalBytes: Long,
+    freeBytes: Long,
+    hashesAllowed: Boolean
+): InlineTelemetry {
+    val perm = buildString {
+        append(
+            node.permissions.ifBlank {
+                val r = if (node.isReadable) "r" else "-"
+                val w = if (node.isWritable) "w" else "-"
+                "$r$w-"
+            }
+        )
+        if (node.isSymlink) append(" →link")
+    }
+    if (isDriveRoot) {
+        val sizeSummary = if (totalBytes > 0L) {
+            val used = (totalBytes - freeBytes).coerceAtLeast(0L)
+            "${FileClassifier.formatBytes(used)} used • ${FileClassifier.formatBytes(freeBytes)} free / ${FileClassifier.formatBytes(totalBytes)}"
+        } else {
+            "Storage Volume"
+        }
+        return InlineTelemetry(
+            key = key,
+            isLoading = node.backend == BackendType.LOCAL && node.lastModifiedMillis <= 0L,
+            sizeText = sizeSummary,
+            modifiedText = if (node.lastModifiedMillis > 0L) FileClassifier.formatDateFull(node.lastModifiedMillis) else "Live Volume",
+            permissionsText = "${node.backend.name} • ${if (node.isWritable) "RW" else "RO"}",
+            fileTypeText = "Storage (${node.backend.name})",
+            sha256 = "— (Volume)",
+            md5 = "— (Volume)"
+        )
+    }
+    if (node.isDirectory) {
+        return InlineTelemetry(
+            key = key,
+            isLoading = true,
+            sizeText = if (node.childCount != null) "Scanning… (${node.childCount} items)" else "Scanning…",
+            modifiedText = FileClassifier.formatDateFull(node.lastModifiedMillis),
+            permissionsText = perm,
+            fileTypeText = if (node.isVirtualArchiveEntry) "Archive Folder" else "Folder",
+            sha256 = "— (Directory)",
+            md5 = "— (Directory)"
+        )
+    }
+    val typeSummary = buildString {
+        append(node.mimeType.ifBlank { "application/octet-stream" })
+        if (node.extension.isNotBlank()) {
+            append(" (.${node.extension.lowercase(Locale.ROOT)})")
+        }
+    }
+    return InlineTelemetry(
+        key = key,
+        isLoading = hashesAllowed,
+        sizeText = "${FileClassifier.formatBytes(node.sizeBytes)} (${node.sizeBytes} B)",
+        modifiedText = FileClassifier.formatDateFull(node.lastModifiedMillis),
+        permissionsText = perm,
+        fileTypeText = typeSummary,
+        sha256 = if (hashesAllowed) "Computing…" else "Off (Settings)",
+        md5 = if (hashesAllowed) "Computing…" else "Off (Settings)"
+    )
 }

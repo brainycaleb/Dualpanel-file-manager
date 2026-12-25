@@ -71,6 +71,7 @@ class PreferencesRepository(private val context: Context) {
         val FEAT_BG_OPS_SERVICE = booleanPreferencesKey("feat_bg_ops_service")
         val FEAT_OP_QUEUE = booleanPreferencesKey("feat_op_queue")
         val FEAT_THEME_STUDIO = booleanPreferencesKey("feat_theme_studio")
+        val FEAT_INLINE_TELEMETRY = booleanPreferencesKey("feat_inline_telemetry")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.paneVaultDataStore.data.map { prefs ->
@@ -141,7 +142,8 @@ class PreferencesRepository(private val context: Context) {
             featureRemoteStorageEnabled = prefs[Keys.FEAT_REMOTE_STORAGE] ?: true,
             featureBackgroundOpsServiceEnabled = prefs[Keys.FEAT_BG_OPS_SERVICE] ?: true,
             featureOperationQueueEnabled = prefs[Keys.FEAT_OP_QUEUE] ?: true,
-            featureThemeStudioEnabled = prefs[Keys.FEAT_THEME_STUDIO] ?: true
+            featureThemeStudioEnabled = prefs[Keys.FEAT_THEME_STUDIO] ?: true,
+            featureInlineTelemetryEnabled = prefs[Keys.FEAT_INLINE_TELEMETRY] ?: true
         )
     }
 
@@ -273,7 +275,8 @@ class PreferencesRepository(private val context: Context) {
             Keys.FEAT_RECYCLE_BIN,
             Keys.FEAT_TEXT_EDITOR,
             Keys.FEAT_INLINE_ARCHIVE,
-            Keys.FEAT_PROPERTIES_HASHES
+            Keys.FEAT_PROPERTIES_HASHES,
+            Keys.FEAT_INLINE_TELEMETRY
         )
         context.paneVaultDataStore.edit { prefs ->
             allFeatureKeys().forEach { key ->
@@ -308,6 +311,7 @@ class PreferencesRepository(private val context: Context) {
         "bg_ops_service" -> Keys.FEAT_BG_OPS_SERVICE
         "op_queue" -> Keys.FEAT_OP_QUEUE
         "theme_studio" -> Keys.FEAT_THEME_STUDIO
+        "inline_telemetry" -> Keys.FEAT_INLINE_TELEMETRY
         else -> null
     }
 
@@ -336,6 +340,7 @@ class PreferencesRepository(private val context: Context) {
         Keys.FEAT_REMOTE_STORAGE,
         Keys.FEAT_BG_OPS_SERVICE,
         Keys.FEAT_OP_QUEUE,
-        Keys.FEAT_THEME_STUDIO
+        Keys.FEAT_THEME_STUDIO,
+        Keys.FEAT_INLINE_TELEMETRY
     )
 }

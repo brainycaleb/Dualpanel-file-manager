@@ -5,6 +5,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -100,6 +104,7 @@ import com.example.data.BackendType
 import com.example.data.FileCategory
 import com.example.data.FileClassifier
 import com.example.data.FileNode
+import com.example.data.InlineTelemetry
 import com.example.data.PaneId
 import com.example.data.PaneState
 import com.example.data.PaneViewMode
@@ -142,6 +147,10 @@ fun PaneView(
     onSelectTab: ((Int) -> Unit)? = null,
     onAddTab: (() -> Unit)? = null,
     onCloseTab: ((Int) -> Unit)? = null,
+    inlineTelemetry: Map<String, InlineTelemetry> = emptyMap(),
+    showInlineInfoToggle: Boolean = true,
+    onToggleInlineInfo: ((String, FileNode, Boolean, Long, Long) -> Unit)? = null,
+    onCopyTelemetryText: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPaneVaultColors.current
@@ -728,6 +737,8 @@ fun PaneView(
                                     }
                                 }
                             ) { row ->
+                                val infoKey = if (row.isDriveRoot) "drive:${row.key}" else "node:${row.node.id}"
+                                val isInfoExpanded = infoKey in state.expandedInfoKeys
                                 VaultTreeRow(
                                     row = row,
                                     isSelected = !row.isDriveRoot && row.node.id in state.selectedIds,
@@ -736,6 +747,19 @@ fun PaneView(
                                     isLastFocusedNode = !row.isDriveRoot && row.node.id == state.lastFocusedNodeId,
                                     selectionMode = state.selectedIds.isNotEmpty(),
                                     isCompact = isCompactSideBySide,
+                                    showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
+                                    isInfoExpanded = isInfoExpanded,
+                                    telemetry = inlineTelemetry[infoKey],
+                                    onToggleInfo = {
+                                        onToggleInlineInfo?.invoke(
+                                            infoKey,
+                                            row.node,
+                                            row.isDriveRoot,
+                                            row.totalBytes,
+                                            row.freeBytes
+                                        )
+                                    },
+                                    onCopyTelemetryText = onCopyTelemetryText,
                                     onClick = { onTreeRowClick(row) },
                                     onLongClickAt = { ax, ay ->
                                         if (onTreeRowLongClickAt != null) onTreeRowLongClickAt(row, ax, ay)
@@ -766,10 +790,19 @@ fun PaneView(
                                     key = { it.id },
                                     contentType = { if (it.isDirectory) "dir" else "file" }
                                 ) { node ->
+                                    val infoKey = "node:${node.id}"
+                                    val isInfoExpanded = infoKey in state.expandedInfoKeys
                                     FileGridCard(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
                                         isFocused = node.id == state.lastFocusedNodeId,
+                                        showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
+                                        isInfoExpanded = isInfoExpanded,
+                                        telemetry = inlineTelemetry[infoKey],
+                                        onToggleInfo = {
+                                            onToggleInlineInfo?.invoke(infoKey, node, false, 0L, 0L)
+                                        },
+                                        onCopyTelemetryText = onCopyTelemetryText,
                                         onClick = { onItemClick(node) },
                                         onLongClickAt = { ax, ay ->
                                             if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
@@ -805,12 +838,21 @@ fun PaneView(
                                     key = { it.id },
                                     contentType = { if (it.isDirectory) "dir" else "file" }
                                 ) { node ->
+                                    val infoKey = "node:${node.id}"
+                                    val isInfoExpanded = infoKey in state.expandedInfoKeys
                                     FileListRow(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
                                         isFocused = node.id == state.lastFocusedNodeId,
                                         selectionMode = state.selectedIds.isNotEmpty(),
                                         isCompact = isCompactSideBySide,
+                                        showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
+                                        isInfoExpanded = isInfoExpanded,
+                                        telemetry = inlineTelemetry[infoKey],
+                                        onToggleInfo = {
+                                            onToggleInlineInfo?.invoke(infoKey, node, false, 0L, 0L)
+                                        },
+                                        onCopyTelemetryText = onCopyTelemetryText,
                                         onClick = { onItemClick(node) },
                                         onLongClickAt = { ax, ay ->
                                             if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
@@ -877,6 +919,11 @@ private fun VaultTreeRow(
     isLastFocusedNode: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
+    showInfoToggle: Boolean,
+    isInfoExpanded: Boolean,
+    telemetry: InlineTelemetry?,
+    onToggleInfo: () -> Unit,
+    onCopyTelemetryText: ((String, String) -> Unit)?,
     onClick: () -> Unit,
     onLongClickAt: (Int?, Int?) -> Unit,
     onToggleSelect: () -> Unit,
@@ -894,6 +941,13 @@ private fun VaultTreeRow(
     val guideColor = if (isFocusedDir && isActivePane) wfAccent.copy(alpha = 0.80f) else ext.treeLineColor.copy(alpha = if (isFocusedDir) 0.72f else 0.42f)
     val indentWidthDp = if (isCompact) 14.dp else 18.dp
     val folderTint = ext.folderColor
+    val infoAccent = when {
+        row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
+        row.isArchiveContainer -> ext.archiveColor
+        isFocusedDir -> wfAccent
+        row.node.isDirectory -> folderTint
+        else -> ext.badgeAccent
+    }
     val rowBg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.64f else 0.80f)
         isFocusedDir && isActivePane -> wfAccent.copy(alpha = if (style.isGlassEnabled) 0.24f else 0.16f)
@@ -912,7 +966,7 @@ private fun VaultTreeRow(
         else -> Color.Transparent
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
@@ -1050,9 +1104,20 @@ private fun VaultTreeRow(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(5.dp))
-            } else {
+                Spacer(modifier = Modifier.width(if (showInfoToggle) 2.dp else 5.dp))
+            } else if (!showInfoToggle) {
                 Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            if (showInfoToggle) {
+                InlineInfoTogglePoint(
+                    expanded = isInfoExpanded,
+                    isLoading = telemetry?.isLoading == true,
+                    accentColor = infoAccent,
+                    itemName = row.node.name,
+                    onClick = onToggleInfo,
+                    tag = "info_toggle_tree_${row.node.name}"
+                )
             }
 
             val iconSizeDp = ((if (isCompact) 19f else 21f) * listScale).coerceIn(16f, 34f)
@@ -1241,6 +1306,22 @@ private fun VaultTreeRow(
                 )
             }
         }
+        AnimatedVisibility(
+            visible = showInfoToggle && isInfoExpanded && telemetry != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+        ) {
+            telemetry?.let { info ->
+                val startIndent = if (row.depth > 0) indentWidthDp * row.depth.coerceAtMost(3) else 0.dp
+                HighDensityInfoRow(
+                    telemetry = info,
+                    accentColor = infoAccent,
+                    compact = isCompact,
+                    onCopyHash = onCopyTelemetryText,
+                    modifier = Modifier.padding(start = startIndent)
+                )
+            }
+        }
     }
 }
 
@@ -1317,6 +1398,11 @@ private fun FileListRow(
     isFocused: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
+    showInfoToggle: Boolean,
+    isInfoExpanded: Boolean,
+    telemetry: InlineTelemetry?,
+    onToggleInfo: () -> Unit,
+    onCopyTelemetryText: ((String, String) -> Unit)?,
     onClick: () -> Unit,
     onLongClickAt: (Int?, Int?) -> Unit,
     onToggleSelect: () -> Unit,
@@ -1328,6 +1414,7 @@ private fun FileListRow(
     val isHovered by interactionSource.collectIsHoveredAsState()
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val wfAccent = ext.workingFolderHighlight
+    val infoAccent = if (node.isDirectory) ext.folderColor else ext.badgeAccent
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
         isFocused -> wfAccent.copy(alpha = 0.13f)
@@ -1336,87 +1423,118 @@ private fun FileListRow(
     }
     val thumbSize = ((if (isCompact) 30f else 36f) * listScale).coerceIn(24f, 54f).toInt()
     val titleStyle = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { rowCoords = it }
-            .background(bgColor)
-            .desktopPointerItem(
-                interactionSource = interactionSource,
-                onSecondaryClick = {
-                    val pos = rowCoords?.positionInWindow()
-                    onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
-                },
-                onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
-                onCtrlClick = onToggleSelect,
-                onShiftClick = onRangeSelect,
-                key1 = node.id
-            )
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
-                onClick = onClick,
-                onLongClick = {
-                    val pos = rowCoords?.positionInWindow()
-                    onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
-                }
-            )
-            .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = (6f * listScale).dp)
-            .testTag("file_row_${node.name}"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (isFocused && !isSelected) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(24.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(wfAccent)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-        }
-        FileThumbnail(node = node, sizeDp = thumbSize)
-        Spacer(modifier = Modifier.width(if (isCompact) 7.dp else 10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = node.name,
-                style = titleStyle.copy(
-                    fontSize = titleStyle.fontSize * listScale,
-                    lineHeight = titleStyle.lineHeight * listScale
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val meta = if (node.isDirectory) {
-                if (node.childCount != null) "${node.childCount} items" else node.permissions.ifBlank { "DIR" }
-            } else {
-                val sizeStr = FileClassifier.formatBytes(node.sizeBytes)
-                if (isCompact) sizeStr else "$sizeStr • ${FileClassifier.formatDate(node.lastModifiedMillis)}"
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { rowCoords = it }
+                .background(bgColor)
+                .desktopPointerItem(
+                    interactionSource = interactionSource,
+                    onSecondaryClick = {
+                        val pos = rowCoords?.positionInWindow()
+                        onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
+                    },
+                    onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
+                    onCtrlClick = onToggleSelect,
+                    onShiftClick = onRangeSelect,
+                    key1 = node.id
+                )
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick,
+                    onLongClick = {
+                        val pos = rowCoords?.positionInWindow()
+                        onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
+                    }
+                )
+                .padding(
+                    start = if (showInfoToggle) 0.dp else if (isCompact) 6.dp else 10.dp,
+                    end = if (isCompact) 6.dp else 10.dp,
+                    top = (6f * listScale).dp,
+                    bottom = (6f * listScale).dp
+                )
+                .testTag("file_row_${node.name}"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isFocused && !isSelected) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(wfAccent)
+                )
+                if (!showInfoToggle) Spacer(modifier = Modifier.width(6.dp))
             }
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
-                    fontSize = MaterialTheme.typography.labelSmall.fontSize * listScale
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (showInfoToggle) {
+                InlineInfoTogglePoint(
+                    expanded = isInfoExpanded,
+                    isLoading = telemetry?.isLoading == true,
+                    accentColor = infoAccent,
+                    itemName = node.name,
+                    onClick = onToggleInfo,
+                    tag = "info_toggle_list_${node.name}"
+                )
+            }
+            FileThumbnail(node = node, sizeDp = thumbSize)
+            Spacer(modifier = Modifier.width(if (isCompact) 7.dp else 10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    style = titleStyle.copy(
+                        fontSize = titleStyle.fontSize * listScale,
+                        lineHeight = titleStyle.lineHeight * listScale
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = if (node.isDirectory) {
+                    if (node.childCount != null) "${node.childCount} items" else node.permissions.ifBlank { "DIR" }
+                } else {
+                    val sizeStr = FileClassifier.formatBytes(node.sizeBytes)
+                    if (isCompact) sizeStr else "$sizeStr • ${FileClassifier.formatDate(node.lastModifiedMillis)}"
+                }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
+                        fontSize = MaterialTheme.typography.labelSmall.fontSize * listScale
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selectionMode || isSelected || isHovered) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onToggleSelect),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = "Select ${node.name}",
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
-        if (selectionMode || isSelected || isHovered) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clickable(onClick = onToggleSelect),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = "Select ${node.name}",
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(18.dp)
+        AnimatedVisibility(
+            visible = showInfoToggle && isInfoExpanded && telemetry != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+        ) {
+            telemetry?.let { info ->
+                HighDensityInfoRow(
+                    telemetry = info,
+                    accentColor = infoAccent,
+                    compact = isCompact,
+                    onCopyHash = onCopyTelemetryText
                 )
             }
         }
@@ -1429,6 +1547,11 @@ private fun FileGridCard(
     node: FileNode,
     isSelected: Boolean,
     isFocused: Boolean,
+    showInfoToggle: Boolean,
+    isInfoExpanded: Boolean,
+    telemetry: InlineTelemetry?,
+    onToggleInfo: () -> Unit,
+    onCopyTelemetryText: ((String, String) -> Unit)?,
     onClick: () -> Unit,
     onLongClickAt: (Int?, Int?) -> Unit,
     onToggleSelect: () -> Unit,
@@ -1439,6 +1562,7 @@ private fun FileGridCard(
     val isHovered by interactionSource.collectIsHoveredAsState()
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val wfAccent = ext.workingFolderHighlight
+    val infoAccent = if (node.isDirectory) ext.folderColor else ext.badgeAccent
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
         isFocused -> wfAccent.copy(alpha = 0.72f)
@@ -1505,20 +1629,52 @@ private fun FileGridCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = node.name,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = if (node.isDirectory) "DIR" else FileClassifier.formatBytes(node.sizeBytes),
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showInfoToggle) {
+                InlineInfoTogglePoint(
+                    expanded = isInfoExpanded,
+                    isLoading = telemetry?.isLoading == true,
+                    accentColor = infoAccent,
+                    itemName = node.name,
+                    onClick = onToggleInfo,
+                    tag = "info_toggle_grid_${node.name}"
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (node.isDirectory) "DIR" else FileClassifier.formatBytes(node.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = showInfoToggle && isInfoExpanded && telemetry != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+        ) {
+            telemetry?.let { info ->
+                HighDensityInfoRow(
+                    telemetry = info,
+                    accentColor = infoAccent,
+                    compact = true,
+                    onCopyHash = onCopyTelemetryText,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
     }
 }
 

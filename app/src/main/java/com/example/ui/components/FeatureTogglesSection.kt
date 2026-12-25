@@ -49,6 +49,7 @@ private val ALL_FEATURE_SPECS = listOf(
     FeatureToggleSpec("drag_drop", "Workspace & Navigation", "Drag & Drop Transfers", "Allow dragging items across panes or dropping external URIs") { it.featureDragAndDropEnabled },
     FeatureToggleSpec("desktop_shortcuts", "Workspace & Navigation", "Desktop Keyboard Shortcuts", "Enable F1–F11 and Ctrl/Alt keyboard shortcuts") { it.featureDesktopShortcutsEnabled },
     FeatureToggleSpec("command_palette", "Workspace & Navigation", "Command Palette (Ctrl+Shift+P)", "Enable quick-launch searchable command palette") { it.featureCommandPaletteEnabled },
+    FeatureToggleSpec("inline_telemetry", "Workspace & Navigation", "Inline High-Density Info", "Toggle point before storage, folders & files to slide down size, date, permissions, type & hashes") { it.featureInlineTelemetryEnabled },
 
     // Archives, Inspection & Editors
     FeatureToggleSpec("inline_archive", "Archives & Editors", "Inline Archive Tree Browsing", "Expand and browse ZIP, 7Z, TAR, ISO & IMG directly inside panes") { it.featureInlineArchiveBrowseEnabled },

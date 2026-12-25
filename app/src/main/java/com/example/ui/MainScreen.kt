@@ -266,6 +266,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val showOperationCenter by viewModel.showOperationCenter.collectAsStateWithLifecycle()
     val showRemoteSheet by viewModel.showRemoteSheet.collectAsStateWithLifecycle()
     val showCommandPalette by viewModel.showCommandPalette.collectAsStateWithLifecycle()
+    val inlineTelemetry by viewModel.inlineTelemetry.collectAsStateWithLifecycle()
+    val expandedStorageLocationIds by viewModel.expandedStorageLocationIds.collectAsStateWithLifecycle()
+    val copyTelemetryText: (String, String) -> Unit = { label, value ->
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+        viewModel.notifyMessage("Copied $label")
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAllFilesAccessStatus()
@@ -1130,6 +1137,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(paneState.id, idx) }) else null,
                                     onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(paneState.id) }) else null,
                                     onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(paneState.id, idx) }) else null,
+                                    inlineTelemetry = inlineTelemetry,
+                                    showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                    onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                        viewModel.toggleInlineInfo(paneState.id, key, node, isDrive, total, free)
+                                    },
+                                    onCopyTelemetryText = copyTelemetryText,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1177,6 +1190,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.LEFT, idx) }) else null,
                                         onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.LEFT) }) else null,
                                         onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.LEFT, idx) }) else null,
+                                        inlineTelemetry = inlineTelemetry,
+                                        showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                        onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                            viewModel.toggleInlineInfo(PaneId.LEFT, key, node, isDrive, total, free)
+                                        },
+                                        onCopyTelemetryText = copyTelemetryText,
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxHeight()
@@ -1257,6 +1276,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.RIGHT, idx) }) else null,
                                         onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.RIGHT) }) else null,
                                         onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.RIGHT, idx) }) else null,
+                                        inlineTelemetry = inlineTelemetry,
+                                        showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                        onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                            viewModel.toggleInlineInfo(PaneId.RIGHT, key, node, isDrive, total, free)
+                                        },
+                                        onCopyTelemetryText = copyTelemetryText,
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxHeight()
@@ -1307,6 +1332,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.LEFT, idx) }) else null,
                                         onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.LEFT) }) else null,
                                         onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.LEFT, idx) }) else null,
+                                        inlineTelemetry = inlineTelemetry,
+                                        showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                        onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                            viewModel.toggleInlineInfo(PaneId.LEFT, key, node, isDrive, total, free)
+                                        },
+                                        onCopyTelemetryText = copyTelemetryText,
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxWidth()
@@ -1386,6 +1417,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(PaneId.RIGHT, idx) }) else null,
                                         onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(PaneId.RIGHT) }) else null,
                                         onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(PaneId.RIGHT, idx) }) else null,
+                                        inlineTelemetry = inlineTelemetry,
+                                        showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                        onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                            viewModel.toggleInlineInfo(PaneId.RIGHT, key, node, isDrive, total, free)
+                                        },
+                                        onCopyTelemetryText = copyTelemetryText,
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxWidth()
@@ -1904,6 +1941,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         StorageLocationsSheet(
             paneId = paneId,
             locations = locations,
+            expandedLocationIds = expandedStorageLocationIds,
+            inlineTelemetry = inlineTelemetry,
+            showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+            onToggleLocationInfo = viewModel::toggleStorageLocationInfo,
+            onCopyTelemetryText = copyTelemetryText,
             onSelectLocation = { loc -> viewModel.navigateToLocation(paneId, loc) },
             onRemoveBookmark = viewModel::removeSafBookmark,
             onMountSafFolder = {

@@ -147,7 +147,8 @@ data class PaneState(
     val safTreeUri: Uri? = null,
     val pinnedInfo: FilePropertiesInfo? = null,
     val tabs: List<PaneTab> = emptyList(),
-    val activeTabIndex: Int = 0
+    val activeTabIndex: Int = 0,
+    val expandedInfoKeys: Set<String> = emptySet()
 )
 
 @Immutable
@@ -194,6 +195,19 @@ data class FilePropertiesInfo(
     val largestItemName: String? = null,
     val largestItemBytes: Long? = null,
     val categoryBreakdown: Map<FileCategory, Pair<Int, Long>> = emptyMap()
+)
+
+@Immutable
+data class InlineTelemetry(
+    val key: String,
+    val isLoading: Boolean = false,
+    val sizeText: String = "—",
+    val modifiedText: String = "—",
+    val permissionsText: String = "—",
+    val fileTypeText: String = "—",
+    val sha256: String = "",
+    val md5: String = "",
+    val errorText: String? = null
 )
 
 enum class OpenAsMode(val label: String) {
@@ -349,5 +363,6 @@ data class AppPreferences(
     val featureRemoteStorageEnabled: Boolean = true,
     val featureBackgroundOpsServiceEnabled: Boolean = true,
     val featureOperationQueueEnabled: Boolean = true,
-    val featureThemeStudioEnabled: Boolean = true
+    val featureThemeStudioEnabled: Boolean = true,
+    val featureInlineTelemetryEnabled: Boolean = true
 )

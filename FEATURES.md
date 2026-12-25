@@ -1,4 +1,4 @@
-# PaneVault (`com.zen.dualpanel`) — Functions & Capabilities
+# PaneVault (`com.aistudio.panevault.xktqrm`) — Functions & Capabilities
 
 **PaneVault** (v3.0) is a dual-pane Android file manager, archive workstation, multimedia suite, remote storage client, and developer utility built with Kotlin and Jetpack Compose (Material Design 3). It is optimized for phones, foldables, flips, tablets, ChromeOS, and Android Desktop (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).
 
@@ -23,9 +23,10 @@
   - **Local / Internal Storage** (`MANAGE_EXTERNAL_STORAGE` + scoped workspace sandbox)
   - **Storage Access Framework (SAF)** with persistent folder mounting, USB/external drive detection (`StorageVolumeMonitor`), and an `Android/data` SAF mounting shortcut
   - **Root Mode (`su`)** with automatic root binary detection (`RootShellManager`) and elevated read/write/shell execution
-- **Navigation, Highlighting & Selection:**
+- **Navigation, Highlighting & Inline High-Density Info:**
   - Clickable breadcrumb path segments, back-stack history, parent-directory Up button, and quick pane swap / path sync
   - Clear working-folder highlight across browsing views so current location and selection remain obvious
+  - **Inline High-Density Information Toggle:** Precision micro-toggle before every storage drive, folder, and file across Tree, List, Grid, and Storage Locations that slides down a compact monospace strip directly underneath displaying size, modification date, permissions, file type, `SHA-256`, and `MD5` checksums (with tap-to-copy hashes)
   - Multi-select, Select All, range selection (`Shift+Click`), toggle selection (`Ctrl/Cmd+Click`), and drag-and-drop between panes or from external desktop windows
   - Sorting by **Name**, **Size**, **Date**, or **Type** (ascending/descending), hidden-file toggle, and inline quick filter search
 - **Anchored Context Menu:**
@@ -160,7 +161,7 @@
   - Independent scaling sliders for **UI Display Size** (`0.80x`–`1.45x`) and **File List Font Size** (`0.75x`–`1.60x`)
   - Workspace modularity toggles for top quick actions, HUD badges, path/breadcrumb bar, pane footer, mini-player bar, and bottom action bar (gesture-only mode)
 - **Per-Feature Enable / Disable Toggles (`Features` Tab):**
-  - Searchable catalog of **25 module toggles** plus **10-Band Equalizer**, allowing users to disable or re-enable every major subsystem independently (Dual Pane, Folder Tabs, Bookmarks, Recycle Bin, Drag & Drop, Desktop Shortcuts, Command Palette, Inline Archive Browse, Archive Studio, Disk Map, Advanced Search, Duplicate Finder, Hex Editor, Text Editor, PDF Viewer, Properties & Hashes, Music Library, Video Library, Image Gallery, App Manager, Add-ons, Remote Storage, Background Operations Service, Operation Queue, Theme Studio)
+  - Searchable catalog of **26 module toggles** plus **10-Band Equalizer**, allowing users to disable or re-enable every major subsystem independently (Dual Pane, Folder Tabs, Bookmarks, Recycle Bin, Drag & Drop, Desktop Shortcuts, Command Palette, Inline High-Density Info, Inline Archive Browse, Archive Studio, Disk Map, Advanced Search, Duplicate Finder, Hex Editor, Text Editor, PDF Viewer, Properties & Hashes, Music Library, Video Library, Image Gallery, App Manager, Add-ons, Remote Storage, Background Operations Service, Operation Queue, Theme Studio)
   - One-tap **Enable All** and **Core Only** presets immediately update menus, HUD actions, Command Palette entries, keyboard shortcuts, and ViewModel guards
 - **Theme Studio (`ThemeStudioOverlay`):**
   - Create, import, export (`.pvtheme`), and live-preview custom color palettes covering workspace highlights, chrome glass opacity, HUD accents, tree lines, and custom UI/monospace fonts

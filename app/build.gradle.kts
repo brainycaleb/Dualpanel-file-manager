@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.zen.dualpanel"
+    applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
     versionCode = 3

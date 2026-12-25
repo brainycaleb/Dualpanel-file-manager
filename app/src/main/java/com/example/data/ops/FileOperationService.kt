@@ -195,9 +195,9 @@ class FileOperationService : Service() {
     companion object {
         const val CHANNEL_ID = "panevault_file_ops"
         const val NOTIFICATION_ID = 4201
-        const val ACTION_TOGGLE_PAUSE = "com.zen.dualpanel.ops.TOGGLE_PAUSE"
-        const val ACTION_CANCEL_JOB = "com.zen.dualpanel.ops.CANCEL_JOB"
-        const val ACTION_STOP = "com.zen.dualpanel.ops.STOP"
+        const val ACTION_TOGGLE_PAUSE = "com.aistudio.panevault.xktqrm.ops.TOGGLE_PAUSE"
+        const val ACTION_CANCEL_JOB = "com.aistudio.panevault.xktqrm.ops.CANCEL_JOB"
+        const val ACTION_STOP = "com.aistudio.panevault.xktqrm.ops.STOP"
         const val EXTRA_JOB_ID = "extra_job_id"
 
         fun syncWithQueue(context: Context, enabled: Boolean = true) {

@@ -1,7 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +90,7 @@ import com.example.data.BackendType
 import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.FilePropertiesInfo
+import com.example.data.InlineTelemetry
 import com.example.data.LayoutMode
 import com.example.data.PaneId
 import com.example.data.PaneViewMode
@@ -639,6 +647,11 @@ fun BackgroundProgressPill(
 fun StorageLocationsSheet(
     paneId: PaneId,
     locations: List<StorageLocation>,
+    expandedLocationIds: Set<String> = emptySet(),
+    inlineTelemetry: Map<String, InlineTelemetry> = emptyMap(),
+    showInlineInfoToggle: Boolean = true,
+    onToggleLocationInfo: ((StorageLocation) -> Unit)? = null,
+    onCopyTelemetryText: ((String, String) -> Unit)? = null,
     onSelectLocation: (StorageLocation) -> Unit,
     onRemoveBookmark: (String) -> Unit,
     onMountSafFolder: () -> Unit,
@@ -725,52 +738,85 @@ fun StorageLocationsSheet(
                     .heightIn(max = 360.dp)
             ) {
                 items(locations, key = { it.id }) { loc ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onSelectLocation(loc)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val icon = when {
-                            loc.backend == BackendType.ROOT -> Icons.Rounded.Security
-                            loc.isRemovableOrSaf -> Icons.Rounded.Folder
-                            loc.id == "ext_app" -> Icons.Rounded.PhoneAndroid
-                            else -> Icons.Rounded.Storage
-                        }
-                        val tint = when {
-                            loc.backend == BackendType.ROOT -> LocalPaneVaultColors.current.rootAccent
-                            loc.isRemovableOrSaf -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                        Surface(
-                            color = tint.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.size(38.dp)
+                    val infoKey = "storage:${loc.id}"
+                    val isInfoExpanded = loc.id in expandedLocationIds
+                    val telemetry = inlineTelemetry[infoKey]
+                    val icon = when {
+                        loc.backend == BackendType.ROOT -> Icons.Rounded.Security
+                        loc.isRemovableOrSaf -> Icons.Rounded.Folder
+                        loc.id == "ext_app" -> Icons.Rounded.PhoneAndroid
+                        else -> Icons.Rounded.Storage
+                    }
+                    val tint = when {
+                        loc.backend == BackendType.ROOT -> LocalPaneVaultColors.current.rootAccent
+                        loc.isRemovableOrSaf -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onSelectLocation(loc)
+                                    onDismiss()
+                                }
+                                .padding(
+                                    start = if (showInlineInfoToggle && onToggleLocationInfo != null) 0.dp else 8.dp,
+                                    end = 8.dp,
+                                    top = 8.dp,
+                                    bottom = 8.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                            if (showInlineInfoToggle && onToggleLocationInfo != null) {
+                                InlineInfoTogglePoint(
+                                    expanded = isInfoExpanded,
+                                    isLoading = telemetry?.isLoading == true,
+                                    accentColor = tint,
+                                    itemName = loc.label,
+                                    onClick = { onToggleLocationInfo(loc) },
+                                    tag = "info_toggle_storage_${loc.id}"
+                                )
+                            }
+                            Surface(
+                                color = tint.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(loc.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val freeText = if (loc.freeBytes > 0L) " • ${FileClassifier.formatBytes(loc.freeBytes)} free" else ""
+                                Text(
+                                    text = loc.subtitle + freeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (loc.isRemovableOrSaf) {
+                                IconButton(onClick = { onRemoveBookmark(loc.path) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Unmount bookmark", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(loc.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val freeText = if (loc.freeBytes > 0L) " • ${FileClassifier.formatBytes(loc.freeBytes)} free" else ""
-                            Text(
-                                text = loc.subtitle + freeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (loc.isRemovableOrSaf) {
-                            IconButton(onClick = { onRemoveBookmark(loc.path) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Unmount bookmark", modifier = Modifier.size(18.dp))
+                        AnimatedVisibility(
+                            visible = showInlineInfoToggle && isInfoExpanded && telemetry != null,
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+                        ) {
+                            telemetry?.let { info ->
+                                HighDensityInfoRow(
+                                    telemetry = info,
+                                    accentColor = tint,
+                                    onCopyHash = onCopyTelemetryText
+                                )
                             }
                         }
                     }
