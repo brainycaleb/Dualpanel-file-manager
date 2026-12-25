@@ -14,6 +14,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
+import coil.disk.DiskCache
+import coil.imageLoader
+import coil.memory.MemoryCache
 import com.example.data.ThemeMode
 import com.example.ui.MainScreen
 import com.example.ui.theme.PaneVaultTheme
@@ -21,6 +27,7 @@ import com.example.viewmodel.FileManagerViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -31,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ensureLowRamCoilConfigured()
         enableEdgeToEdge()
         handleIncomingIntent(intent)
         setContent {
@@ -84,6 +92,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        viewModel.trimMemory(level)
+        applicationContext.imageLoader.memoryCache?.trimMemory(level)
+    }
+
+    private fun ensureLowRamCoilConfigured() {
+        if (coilConfigured) return
+        coilConfigured = true
+        val appCtx = applicationContext
+        Coil.setImageLoader {
+            ImageLoader.Builder(appCtx)
+                .allowRgb565(true)
+                .bitmapFactoryMaxParallelism(2)
+                .memoryCache {
+                    MemoryCache.Builder(appCtx)
+                        .maxSizePercent(0.10)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(File(appCtx.cacheDir, "image_cache"))
+                        .maxSizeBytes(32L * 1024L * 1024L)
+                        .build()
+                }
+                .components {
+                    add(VideoFrameDecoder.Factory())
+                }
+                .build()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -102,6 +142,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
             viewModel.handleExternalMediaIntent(intent)
         }
+    }
+
+    companion object {
+        @Volatile
+        private var coilConfigured = false
     }
 
     fun enterVideoPipMode(aspectWidth: Int, aspectHeight: Int) {

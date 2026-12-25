@@ -651,7 +651,18 @@ class PaneVaultAudioService : Service() {
                     else -> return null
                 }
                 val bytes = retriever.embeddedPicture ?: return null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sampleSize = 1
+                val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxEdge / sampleSize > 512) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize.coerceAtLeast(1)
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
             } finally {
                 runCatching { retriever.release() }
             }

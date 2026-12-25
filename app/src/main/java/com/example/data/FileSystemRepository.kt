@@ -37,6 +37,7 @@ import java.util.zip.ZipOutputStream
 import com.example.data.archive.ArchiveCreateOptions
 import com.example.data.archive.ArchiveEngine
 import com.example.data.archive.ArchiveFormat
+import com.example.data.ops.FileEngineSafety
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -273,7 +274,7 @@ class FileSystemRepository(
 
     fun isAllFilesAccessGranted(): Boolean {
         return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            android.os.Environment.isExternalStorageManager()
+            runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
         } else {
             androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
@@ -980,13 +981,27 @@ class FileSystemRepository(
                 node.backend == BackendType.ROOT && rootEnabled -> rootShell.delete(node.path)
                 else -> {
                     val target = File(node.path)
-                    val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    val deleted = safeDeleteLocal(target)
                     if (deleted) Result.success(Unit)
                     else if (rootEnabled) rootShell.delete(node.path)
                     else Result.failure(IllegalStateException("Cannot delete ${node.name}"))
                 }
             }
         }
+
+    private fun safeDeleteLocal(target: File): Boolean {
+        if (!target.exists() && !FileEngineSafety.isSymbolicLink(target)) return true
+        // Never descend into symlinked directories when deleting! Delete the link itself.
+        if (FileEngineSafety.isSymbolicLink(target)) {
+            return target.delete()
+        }
+        if (target.isDirectory) {
+            target.listFiles()?.forEach { child ->
+                safeDeleteLocal(child)
+            }
+        }
+        return target.delete()
+    }
 
     suspend fun estimateTransferPlan(
         sources: List<FileNode>,
@@ -1033,13 +1048,15 @@ class FileSystemRepository(
             }
             when (src.backend) {
                 BackendType.LOCAL -> {
+                    val rootDir = File(src.path)
                     val stack = ArrayDeque<File>()
-                    stack.push(File(src.path))
+                    stack.push(rootDir)
                     while (stack.isNotEmpty()) {
                         ctx.ensureActive()
                         val dir = stack.pop()
                         val children = dir.listFiles() ?: continue
                         for (child in children) {
+                            if (FileEngineSafety.isSymbolicLink(child)) continue
                             if (child.isDirectory) {
                                 stack.push(child)
                             } else {
@@ -1191,16 +1208,22 @@ class FileSystemRepository(
             }
             val uniqueTarget = resolveUniqueLocalTarget(dstDir, source.name)
             return@withContext runCatching {
+                val srcSnap = FileEngineSafety.capturePermissions(srcFile)
+                FileEngineSafety.assertSafeWithinBoundary(srcFile, srcFile.parentFile ?: srcFile, allowRootSymlink = true)
                 // O(1) instant atomic rename on same volume — zero bytes copied!
                 if (move && srcFile.renameTo(uniqueTarget)) {
+                    FileEngineSafety.applyPermissions(uniqueTarget, srcSnap)
                     onProgress?.onProgress(source.name, source.sizeBytes.coerceAtLeast(0L), 1)
                     return@runCatching
                 }
                 val buffer = ByteArray(TRANSFER_BUFFER_SIZE)
-                copyLocalRecursive(srcFile, uniqueTarget, buffer, ctx, onProgress)
+                copyLocalRecursive(srcFile, uniqueTarget, buffer, ctx, onProgress, boundaryRoot = srcFile.parentFile ?: srcFile)
                 if (move) {
                     ctx.ensureActive()
-                    if (srcFile.isDirectory) srcFile.deleteRecursively() else srcFile.delete()
+                    val verified = if (srcFile.isDirectory) uniqueTarget.exists() && uniqueTarget.isDirectory
+                    else uniqueTarget.exists() && uniqueTarget.length() == srcFile.length()
+                    if (!verified) error("Move verification failed before deleting source: ${source.name}")
+                    safeDeleteLocal(srcFile)
                 }
             }
         }
@@ -1301,6 +1324,25 @@ class FileSystemRepository(
         }
     }
 
+    fun resolveUniqueLocalTargetPublic(dir: File, originalName: String): File =
+        resolveUniqueLocalTarget(dir, originalName)
+
+    fun isLocalDirectoryAccessible(path: String): Boolean {
+        if (path.isBlank()) return false
+        val dir = File(path)
+        return dir.exists() && dir.isDirectory && dir.canRead()
+    }
+
+    fun copyLocalNodeTransactional(
+        src: File,
+        dst: File,
+        boundaryRoot: File,
+        ctx: kotlin.coroutines.CoroutineContext,
+        onProgress: TransferProgressCallback?
+    ) {
+        copyLocalRecursive(src, dst, ByteArray(TRANSFER_BUFFER_SIZE), ctx, onProgress, boundaryRoot = boundaryRoot)
+    }
+
     private fun resolveUniqueLocalTarget(dir: File, originalName: String): File {
         val candidate = File(dir, originalName)
         if (!candidate.exists()) return candidate
@@ -1342,12 +1384,14 @@ class FileSystemRepository(
         onProgress: TransferProgressCallback?
     ) {
         val fileName = src.name
+        val snap = FileEngineSafety.capturePermissions(src)
         onProgress?.onProgress(fileName, 0L, 0)
         dst.parentFile?.mkdirs()
+        val staging = FileEngineSafety.buildPartialStagingFile(dst)
         var completed = false
         try {
             FileInputStream(src).use { fis ->
-                FileOutputStream(dst).use { fos ->
+                FileOutputStream(staging).use { fos ->
                     val inCh = fis.channel
                     val outCh = fos.channel
                     val totalSize = inCh.size()
@@ -1359,7 +1403,6 @@ class FileSystemRepository(
                             val remaining = totalSize - pos
                             val transferred = inCh.transferTo(pos, remaining.coerceAtMost(CHANNEL_CHUNK_BYTES), outCh)
                             if (transferred <= 0L) {
-                                // Fallback to buffered stream copy if filesystem rejects zero-copy transferTo
                                 inCh.position(pos)
                                 outCh.position(pos)
                                 copyStreamCancellable(fis, fos, buffer, fileName, ctx, onProgress)
@@ -1371,13 +1414,20 @@ class FileSystemRepository(
                     } else {
                         copyStreamCancellable(fis, fos, buffer, fileName, ctx, onProgress)
                     }
+                    fos.fd.sync()
                 }
             }
+            if (dst.exists()) dst.delete()
+            if (!staging.renameTo(dst)) {
+                staging.copyTo(dst, overwrite = true)
+                staging.delete()
+            }
+            FileEngineSafety.applyPermissions(dst, snap)
             completed = true
             onProgress?.onProgress(fileName, 0L, 1)
         } finally {
-            if (!completed && dst.exists()) {
-                runCatching { dst.delete() }
+            if (!completed && staging.exists()) {
+                runCatching { staging.delete() }
             }
         }
     }
@@ -1387,14 +1437,19 @@ class FileSystemRepository(
         dst: File,
         buffer: ByteArray,
         ctx: kotlin.coroutines.CoroutineContext,
-        onProgress: TransferProgressCallback?
+        onProgress: TransferProgressCallback?,
+        boundaryRoot: File = src.parentFile ?: src
     ) {
         ctx.ensureActive()
+        FileEngineSafety.assertSafeWithinBoundary(src, boundaryRoot, allowRootSymlink = true)
+        val snap = FileEngineSafety.capturePermissions(src)
         if (src.isDirectory) {
             dst.mkdirs()
             src.listFiles()?.forEach { child ->
-                copyLocalRecursive(child, File(dst, child.name), buffer, ctx, onProgress)
+                FileEngineSafety.assertSafeWithinBoundary(child, boundaryRoot, allowRootSymlink = false)
+                copyLocalRecursive(child, File(dst, child.name), buffer, ctx, onProgress, boundaryRoot = boundaryRoot)
             }
+            FileEngineSafety.applyPermissions(dst, snap)
         } else {
             copyLocalFileFast(src, dst, buffer, ctx, onProgress)
         }
@@ -1518,17 +1573,26 @@ class FileSystemRepository(
         } else {
             onProgress?.onProgress(source.name, 0L, 0)
             val targetFile = resolveUniqueLocalTarget(destDir, source.name)
+            val staging = FileEngineSafety.buildPartialStagingFile(targetFile)
             var completed = false
             try {
                 context.contentResolver.openInputStream(srcUri)?.use { input ->
-                    FileOutputStream(targetFile).use { out ->
+                    FileOutputStream(staging).use { out ->
                         copyStreamCancellable(input, out, buffer, source.name, ctx, onProgress)
+                        out.fd.sync()
                     }
                 } ?: error("Cannot read source stream")
+                if (!staging.renameTo(targetFile)) {
+                    staging.copyTo(targetFile, overwrite = true)
+                    staging.delete()
+                }
+                if (source.lastModifiedMillis > 0L) {
+                    runCatching { targetFile.setLastModified(source.lastModifiedMillis) }
+                }
                 completed = true
                 onProgress?.onProgress(source.name, 0L, 1)
             } finally {
-                if (!completed && targetFile.exists()) runCatching { targetFile.delete() }
+                if (!completed && staging.exists()) runCatching { staging.delete() }
             }
         }
     }
@@ -1546,20 +1610,28 @@ class FileSystemRepository(
             if (child.isDirectory) {
                 val sub = File(dstDir, name).apply { mkdirs() }
                 copySafTreeToLocal(child, sub, buffer, ctx, onProgress)
+                if (child.lastModified() > 0L) runCatching { sub.setLastModified(child.lastModified()) }
             } else {
                 val outFile = File(dstDir, name)
+                val staging = FileEngineSafety.buildPartialStagingFile(outFile)
                 onProgress?.onProgress(name, 0L, 0)
                 var completed = false
                 try {
                     context.contentResolver.openInputStream(child.uri)?.use { input ->
-                        FileOutputStream(outFile).use { out ->
+                        FileOutputStream(staging).use { out ->
                             copyStreamCancellable(input, out, buffer, name, ctx, onProgress)
+                            out.fd.sync()
                         }
                     }
+                    if (!staging.renameTo(outFile)) {
+                        staging.copyTo(outFile, overwrite = true)
+                        staging.delete()
+                    }
+                    if (child.lastModified() > 0L) runCatching { outFile.setLastModified(child.lastModified()) }
                     completed = true
                     onProgress?.onProgress(name, 0L, 1)
                 } finally {
-                    if (!completed && outFile.exists()) runCatching { outFile.delete() }
+                    if (!completed && staging.exists()) runCatching { staging.delete() }
                 }
             }
         }
@@ -1597,16 +1669,22 @@ class FileSystemRepository(
                 } else {
                     val targetDir = File(pane.currentPath).takeIf { it.canWrite() } ?: workspaceDir
                     val target = resolveUniqueLocalTarget(targetDir, displayName)
+                    val staging = FileEngineSafety.buildPartialStagingFile(target)
                     var completed = false
                     try {
                         context.contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(target).use { out ->
+                            FileOutputStream(staging).use { out ->
                                 copyStreamCancellable(input, out, buffer, displayName, ctx, onProgress)
+                                out.fd.sync()
                             }
+                        }
+                        if (!staging.renameTo(target)) {
+                            staging.copyTo(target, overwrite = true)
+                            staging.delete()
                         }
                         completed = true
                     } finally {
-                        if (!completed && target.exists()) runCatching { target.delete() }
+                        if (!completed && staging.exists()) runCatching { staging.delete() }
                     }
                 }
                 count++

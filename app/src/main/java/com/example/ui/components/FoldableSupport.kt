@@ -37,7 +37,9 @@ data class FoldPosture(
     val hingeFraction: Float = 0.5f,
     val hingeGapDp: Dp = 10.dp,
     val isCoverOrCompactFlip: Boolean = false,
-    val isUnfoldedLarge: Boolean = false
+    val isUnfoldedLarge: Boolean = false,
+    val widthDp: Float = 411f,
+    val heightDp: Float = 891f
 ) {
     val isBook: Boolean
         get() = hingeKind == HingeKind.BOOK || hingeKind == HingeKind.SEPARATING_VERTICAL
@@ -47,6 +49,15 @@ data class FoldPosture(
 
     val hasPhysicalHinge: Boolean
         get() = hingeKind != HingeKind.FLAT
+
+    val isSmallWidth: Boolean
+        get() = widthDp < 400f
+
+    val isUltraNarrowWidth: Boolean
+        get() = widthDp < 350f
+
+    val isCompactHeight: Boolean
+        get() = heightDp < 600f
 
     val badgeLabel: String
         get() = when {
@@ -64,7 +75,7 @@ val LocalFoldPosture = compositionLocalOf { FoldPosture.FLAT }
 
 /**
  * Pure posture resolver kept free of Android UI dependencies so every foldable/flip
- * edge case can be unit-tested deterministically.
+ * and small-screen edge case can be unit-tested deterministically.
  */
 fun computeFoldPosture(
     windowWidthPx: Int,
@@ -91,7 +102,9 @@ fun computeFoldPosture(
             hingeFraction = 0.5f,
             hingeGapDp = 10.dp,
             isCoverOrCompactFlip = isCover,
-            isUnfoldedLarge = isUnfolded
+            isUnfoldedLarge = isUnfolded,
+            widthDp = widthDp,
+            heightDp = heightDp
         )
     }
 
@@ -124,8 +137,50 @@ fun computeFoldPosture(
         hingeFraction = fraction,
         hingeGapDp = safeGap,
         isCoverOrCompactFlip = isCover && kind == HingeKind.FLAT,
-        isUnfoldedLarge = isUnfolded
+        isUnfoldedLarge = isUnfolded,
+        widthDp = widthDp,
+        heightDp = heightDp
     )
+}
+
+/**
+ * Resolves the workspace layout mode taking dual-pane preference, foldable posture,
+ * and ultra-narrow small screens into account.
+ */
+fun resolveEffectiveLayoutMode(
+    preferred: com.example.data.LayoutMode,
+    dualPaneEnabled: Boolean,
+    autoFoldAdapt: Boolean,
+    posture: FoldPosture,
+    workspaceWidthDp: Float
+): com.example.data.LayoutMode = when {
+    !dualPaneEnabled -> com.example.data.LayoutMode.SINGLE_EXPANDED
+    autoFoldAdapt && posture.isCoverOrCompactFlip -> com.example.data.LayoutMode.SINGLE_EXPANDED
+    autoFoldAdapt && posture.isBook -> com.example.data.LayoutMode.SPLIT_VERTICAL
+    autoFoldAdapt && posture.isTabletop -> com.example.data.LayoutMode.SPLIT_HORIZONTAL
+    preferred == com.example.data.LayoutMode.SPLIT_VERTICAL && workspaceWidthDp < 340f ->
+        com.example.data.LayoutMode.SINGLE_EXPANDED
+    else -> preferred
+}
+
+/**
+ * Adaptive minimum grid tile size (in dp) so small phones and narrow split panes
+ * cleanly fit 2-3 readable columns without cramped or oversized tiles.
+ */
+fun adaptiveGridMinCellSizeDp(paneWidthDp: Float): Int = when {
+    paneWidthDp < 200f -> 64
+    paneWidthDp < 320f -> 74
+    paneWidthDp < 480f -> 88
+    else -> 108
+}
+
+/**
+ * Scales the right-to-left folder back-swipe threshold proportionally to the pane width
+ * so narrow split panes and small screens trigger back navigation effortlessly.
+ */
+fun computeSwipeBackThresholdPx(containerWidthPx: Float, density: Float): Float {
+    val safeDensity = density.coerceAtLeast(0.5f)
+    return (containerWidthPx * 0.24f).coerceIn(44f * safeDensity, 74f * safeDensity)
 }
 
 /**

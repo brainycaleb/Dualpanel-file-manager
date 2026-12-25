@@ -120,8 +120,11 @@ class MediaMetadataRepository(private val context: Context) {
         }
     }
 
-    suspend fun readMetadata(node: FileNode): MediaTagData = withContext(Dispatchers.IO) {
-        val index = loadIndex()
+    suspend fun readMetadata(
+        node: FileNode,
+        preloadedIndex: JSONObject? = null
+    ): MediaTagData = withContext(Dispatchers.IO) {
+        val index = preloadedIndex ?: loadIndex()
         val stored = index.optJSONObject(node.path)
         var tag = MediaTagData(
             pathOrId = node.path,
@@ -374,10 +377,11 @@ class MediaMetadataRepository(private val context: Context) {
         offlineOnly: Boolean = false
     ): List<MusicTrackItem> = withContext(Dispatchers.IO) {
         val audioExts = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "wma")
-        val seenPaths = mutableSetOf<String>()
-        val candidateNodes = mutableListOf<FileNode>()
+        val seenPaths = HashSet<String>(256)
+        val items = ArrayList<MusicTrackItem>(128)
+        val indexSnapshot = loadIndex()
 
-        // 1. MediaStore device audio scan when not filtering strictly offline
+        // 1. MediaStore device audio scan (reads tags directly from cursor to avoid thousands of Mp3File/MMR heap allocations)
         if (!offlineOnly) {
             runCatching {
                 val projection = arrayOf(
@@ -405,7 +409,11 @@ class MediaMetadataRepository(private val context: Context) {
                     val sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
                     val modIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                     val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
-                    while (cursor.moveToNext() && candidateNodes.size < 1500) {
+                    val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                    val artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                    val albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                    val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                    while (cursor.moveToNext() && items.size < 1500) {
                         val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
                         val file = path?.let { File(it) }?.takeIf { it.exists() && it.canRead() }
                         val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
@@ -415,29 +423,53 @@ class MediaMetadataRepository(private val context: Context) {
                         val ext = name.substringAfterLast('.', "mp3").lowercase(Locale.ROOT)
                         val key = file?.absolutePath ?: contentUri.toString()
                         if (!seenPaths.add(key)) continue
-                        candidateNodes.add(
-                            FileNode(
-                                id = if (file != null) "local:${file.absolutePath}" else "ms_audio:$id",
-                                name = name,
-                                path = file?.absolutePath ?: contentUri.toString(),
-                                uri = if (file != null) Uri.fromFile(file) else contentUri,
-                                isDirectory = false,
-                                sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else (file?.length() ?: 0L),
-                                lastModifiedMillis = if (modIdx >= 0) cursor.getLong(modIdx) * 1000L else (file?.lastModified() ?: 0L),
-                                mimeType = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: "audio/$ext",
-                                extension = ext,
-                                category = FileCategory.AUDIO,
-                                isReadable = true,
-                                isWritable = file?.canWrite() ?: false,
-                                backend = if (file != null) BackendType.LOCAL else BackendType.SAF
-                            )
+                        val node = FileNode(
+                            id = if (file != null) "local:${file.absolutePath}" else "ms_audio:$id",
+                            name = name,
+                            path = file?.absolutePath ?: contentUri.toString(),
+                            uri = if (file != null) Uri.fromFile(file) else contentUri,
+                            isDirectory = false,
+                            sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else (file?.length() ?: 0L),
+                            lastModifiedMillis = if (modIdx >= 0) cursor.getLong(modIdx) * 1000L else (file?.lastModified() ?: 0L),
+                            mimeType = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: "audio/$ext",
+                            extension = ext,
+                            category = FileCategory.AUDIO,
+                            isReadable = true,
+                            isWritable = file?.canWrite() ?: false,
+                            backend = if (file != null) BackendType.LOCAL else BackendType.SAF
                         )
+                        val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else ""
+                        val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx).orEmpty() else ""
+                        val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx).orEmpty() else ""
+                        val cleanArtist = if (rawArtist == "<unknown>") "" else rawArtist
+                        val cleanAlbum = if (rawAlbum == "<unknown>") "" else rawAlbum
+                        val durMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                        val stored = indexSnapshot.optJSONObject(node.path)
+                        val tag = MediaTagData(
+                            pathOrId = node.path,
+                            title = stored?.optString("title", "")?.ifBlank { null }
+                                ?: rawTitle.ifBlank { node.name.substringBeforeLast('.') },
+                            artist = stored?.optString("artist", cleanArtist) ?: cleanArtist,
+                            album = stored?.optString("album", cleanAlbum) ?: cleanAlbum,
+                            genre = stored?.optString("genre", "").orEmpty(),
+                            mood = stored?.optString("mood", "").orEmpty(),
+                            bpm = stored?.optInt("bpm", 0) ?: 0,
+                            year = stored?.optString("year", "").orEmpty(),
+                            comment = stored?.optString("comment", "").orEmpty(),
+                            copyright = stored?.optString("copyright", "").orEmpty(),
+                            dateTaken = stored?.optString("dateTaken", "").orEmpty(),
+                            durationMs = durMs,
+                            isOfflineSaved = isSavedOffline(node),
+                            supportsEmbeddedWrite = node.backend == BackendType.LOCAL && node.extension == "mp3",
+                            lyrics = stored?.optString("lyrics", "").orEmpty()
+                        )
+                        items.add(MusicTrackItem(node = node, tags = tag))
                     }
                 }
             }
         }
 
-        // 2. App workspace + external Music/Downloads/Root directories scan
+        // 2. App workspace + external Music/Downloads directories scan (skips heavy Android/hidden cache subtrees)
         val roots = if (offlineOnly) {
             listOf(offlineMusicDir, appMediaDir)
         } else {
@@ -445,23 +477,29 @@ class MediaMetadataRepository(private val context: Context) {
                 add(offlineMusicDir)
                 add(appMediaDir)
                 add(File(context.filesDir, "Workspace"))
-                val extRoot = Environment.getExternalStorageDirectory()
-                if (extRoot.exists() && extRoot.canRead()) add(extRoot)
                 val extMusic = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                 val extDl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (extMusic.exists() && extMusic.canRead()) add(extMusic)
                 if (extDl.exists() && extDl.canRead()) add(extDl)
+                val extRoot = Environment.getExternalStorageDirectory()
+                if (extRoot.exists() && extRoot.canRead()) add(extRoot)
             }
         }
 
         for (root in roots) {
+            if (items.size >= 1500) break
             runCatching {
-                root.walkTopDown().maxDepth(5).forEach { file ->
-                    if (file.isFile && file.extension.lowercase(Locale.ROOT) in audioExts) {
-                        if (seenPaths.add(file.absolutePath)) {
-                            val ext = file.extension.lowercase(Locale.ROOT)
-                            candidateNodes.add(
-                                FileNode(
+                root.walkTopDown()
+                    .onEnter { dir ->
+                        dir == root || (dir.name != "Android" && dir.name != ".thumbnails" && !dir.name.startsWith("."))
+                    }
+                    .maxDepth(4)
+                    .forEach { file ->
+                        if (items.size >= 1500) return@forEach
+                        if (file.isFile && file.extension.lowercase(Locale.ROOT) in audioExts) {
+                            if (seenPaths.add(file.absolutePath)) {
+                                val ext = file.extension.lowercase(Locale.ROOT)
+                                val node = FileNode(
                                     id = "local:${file.absolutePath}",
                                     name = file.name,
                                     path = file.absolutePath,
@@ -477,15 +515,11 @@ class MediaMetadataRepository(private val context: Context) {
                                     isWritable = file.canWrite(),
                                     backend = BackendType.LOCAL
                                 )
-                            )
+                                items.add(MusicTrackItem(node = node, tags = readMetadata(node, preloadedIndex = indexSnapshot)))
+                            }
                         }
                     }
-                }
             }
-        }
-
-        val items = candidateNodes.map { node ->
-            MusicTrackItem(node = node, tags = readMetadata(node))
         }
 
         val comparator: Comparator<MusicTrackItem> = when (sortBy) {
@@ -506,8 +540,8 @@ class MediaMetadataRepository(private val context: Context) {
      */
     suspend fun scanVideoLibrary(appMediaDir: File): List<VideoLibraryItem> = withContext(Dispatchers.IO) {
         val videoExts = setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts")
-        val seenPaths = mutableSetOf<String>()
-        val items = mutableListOf<VideoLibraryItem>()
+        val seenPaths = HashSet<String>(256)
+        val items = ArrayList<VideoLibraryItem>(128)
 
         runCatching {
             val projection = arrayOf(
@@ -580,8 +614,6 @@ class MediaMetadataRepository(private val context: Context) {
         val scanRoots = buildList {
             add(appMediaDir)
             add(File(context.filesDir, "Workspace"))
-            val extRoot = Environment.getExternalStorageDirectory()
-            if (extRoot.exists() && extRoot.canRead()) add(extRoot)
             listOf(
                 Environment.DIRECTORY_MOVIES,
                 Environment.DIRECTORY_DCIM,
@@ -590,42 +622,51 @@ class MediaMetadataRepository(private val context: Context) {
                 val d = Environment.getExternalStoragePublicDirectory(dirType)
                 if (d.exists() && d.canRead()) add(d)
             }
+            val extRoot = Environment.getExternalStorageDirectory()
+            if (extRoot.exists() && extRoot.canRead()) add(extRoot)
         }
 
         for (root in scanRoots) {
+            if (items.size >= 1500) break
             runCatching {
-                root.walkTopDown().maxDepth(5).forEach { file ->
-                    if (file.isFile && file.extension.lowercase(Locale.ROOT) in videoExts) {
-                        if (seenPaths.add(file.absolutePath)) {
-                            val ext = file.extension.lowercase(Locale.ROOT)
-                            val mime = FileClassifier.mimeTypeForExtension(ext)
-                            val node = FileNode(
-                                id = "local:${file.absolutePath}",
-                                name = file.name,
-                                path = file.absolutePath,
-                                uri = Uri.fromFile(file),
-                                isDirectory = false,
-                                sizeBytes = file.length(),
-                                lastModifiedMillis = file.lastModified(),
-                                mimeType = mime,
-                                extension = ext,
-                                category = FileCategory.VIDEO,
-                                permissions = if (file.canWrite()) "-rw-" else "-r--",
-                                isReadable = file.canRead(),
-                                isWritable = file.canWrite(),
-                                backend = BackendType.LOCAL
-                            )
-                            items.add(
-                                VideoLibraryItem(
-                                    node = node,
-                                    folderName = file.parentFile?.name ?: "Videos",
-                                    durationMillis = 0L,
-                                    mimeType = mime
+                root.walkTopDown()
+                    .onEnter { dir ->
+                        dir == root || (dir.name != "Android" && dir.name != ".thumbnails" && !dir.name.startsWith("."))
+                    }
+                    .maxDepth(4)
+                    .forEach { file ->
+                        if (items.size >= 1500) return@forEach
+                        if (file.isFile && file.extension.lowercase(Locale.ROOT) in videoExts) {
+                            if (seenPaths.add(file.absolutePath)) {
+                                val ext = file.extension.lowercase(Locale.ROOT)
+                                val mime = FileClassifier.mimeTypeForExtension(ext)
+                                val node = FileNode(
+                                    id = "local:${file.absolutePath}",
+                                    name = file.name,
+                                    path = file.absolutePath,
+                                    uri = Uri.fromFile(file),
+                                    isDirectory = false,
+                                    sizeBytes = file.length(),
+                                    lastModifiedMillis = file.lastModified(),
+                                    mimeType = mime,
+                                    extension = ext,
+                                    category = FileCategory.VIDEO,
+                                    permissions = if (file.canWrite()) "-rw-" else "-r--",
+                                    isReadable = file.canRead(),
+                                    isWritable = file.canWrite(),
+                                    backend = BackendType.LOCAL
                                 )
-                            )
+                                items.add(
+                                    VideoLibraryItem(
+                                        node = node,
+                                        folderName = file.parentFile?.name ?: "Videos",
+                                        durationMillis = 0L,
+                                        mimeType = mime
+                                    )
+                                )
+                            }
                         }
                     }
-                }
             }
         }
 

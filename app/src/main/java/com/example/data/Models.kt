@@ -164,7 +164,9 @@ data class HistoryEntry(
     val uri: Uri?,
     val label: String,
     val backend: BackendType,
-    val safTreeUri: Uri?
+    val safTreeUri: Uri?,
+    val focusedDirKey: String? = null,
+    val expandedKeys: Set<String>? = null
 )
 
 @Immutable

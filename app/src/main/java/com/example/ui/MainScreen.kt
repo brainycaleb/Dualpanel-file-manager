@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
@@ -70,11 +71,14 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -173,6 +177,7 @@ import com.example.ui.components.TransferProgressDialog
 import com.example.ui.components.Windows11SettingsOverlay
 import com.example.ui.components.desktopSplitResizeCursor
 import com.example.ui.components.rememberFoldPosture
+import com.example.ui.components.resolveEffectiveLayoutMode
 import com.example.ui.media.AddToPlaylistSheet
 import com.example.ui.media.EnhancedAudioPlayerViewer
 import com.example.ui.media.EnhancedVideoPlayerViewer
@@ -624,11 +629,27 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             windowWidthPx = constraints.maxWidth,
             windowHeightPx = constraints.maxHeight
         )
+        val density = LocalDensity.current
+        val screenWidthDp = with(density) { constraints.maxWidth.toDp() }
+        val screenHeightDp = with(density) { constraints.maxHeight.toDp() }
+        val isCompactPhoneBar = screenWidthDp < 460.dp || foldPosture.isCoverOrCompactFlip
+        val isUltraNarrowScreen = screenWidthDp < 350.dp
+        val isCompactHeight = screenHeightDp < 580.dp
+        var showTopOverflowMenu by remember { mutableStateOf(false) }
+
         CompositionLocalProvider(LocalFoldPosture provides foldPosture) {
-            // Optional full-screen wallpaper background with live blur & dim scrim
+            // Optional full-screen wallpaper background with live blur & dim scrim (downsampled for low RAM)
             if (wallpaperModel != null) {
+                val wallpaperRequest = remember(wallpaperModel) {
+                    coil.request.ImageRequest.Builder(context)
+                        .data(wallpaperModel)
+                        .size(1080, 1920)
+                        .allowRgb565(true)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = wallpaperModel,
+                    model = wallpaperRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -666,17 +687,26 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(
+                            start = if (isUltraNarrowScreen) 8.dp else 12.dp,
+                            end = 2.dp,
+                            top = if (isCompactHeight) 2.dp else 4.dp,
+                            bottom = if (isCompactHeight) 2.dp else 4.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = if (foldPosture.isCoverOrCompactFlip) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        style = when {
+                            isUltraNarrowScreen || foldPosture.isCoverOrCompactFlip -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            isCompactPhoneBar -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            else -> MaterialTheme.typography.headlineSmall
+                        },
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(if (foldPosture.isCoverOrCompactFlip) 4.dp else 8.dp))
+                    Spacer(modifier = Modifier.width(if (isUltraNarrowScreen) 4.dp else 8.dp))
                     // Root Status / Quick Toggle Pill
                     Surface(
                         color = if (rootActive) ext.rootContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -688,7 +718,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             .testTag("root_status_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (isUltraNarrowScreen) 6.dp else 8.dp,
+                                vertical = 4.dp
+                            ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -697,17 +730,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tint = if (rootActive) ext.rootAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (rootActive) "SU" else "STD",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (rootActive) ext.onRootContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (!isUltraNarrowScreen) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (rootActive) "SU" else "STD",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (rootActive) ext.onRootContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
 
                     if (foldPosture.badgeLabel.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Surface(
                             color = if (autoFoldAdapt) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(50),
@@ -721,85 +756,195 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 text = foldPosture.badgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (autoFoldAdapt) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                maxLines = 1
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (preferences.showTopQuickActions && !foldPosture.isCoverOrCompactFlip) {
-                        if (preferences.featureMusicLibraryEnabled) {
-                            IconButton(
-                                onClick = { viewModel.openMusicLibrary() },
-                                modifier = Modifier.testTag("top_music_btn")
-                            ) {
-                                Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music Library", modifier = Modifier.size(20.dp))
+                    if (preferences.showTopQuickActions) {
+                        if (!isCompactPhoneBar) {
+                            if (preferences.featureMusicLibraryEnabled) {
+                                IconButton(
+                                    onClick = { viewModel.openMusicLibrary() },
+                                    modifier = Modifier.testTag("top_music_btn")
+                                ) {
+                                    Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music Library", modifier = Modifier.size(20.dp))
+                                }
                             }
-                        }
-                        if (preferences.featureVideoLibraryEnabled) {
-                            IconButton(
-                                onClick = { viewModel.openVideoLibrary() },
-                                modifier = Modifier.testTag("top_video_btn")
-                            ) {
-                                Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
+                            if (preferences.featureVideoLibraryEnabled) {
+                                IconButton(
+                                    onClick = { viewModel.openVideoLibrary() },
+                                    modifier = Modifier.testTag("top_video_btn")
+                                ) {
+                                    Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
+                                }
                             }
-                        }
-                        if (preferences.featureAppManagerEnabled) {
-                            IconButton(
-                                onClick = { viewModel.openAppManager() },
-                                modifier = Modifier.testTag("top_apps_btn")
-                            ) {
-                                Icon(Icons.Rounded.Android, contentDescription = "App & Package Manager", modifier = Modifier.size(20.dp))
+                            if (preferences.featureAppManagerEnabled) {
+                                IconButton(
+                                    onClick = { viewModel.openAppManager() },
+                                    modifier = Modifier.testTag("top_apps_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Android, contentDescription = "App & Package Manager", modifier = Modifier.size(20.dp))
+                                }
                             }
-                        }
-                        IconButton(
-                            onClick = { viewModel.refreshBoth() },
-                            modifier = Modifier.testTag("top_refresh_btn")
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh), modifier = Modifier.size(20.dp))
-                        }
-                        if (preferences.featureDualPaneEnabled) {
                             IconButton(
-                                onClick = { viewModel.cycleLayoutMode() },
-                                modifier = Modifier.testTag("top_layout_btn")
+                                onClick = { viewModel.refreshBoth() },
+                                modifier = Modifier.testTag("top_refresh_btn")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh), modifier = Modifier.size(20.dp))
+                            }
+                            if (preferences.featureDualPaneEnabled) {
+                                IconButton(
+                                    onClick = { viewModel.cycleLayoutMode() },
+                                    modifier = Modifier.testTag("top_layout_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = when (preferences.layoutMode) {
+                                            LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
+                                            LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
+                                            LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
+                                        },
+                                        contentDescription = stringResource(R.string.cd_toggle_layout),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (preferences.featureDesktopShortcutsEnabled) {
+                                IconButton(
+                                    onClick = { showShortcutsDialog = true },
+                                    modifier = Modifier.testTag("top_shortcuts_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Keyboard, contentDescription = "Desktop Shortcuts (F1)", modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
+                                modifier = Modifier.testTag("top_theme_btn")
                             ) {
                                 Icon(
-                                    imageVector = when (preferences.layoutMode) {
-                                        LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
-                                        LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
-                                        LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
-                                    },
-                                    contentDescription = stringResource(R.string.cd_toggle_layout),
+                                    imageVector = if (isDarkActive) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = stringResource(R.string.cd_toggle_theme),
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
-                        if (preferences.featureDesktopShortcutsEnabled) {
-                            IconButton(
-                                onClick = { showShortcutsDialog = true },
-                                modifier = Modifier.testTag("top_shortcuts_btn")
-                            ) {
-                                Icon(Icons.Rounded.Keyboard, contentDescription = "Desktop Shortcuts (F1)", modifier = Modifier.size(20.dp))
+                            if (preferences.featureCommandPaletteEnabled) {
+                                IconButton(
+                                    onClick = { viewModel.openCommandPalette() },
+                                    modifier = Modifier.testTag("top_command_palette_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Terminal, contentDescription = "Command Palette (Ctrl+Shift+P)", modifier = Modifier.size(20.dp))
+                                }
                             }
-                        }
-                        IconButton(
-                            onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
-                            modifier = Modifier.testTag("top_theme_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkActive) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = stringResource(R.string.cd_toggle_theme),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        if (preferences.featureCommandPaletteEnabled) {
-                            IconButton(
-                                onClick = { viewModel.openCommandPalette() },
-                                modifier = Modifier.testTag("top_command_palette_btn")
-                            ) {
-                                Icon(Icons.Rounded.Terminal, contentDescription = "Command Palette (Ctrl+Shift+P)", modifier = Modifier.size(20.dp))
+                        } else {
+                            // Compact phone & flip cover layout: keep high-priority controls visible + clean overflow menu
+                            if (preferences.featureDualPaneEnabled && !foldPosture.isCoverOrCompactFlip) {
+                                IconButton(
+                                    onClick = { viewModel.cycleLayoutMode() },
+                                    modifier = Modifier.testTag("top_layout_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = when (preferences.layoutMode) {
+                                            LayoutMode.SPLIT_VERTICAL -> Icons.Rounded.ViewColumn
+                                            LayoutMode.SPLIT_HORIZONTAL -> Icons.Rounded.ViewAgenda
+                                            LayoutMode.SINGLE_EXPANDED -> Icons.Rounded.Fullscreen
+                                        },
+                                        contentDescription = stringResource(R.string.cd_toggle_layout),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (!isUltraNarrowScreen) {
+                                IconButton(
+                                    onClick = { viewModel.toggleQuickDarkLight(isDarkActive) },
+                                    modifier = Modifier.testTag("top_theme_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDarkActive) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                        contentDescription = stringResource(R.string.cd_toggle_theme),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showTopOverflowMenu = true },
+                                    modifier = Modifier.testTag("top_overflow_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More tools",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showTopOverflowMenu,
+                                    onDismissRequest = { showTopOverflowMenu = false }
+                                ) {
+                                    if (preferences.featureMusicLibraryEnabled) {
+                                        DropdownMenuItem(
+                                            text = { Text("Music Library") },
+                                            leadingIcon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; viewModel.openMusicLibrary() }
+                                        )
+                                    }
+                                    if (preferences.featureVideoLibraryEnabled) {
+                                        DropdownMenuItem(
+                                            text = { Text("Video Library") },
+                                            leadingIcon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; viewModel.openVideoLibrary() }
+                                        )
+                                    }
+                                    if (preferences.featureAppManagerEnabled) {
+                                        DropdownMenuItem(
+                                            text = { Text("Apps & Packages") },
+                                            leadingIcon = { Icon(Icons.Rounded.Android, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; viewModel.openAppManager() }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_refresh)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                        onClick = { showTopOverflowMenu = false; viewModel.refreshBoth() }
+                                    )
+                                    if (preferences.featureDualPaneEnabled && foldPosture.isCoverOrCompactFlip) {
+                                        DropdownMenuItem(
+                                            text = { Text("Switch Split Layout") },
+                                            leadingIcon = { Icon(Icons.Rounded.ViewColumn, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; viewModel.cycleLayoutMode() }
+                                        )
+                                    }
+                                    if (isUltraNarrowScreen) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (isDarkActive) "Light Theme" else "Dark Theme") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    if (isDarkActive) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = { showTopOverflowMenu = false; viewModel.toggleQuickDarkLight(isDarkActive) }
+                                        )
+                                    }
+                                    if (preferences.featureCommandPaletteEnabled) {
+                                        DropdownMenuItem(
+                                            text = { Text("Command Palette") },
+                                            leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; viewModel.openCommandPalette() }
+                                        )
+                                    }
+                                    if (preferences.featureDesktopShortcutsEnabled) {
+                                        DropdownMenuItem(
+                                            text = { Text("Keyboard Shortcuts") },
+                                            leadingIcon = { Icon(Icons.Rounded.Keyboard, contentDescription = null) },
+                                            onClick = { showTopOverflowMenu = false; showShortcutsDialog = true }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -834,10 +979,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 }
             }
 
-            // Futuristic Commander Telemetry HUD Strip
+            // Futuristic Commander Telemetry HUD Strip (auto-hidden on very short/compact screens to preserve list viewport)
             AnimatedVisibility(
                 visible = preferences.showFuturisticHud &&
                     !foldPosture.isCoverOrCompactFlip &&
+                    !isCompactHeight &&
                     viewerTarget == null &&
                     !showMusicLibrary &&
                     !showVideoLibrary &&
@@ -858,8 +1004,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(
+                                horizontal = if (isCompactPhoneBar) 8.dp else 10.dp,
+                                vertical = if (isCompactPhoneBar) 4.dp else 5.dp
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompactPhoneBar) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (ramLabel.isNotBlank()) {
@@ -967,25 +1116,31 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                val density = LocalDensity.current
+                val boxDensity = LocalDensity.current
                 val isDesktopWide = maxWidth >= 840.dp
                 val railReserveDp = if (isDesktopWide) 76.dp else 0.dp
-                val workspaceMaxWidth = (maxWidth - railReserveDp - 12.dp).coerceAtLeast(100.dp)
-                val totalWidthPx = with(density) { workspaceMaxWidth.toPx() }.coerceAtLeast(1f)
-                val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                val isNarrowWorkspace = maxWidth < 420.dp
+                val outerPadDp = if (isNarrowWorkspace) 3.dp else 6.dp
+                val workspaceMaxWidth = (maxWidth - railReserveDp - outerPadDp * 2).coerceAtLeast(100.dp)
+                val totalWidthPx = with(boxDensity) { workspaceMaxWidth.toPx() }.coerceAtLeast(1f)
+                val totalHeightPx = with(boxDensity) { maxHeight.toPx() }.coerceAtLeast(1f)
                 var liveRatio by remember(preferences.splitRatio) { mutableFloatStateOf(preferences.splitRatio) }
-                val effectiveLayout = when {
-                    !preferences.featureDualPaneEnabled -> LayoutMode.SINGLE_EXPANDED
-                    autoFoldAdapt && foldPosture.isCoverOrCompactFlip -> LayoutMode.SINGLE_EXPANDED
-                    autoFoldAdapt && foldPosture.isBook -> LayoutMode.SPLIT_VERTICAL
-                    autoFoldAdapt && foldPosture.isTabletop -> LayoutMode.SPLIT_HORIZONTAL
-                    else -> preferences.layoutMode
-                }
+                val effectiveLayout = resolveEffectiveLayoutMode(
+                    preferred = preferences.layoutMode,
+                    dualPaneEnabled = preferences.featureDualPaneEnabled,
+                    autoFoldAdapt = autoFoldAdapt,
+                    posture = foldPosture,
+                    workspaceWidthDp = workspaceMaxWidth.value
+                )
                 val isHingeSnapActive = autoFoldAdapt && foldPosture.hasPhysicalHinge &&
                     ((effectiveLayout == LayoutMode.SPLIT_VERTICAL && foldPosture.isBook) ||
                         (effectiveLayout == LayoutMode.SPLIT_HORIZONTAL && foldPosture.isTabletop))
                 val activeSplitRatio = if (isHingeSnapActive) foldPosture.hingeFraction else liveRatio
-                val activeDividerDp = if (isHingeSnapActive) foldPosture.hingeGapDp else 10.dp
+                val activeDividerDp = when {
+                    isHingeSnapActive -> foldPosture.hingeGapDp
+                    isNarrowWorkspace -> 6.dp
+                    else -> 10.dp
+                }
                 val isCompactSideBySide = effectiveLayout == LayoutMode.SPLIT_VERTICAL && workspaceMaxWidth < 520.dp
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -1090,61 +1245,136 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .padding(horizontal = outerPadDp, vertical = outerPadDp)
                     ) {
                         when (effectiveLayout) {
                             LayoutMode.SINGLE_EXPANDED -> {
                                 val paneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
-                                PaneView(
-                                    state = paneState,
-                                    isActive = true,
-                                    isCompactSideBySide = false,
-                                    onActivate = { viewModel.setActivePane(paneState.id) },
-                                    onNavigateUp = { viewModel.navigateUp(paneState.id) },
-                                    onBreadcrumbClick = { path, uri ->
-                                        val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
-                                        viewModel.loadDirectory(
-                                            paneState.id,
-                                            path,
-                                            uri,
-                                            segLabel,
-                                            paneState.backend,
-                                            paneState.safTreeUri
-                                        )
-                                    },
-                                    onOpenStorageSheet = { storageSheetPane = paneState.id },
-                                    onOpenSortSheet = { sortSheetPane = paneState.id },
-                                    onToggleSearch = { viewModel.toggleSearch(paneState.id) },
-                                    onSearchQueryChange = { viewModel.updateSearchQuery(paneState.id, it) },
-                                    onToggleGridView = { viewModel.toggleGridView(paneState.id) },
-                                    onCollapseAll = { viewModel.collapseAllInPane(paneState.id) },
-                                    onTreeRowClick = { viewModel.onTreeRowClicked(paneState.id, it) },
-                                    onTreeRowLongClick = { viewModel.onTreeRowLongClicked(paneState.id, it) },
-                                    onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(paneState.id, r, ax, ay) },
-                                    onItemClick = { viewModel.onItemClicked(paneState.id, it) },
-                                    onItemLongClick = { viewModel.onItemLongPressed(paneState.id, it) },
-                                    onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(paneState.id, n, ax, ay) },
-                                    onToggleSelect = { viewModel.toggleSelection(paneState.id, it) },
-                                    onRangeSelect = { viewModel.selectRange(paneState.id, it) },
-                                    onDropExternalUris = { uris -> viewModel.importUrisIntoPane(paneState.id, uris) },
-                                    onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, paneState.id) },
-                                    onPlayFolder = { viewModel.playFolderAudio(paneState.id) },
-                                    showPathBar = preferences.showPathBar,
-                                    showPaneFooter = preferences.showPaneFooter,
-                                    onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
-                                    isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == paneState.currentPath && it.backend == paneState.backend },
-                                    onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(paneState.id) }) else null,
-                                    onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(paneState.id, idx) }) else null,
-                                    onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(paneState.id) }) else null,
-                                    onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(paneState.id, idx) }) else null,
-                                    inlineTelemetry = inlineTelemetry,
-                                    showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
-                                    onToggleInlineInfo = { key, node, isDrive, total, free ->
-                                        viewModel.toggleInlineInfo(paneState.id, key, node, isDrive, total, free)
-                                    },
-                                    onCopyTelemetryText = copyTelemetryText,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    if (preferences.featureDualPaneEnabled) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            listOf(leftPane to "A", rightPane to "B").forEach { (pane, code) ->
+                                                val selected = activePaneId == pane.id
+                                                Surface(
+                                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { viewModel.setActivePane(pane.id) }
+                                                        .testTag("single_pane_switch_${code.lowercase()}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = code,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Text(
+                                                            text = pane.currentLabel.ifBlank { "Root" },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (pane.selectedIds.isNotEmpty()) {
+                                                            Text(
+                                                                text = "${pane.selectedIds.size}✓",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { viewModel.setActivePane(activePaneId.opposite()) }
+                                                    .testTag("single_pane_quick_flip_btn")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SwapHoriz,
+                                                        contentDescription = "Switch pane",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    PaneView(
+                                        state = paneState,
+                                        isActive = true,
+                                        isCompactSideBySide = false,
+                                        onActivate = { viewModel.setActivePane(paneState.id) },
+                                        onNavigateUp = { viewModel.navigateUp(paneState.id) },
+                                        onSwipeBackFolder = { viewModel.navigateBackFolder(paneState.id) },
+                                        onBreadcrumbClick = { path, uri ->
+                                            val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
+                                            viewModel.loadDirectory(
+                                                paneState.id,
+                                                path,
+                                                uri,
+                                                segLabel,
+                                                paneState.backend,
+                                                paneState.safTreeUri
+                                            )
+                                        },
+                                        onOpenStorageSheet = { storageSheetPane = paneState.id },
+                                        onOpenSortSheet = { sortSheetPane = paneState.id },
+                                        onToggleSearch = { viewModel.toggleSearch(paneState.id) },
+                                        onSearchQueryChange = { viewModel.updateSearchQuery(paneState.id, it) },
+                                        onToggleGridView = { viewModel.toggleGridView(paneState.id) },
+                                        onCollapseAll = { viewModel.collapseAllInPane(paneState.id) },
+                                        onTreeRowClick = { viewModel.onTreeRowClicked(paneState.id, it) },
+                                        onTreeRowLongClick = { viewModel.onTreeRowLongClicked(paneState.id, it) },
+                                        onTreeRowLongClickAt = { r, ax, ay -> viewModel.onTreeRowLongClicked(paneState.id, r, ax, ay) },
+                                        onItemClick = { viewModel.onItemClicked(paneState.id, it) },
+                                        onItemLongClick = { viewModel.onItemLongPressed(paneState.id, it) },
+                                        onItemLongClickAt = { n, ax, ay -> viewModel.onItemLongPressed(paneState.id, n, ax, ay) },
+                                        onToggleSelect = { viewModel.toggleSelection(paneState.id, it) },
+                                        onRangeSelect = { viewModel.selectRange(paneState.id, it) },
+                                        onDropExternalUris = { uris -> viewModel.importUrisIntoPane(paneState.id, uris) },
+                                        onDropInternalNode = { srcPane, nodeId -> viewModel.transferDraggedNodeToPane(srcPane, nodeId, paneState.id) },
+                                        onPlayFolder = { viewModel.playFolderAudio(paneState.id) },
+                                        showPathBar = preferences.showPathBar,
+                                        showPaneFooter = preferences.showPaneFooter,
+                                        onDismissPinnedInfo = { viewModel.clearPinnedInfo(paneState.id) },
+                                        isBookmarked = preferences.featureBookmarksEnabled && bookmarks.any { it.path == paneState.currentPath && it.backend == paneState.backend },
+                                        onToggleBookmark = if (preferences.featureBookmarksEnabled) ({ viewModel.togglePaneBookmark(paneState.id) }) else null,
+                                        onSelectTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.switchPaneTab(paneState.id, idx) }) else null,
+                                        onAddTab = if (preferences.featureFolderTabsEnabled) ({ viewModel.addPaneTab(paneState.id) }) else null,
+                                        onCloseTab = if (preferences.featureFolderTabsEnabled) ({ idx -> viewModel.closePaneTab(paneState.id, idx) }) else null,
+                                        inlineTelemetry = inlineTelemetry,
+                                        showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
+                                        onToggleInlineInfo = { key, node, isDrive, total, free ->
+                                            viewModel.toggleInlineInfo(paneState.id, key, node, isDrive, total, free)
+                                        },
+                                        onCopyTelemetryText = copyTelemetryText,
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
+                                    )
+                                }
                             }
                             LayoutMode.SPLIT_VERTICAL -> {
                                 Row(modifier = Modifier.fillMaxSize()) {
@@ -1154,6 +1384,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         isCompactSideBySide = isCompactSideBySide,
                                         onActivate = { viewModel.setActivePane(PaneId.LEFT) },
                                         onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                        onSwipeBackFolder = { viewModel.navigateBackFolder(PaneId.LEFT) },
                                         onBreadcrumbClick = { path, uri ->
                                             val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
                                             viewModel.loadDirectory(
@@ -1240,6 +1471,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         isCompactSideBySide = isCompactSideBySide,
                                         onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
                                         onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                        onSwipeBackFolder = { viewModel.navigateBackFolder(PaneId.RIGHT) },
                                         onBreadcrumbClick = { path, uri ->
                                             val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
                                             viewModel.loadDirectory(
@@ -1296,6 +1528,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         isCompactSideBySide = false,
                                         onActivate = { viewModel.setActivePane(PaneId.LEFT) },
                                         onNavigateUp = { viewModel.navigateUp(PaneId.LEFT) },
+                                        onSwipeBackFolder = { viewModel.navigateBackFolder(PaneId.LEFT) },
                                         onBreadcrumbClick = { path, uri ->
                                             val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
                                             viewModel.loadDirectory(
@@ -1381,6 +1614,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         isCompactSideBySide = false,
                                         onActivate = { viewModel.setActivePane(PaneId.RIGHT) },
                                         onNavigateUp = { viewModel.navigateUp(PaneId.RIGHT) },
+                                        onSwipeBackFolder = { viewModel.navigateBackFolder(PaneId.RIGHT) },
                                         onBreadcrumbClick = { path, uri ->
                                             val segLabel = path.removeSuffix("!/").substringAfterLast('/').ifBlank { "/" }
                                             viewModel.loadDirectory(
@@ -1508,6 +1742,17 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
             // Adaptive Transfer Action Bar (optional minimalist mode hides this in favor of touch-and-hold gestures)
             AnimatedVisibility(visible = !preferences.hideBottomActionBar) {
+                val singleSelectedNode = if (activePane.selectedIds.size == 1) {
+                    viewModel.selectedNodes(activePaneId).firstOrNull()
+                } else {
+                    null
+                }
+                val canViewEditAsText = singleSelectedNode != null &&
+                    !singleSelectedNode.isDirectory &&
+                    com.example.data.FileClassifier.isExtensionlessOrUnpopularExtension(
+                        singleSelectedNode.name,
+                        singleSelectedNode.extension
+                    )
                 TransferActionBar(
                     activePaneId = activePaneId,
                     selectedCount = activePane.selectedIds.size,
@@ -1541,6 +1786,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
                     onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
                     onOpenHexEditor = { viewModel.selectedNodes(activePaneId).firstOrNull()?.let(viewModel::openHexEditor) },
+                    showViewEditAsText = canViewEditAsText,
+                    onViewEditAsText = {
+                        singleSelectedNode?.let { viewModel.openNodeAs(activePaneId, it, OpenAsMode.TEXT_CODE) }
+                    },
                     onClearSelection = { viewModel.clearSelection(activePaneId) }
                 )
             }
@@ -1798,6 +2047,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onToggleFavorite = viewModel::toggleFavorite,
                 onAddNodesToPlaylist = viewModel::addNodesToPlaylist,
                 onCreateVideoPlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.VIDEO, nodes) },
+                onDeletePlaylist = viewModel::deletePlaylist,
                 onClose = viewModel::closeVideoLibrary
             )
         }

@@ -2,8 +2,13 @@ package com.example
 
 import android.graphics.Rect
 import androidx.compose.ui.unit.dp
+import com.example.data.LayoutMode
+import com.example.ui.components.FoldPosture
 import com.example.ui.components.HingeKind
+import com.example.ui.components.adaptiveGridMinCellSizeDp
 import com.example.ui.components.computeFoldPosture
+import com.example.ui.components.computeSwipeBackThresholdPx
+import com.example.ui.components.resolveEffectiveLayoutMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,5 +164,87 @@ class FoldablePostureTest {
         )
         assertEquals(0.32f, posture.hingeFraction, 0.001f)
         assertEquals(48.dp, posture.hingeGapDp)
+    }
+
+    @Test
+    fun smallWidthAndCompactHeightFlagsReflectNarrowAndShortScreens() {
+        val tiny = computeFoldPosture(
+            windowWidthPx = 640,
+            windowHeightPx = 1066,
+            density = 2.0f,
+            foldingBounds = null,
+            orientationIsVertical = true,
+            isHalfOpened = false,
+            isSeparating = false,
+            isOccluding = false
+        )
+        assertTrue(tiny.isSmallWidth)
+        assertTrue(tiny.isUltraNarrowWidth)
+        assertTrue(tiny.isCompactHeight)
+
+        val compactPhone = computeFoldPosture(
+            windowWidthPx = 720,
+            windowHeightPx = 1280,
+            density = 2.0f,
+            foldingBounds = null,
+            orientationIsVertical = true,
+            isHalfOpened = false,
+            isSeparating = false,
+            isOccluding = false
+        )
+        assertTrue(compactPhone.isSmallWidth)
+        assertFalse(compactPhone.isUltraNarrowWidth)
+        assertFalse(compactPhone.isCompactHeight)
+    }
+
+    @Test
+    fun ultraNarrowVerticalSplitCollapsesToSinglePaneWhilePreservingHorizontalSplit() {
+        val posture = FoldPosture(widthDp = 320f, heightDp = 640f)
+        assertEquals(
+            LayoutMode.SINGLE_EXPANDED,
+            resolveEffectiveLayoutMode(
+                preferred = LayoutMode.SPLIT_VERTICAL,
+                dualPaneEnabled = true,
+                autoFoldAdapt = false,
+                posture = posture,
+                workspaceWidthDp = 320f
+            )
+        )
+        assertEquals(
+            LayoutMode.SPLIT_HORIZONTAL,
+            resolveEffectiveLayoutMode(
+                preferred = LayoutMode.SPLIT_HORIZONTAL,
+                dualPaneEnabled = true,
+                autoFoldAdapt = false,
+                posture = posture,
+                workspaceWidthDp = 320f
+            )
+        )
+        assertEquals(
+            LayoutMode.SPLIT_VERTICAL,
+            resolveEffectiveLayoutMode(
+                preferred = LayoutMode.SPLIT_VERTICAL,
+                dualPaneEnabled = true,
+                autoFoldAdapt = false,
+                posture = FoldPosture.FLAT,
+                workspaceWidthDp = 411f
+            )
+        )
+    }
+
+    @Test
+    fun adaptiveGridMinCellSizeScalesForNarrowAndWidePanes() {
+        assertEquals(64, adaptiveGridMinCellSizeDp(160f))
+        assertEquals(74, adaptiveGridMinCellSizeDp(260f))
+        assertEquals(88, adaptiveGridMinCellSizeDp(360f))
+        assertEquals(108, adaptiveGridMinCellSizeDp(600f))
+    }
+
+    @Test
+    fun swipeBackThresholdScalesProportionallyAndClampsSafely() {
+        val density = 2.0f
+        assertEquals(44f * density, computeSwipeBackThresholdPx(containerWidthPx = 280f, density = density), 0.1f)
+        assertEquals(600f * 0.24f, computeSwipeBackThresholdPx(containerWidthPx = 600f, density = density), 0.1f)
+        assertEquals(74f * density, computeSwipeBackThresholdPx(containerWidthPx = 1200f, density = density), 0.1f)
     }
 }

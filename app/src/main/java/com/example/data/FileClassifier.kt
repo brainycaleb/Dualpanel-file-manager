@@ -176,4 +176,28 @@ object FileClassifier {
         if (bytesPerSec <= 0L) return "—"
         return "${formatBytes(bytesPerSec)}/s"
     }
+
+    private val popularStandardExts = imageExts + videoExts + audioExts +
+        pureArchiveExts + apkBundleExts +
+        setOf(
+            "pdf", "txt", "md", "markdown", "json", "xml", "html", "htm",
+            "csv", "log", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf"
+        )
+
+    /**
+     * Returns true when a file has no extension (including single-dot hidden configs like .bashrc)
+     * or uses an uncommon/unpopular extension outside standard media, archive, office, and plain text types.
+     */
+    fun isExtensionlessOrUnpopularExtension(
+        fileName: String,
+        extension: String = fileName.substringAfterLast('.', "")
+    ): Boolean {
+        val cleanName = fileName.trim()
+        if (cleanName.isBlank()) return false
+        val isSingleDotHidden = cleanName.startsWith('.') && cleanName.indexOf('.', 1) == -1
+        if (isSingleDotHidden) return true
+        val ext = extension.trim().lowercase(Locale.ROOT)
+        if (ext.isBlank()) return true
+        return ext !in popularStandardExts
+    }
 }

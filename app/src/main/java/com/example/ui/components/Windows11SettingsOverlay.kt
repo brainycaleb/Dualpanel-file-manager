@@ -270,14 +270,15 @@ fun Windows11SettingsOverlay(
                     }
                 }
             } else {
+                val isNarrowSettings = maxWidth < 360.dp
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = if (isNarrowSettings) 8.dp else 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowSettings) 6.dp else 8.dp)
                     ) {
                         Win11SettingsCategory.entries.forEach { item ->
                             FilterChip(
@@ -296,8 +297,8 @@ fun Windows11SettingsOverlay(
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = if (isNarrowSettings) 10.dp else 16.dp, vertical = if (isNarrowSettings) 10.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isNarrowSettings) 10.dp else 12.dp)
                     ) {
                         SettingsDetailContent(
                             category = category,

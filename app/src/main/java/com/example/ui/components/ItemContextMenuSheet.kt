@@ -304,6 +304,15 @@ fun ItemContextMenuSheet(
                     )
 
                     if (!node.isDirectory) {
+                        if (FileClassifier.isExtensionlessOrUnpopularExtension(node.name, node.extension)) {
+                            CompactMenuRow(
+                                icon = Icons.Rounded.Edit,
+                                label = "View or Edit as Text",
+                                tint = MaterialTheme.colorScheme.primary,
+                                onClick = { onDismiss(); onViewAs(OpenAsMode.TEXT_CODE) },
+                                tag = "ctx_view_edit_text_btn"
+                            )
+                        }
                         CompactMenuRow(
                             icon = Icons.Rounded.Visibility,
                             label = "View As",

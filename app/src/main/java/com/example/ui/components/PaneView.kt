@@ -16,11 +16,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -62,6 +67,8 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,19 +93,25 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import kotlin.math.abs
 import com.example.R
 import com.example.data.BackendType
 import com.example.data.FileCategory
@@ -121,6 +134,7 @@ fun PaneView(
     isCompactSideBySide: Boolean,
     onActivate: () -> Unit,
     onNavigateUp: () -> Unit,
+    onSwipeBackFolder: () -> Unit = onNavigateUp,
     onBreadcrumbClick: (String, android.net.Uri?) -> Unit,
     onOpenStorageSheet: () -> Unit,
     onOpenSortSheet: () -> Unit,
@@ -205,13 +219,26 @@ fun PaneView(
         color = paneSurfaceColor,
         tonalElevation = if (isActive && !style.isGlassEnabled) 2.dp else 0.dp
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val paneWidthDp = maxWidth
+            val paneHeightDp = maxHeight
+            val isNarrowPane = paneWidthDp < 340.dp || isCompactSideBySide
+            val isUltraNarrowPane = paneWidthDp < 205.dp
+            val isShortPane = paneHeightDp < 360.dp
+            var showPaneOverflowMenu by remember { mutableStateOf(false) }
+
+            Column(modifier = Modifier.fillMaxSize()) {
             // Pane Header Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
-                    .padding(start = 8.dp, end = 2.dp, top = 1.dp, bottom = 1.dp),
+                    .padding(
+                        start = if (isUltraNarrowPane) 6.dp else 8.dp,
+                        end = 2.dp,
+                        top = 1.dp,
+                        bottom = 1.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -226,16 +253,21 @@ fun PaneView(
                             }
                         )
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(if (isUltraNarrowPane) 4.dp else 6.dp))
                 Text(
-                    text = paneLabel,
+                    text = if (isUltraNarrowPane) {
+                        if (state.id == PaneId.LEFT) "A" else "B"
+                    } else {
+                        paneLabel
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = when {
                         isActive && state.backend == BackendType.ROOT -> ext.onRootContainer
                         isActive -> MaterialTheme.colorScheme.onPrimaryContainer
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (state.backend == BackendType.ROOT) {
                     Spacer(modifier = Modifier.width(4.dp))
@@ -261,20 +293,20 @@ fun PaneView(
                     }
                     Spacer(modifier = Modifier.width(2.dp))
                 }
-                if (state.viewMode == PaneViewMode.TREE) {
-                    IconButton(
-                        onClick = onCollapseAll,
-                        modifier = Modifier.testTag("${tagPrefix}_collapse_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.UnfoldLess,
-                            contentDescription = "Collapse all folders",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+                if (!isNarrowPane) {
+                    if (state.viewMode == PaneViewMode.TREE) {
+                        IconButton(
+                            onClick = onCollapseAll,
+                            modifier = Modifier.testTag("${tagPrefix}_collapse_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UnfoldLess,
+                                contentDescription = "Collapse all folders",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                }
-                if (!isCompactSideBySide) {
                     IconButton(
                         onClick = onPlayFolder,
                         modifier = Modifier.testTag("${tagPrefix}_play_folder_btn")
@@ -323,17 +355,119 @@ fun PaneView(
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                }
-                IconButton(
-                    onClick = onOpenSortSheet,
-                    modifier = Modifier.testTag("${tagPrefix}_sort_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Sort,
-                        contentDescription = "View and sort options",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    IconButton(
+                        onClick = onOpenSortSheet,
+                        modifier = Modifier.testTag("${tagPrefix}_sort_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = "View and sort options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    if (!isUltraNarrowPane) {
+                        IconButton(
+                            onClick = onOpenStorageSheet,
+                            modifier = Modifier.testTag("${tagPrefix}_storage_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = stringResource(R.string.cd_storage_drawer),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleSearch,
+                        modifier = Modifier.testTag("${tagPrefix}_search_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    if (!isUltraNarrowPane) {
+                        IconButton(
+                            onClick = onOpenSortSheet,
+                            modifier = Modifier.testTag("${tagPrefix}_sort_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "View and sort options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showPaneOverflowMenu = true },
+                            modifier = Modifier.testTag("${tagPrefix}_more_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Pane actions",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showPaneOverflowMenu,
+                            onDismissRequest = { showPaneOverflowMenu = false }
+                        ) {
+                            if (isUltraNarrowPane) {
+                                DropdownMenuItem(
+                                    text = { Text("Storage & Drives") },
+                                    leadingIcon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
+                                    onClick = { showPaneOverflowMenu = false; onOpenStorageSheet() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sort & View Options") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null) },
+                                    onClick = { showPaneOverflowMenu = false; onOpenSortSheet() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when (state.viewMode) {
+                                            PaneViewMode.TREE -> "Switch to List / Grid"
+                                            PaneViewMode.LIST -> "Switch to Grid"
+                                            PaneViewMode.GRID -> "Switch to Tree"
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = when (state.viewMode) {
+                                            PaneViewMode.TREE -> Icons.Rounded.AccountTree
+                                            PaneViewMode.GRID -> Icons.Rounded.GridView
+                                            PaneViewMode.LIST -> Icons.AutoMirrored.Rounded.Sort
+                                        },
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = { showPaneOverflowMenu = false; onToggleGridView() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Play Folder Audio") },
+                                leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                                onClick = { showPaneOverflowMenu = false; onPlayFolder() }
+                            )
+                            if (state.viewMode == PaneViewMode.TREE) {
+                                DropdownMenuItem(
+                                    text = { Text("Collapse All Folders") },
+                                    leadingIcon = { Icon(Icons.Rounded.UnfoldLess, contentDescription = null) },
+                                    onClick = { showPaneOverflowMenu = false; onCollapseAll() }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -582,7 +716,7 @@ fun PaneView(
                         }
                     }
 
-                    if (isCompactSideBySide) {
+                    if (isCompactSideBySide && !isUltraNarrowPane) {
                         IconButton(
                             onClick = onOpenStorageSheet,
                             modifier = Modifier.testTag("${tagPrefix}_storage_compact_btn")
@@ -712,10 +846,64 @@ fun PaneView(
             }
 
             // Main Folder Body: Hierarchical Tree View / Flat List / Grid View
+            val bodyDensity = LocalDensity.current
+            val paneWidthPx = with(bodyDensity) { paneWidthDp.toPx() }
+            val swipeThresholdPx = computeSwipeBackThresholdPx(paneWidthPx, bodyDensity.density)
+            val canSwipeBack = state.historyBackStack.isNotEmpty() ||
+                state.canNavigateUp ||
+                (state.viewMode == PaneViewMode.TREE && state.expandedKeys.isNotEmpty())
+            val swipeBackLabel = state.historyBackStack.lastOrNull()?.label?.ifBlank { null } ?: "Previous"
+            var swipeBackDx by remember(state.id) { mutableFloatStateOf(0f) }
+            val latestOnSwipeBack by rememberUpdatedState(onSwipeBackFolder)
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput(state.id, canSwipeBack, swipeThresholdPx) {
+                        if (!canSwipeBack) return@pointerInput
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val pointerId = down.id
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var horizontalLocked = false
+                            var aborted = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!change.pressed) break
+                                    val delta = change.positionChange()
+                                    totalDx += delta.x
+                                    totalDy += delta.y
+                                    if (!horizontalLocked) {
+                                        if (abs(totalDy) > touchSlop && abs(totalDy) >= abs(totalDx)) {
+                                            aborted = true
+                                            break
+                                        }
+                                        if (totalDx < -touchSlop && abs(totalDx) > abs(totalDy) * 1.35f) {
+                                            horizontalLocked = true
+                                        } else if (totalDx > touchSlop * 1.5f) {
+                                            aborted = true
+                                            break
+                                        }
+                                    }
+                                    if (horizontalLocked) {
+                                        change.consume()
+                                        swipeBackDx = (-totalDx).coerceIn(0f, swipeThresholdPx * 1.35f)
+                                    }
+                                }
+                            } finally {
+                                val triggered = horizontalLocked && !aborted && swipeBackDx >= swipeThresholdPx
+                                swipeBackDx = 0f
+                                if (triggered) {
+                                    latestOnSwipeBack()
+                                }
+                            }
+                        }
+                    }
             ) {
                 when (state.viewMode) {
                     PaneViewMode.TREE -> {
@@ -746,7 +934,8 @@ fun PaneView(
                                     isActivePane = isActive,
                                     isLastFocusedNode = !row.isDriveRoot && row.node.id == state.lastFocusedNodeId,
                                     selectionMode = state.selectedIds.isNotEmpty(),
-                                    isCompact = isCompactSideBySide,
+                                    isCompact = isNarrowPane,
+                                    isUltraNarrow = isUltraNarrowPane,
                                     showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
                                     isInfoExpanded = isInfoExpanded,
                                     telemetry = inlineTelemetry[infoKey],
@@ -776,13 +965,13 @@ fun PaneView(
                         if (state.isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(26.dp).align(Alignment.Center))
                         } else if (state.files.isEmpty()) {
-                            EmptyPaneState(isCompactSideBySide, modifier = Modifier.align(Alignment.Center))
+                            EmptyPaneState(isNarrowPane || isShortPane, modifier = Modifier.align(Alignment.Center))
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = if (isCompactSideBySide) 72.dp else 108.dp),
-                                contentPadding = PaddingValues(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                columns = GridCells.Adaptive(minSize = adaptiveGridMinCellSizeDp(paneWidthDp.value).dp),
+                                contentPadding = PaddingValues(if (isUltraNarrowPane) 4.dp else 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isUltraNarrowPane) 4.dp else 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (isUltraNarrowPane) 4.dp else 5.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(
@@ -827,7 +1016,7 @@ fun PaneView(
                                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                             )
                         } else if (state.files.isEmpty()) {
-                            EmptyPaneState(isCompactSideBySide, modifier = Modifier.align(Alignment.Center))
+                            EmptyPaneState(isNarrowPane || isShortPane, modifier = Modifier.align(Alignment.Center))
                         } else {
                             LazyColumn(
                                 contentPadding = PaddingValues(vertical = 2.dp),
@@ -845,7 +1034,8 @@ fun PaneView(
                                         isSelected = node.id in state.selectedIds,
                                         isFocused = node.id == state.lastFocusedNodeId,
                                         selectionMode = state.selectedIds.isNotEmpty(),
-                                        isCompact = isCompactSideBySide,
+                                        isCompact = isNarrowPane,
+                                        isUltraNarrow = isUltraNarrowPane,
                                         showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
                                         isInfoExpanded = isInfoExpanded,
                                         telemetry = inlineTelemetry[infoKey],
@@ -866,10 +1056,47 @@ fun PaneView(
                         }
                     }
                 }
+
+                if (swipeBackDx > 6f) {
+                    val ready = swipeBackDx >= swipeThresholdPx
+                    val progress = (swipeBackDx / swipeThresholdPx).coerceIn(0f, 1f)
+                    Surface(
+                        color = if (ready) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (ready) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .graphicsLayer { alpha = (0.35f + progress * 0.65f).coerceIn(0f, 1f) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Revert to $swipeBackLabel",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = swipeBackLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             // Compact Pane Footer Status Strip
-            if (showPaneFooter) {
+            if (showPaneFooter && !isShortPane) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     modifier = Modifier
@@ -898,6 +1125,7 @@ fun PaneView(
                 }
             }
         }
+        }
     }
 }
 
@@ -919,6 +1147,7 @@ private fun VaultTreeRow(
     isLastFocusedNode: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
+    isUltraNarrow: Boolean = false,
     showInfoToggle: Boolean,
     isInfoExpanded: Boolean,
     telemetry: InlineTelemetry?,
@@ -939,7 +1168,11 @@ private fun VaultTreeRow(
     val rowCorner = RoundedCornerShape(if (row.isDriveRoot) 10.dp else 8.dp)
     val wfAccent = ext.workingFolderHighlight
     val guideColor = if (isFocusedDir && isActivePane) wfAccent.copy(alpha = 0.80f) else ext.treeLineColor.copy(alpha = if (isFocusedDir) 0.72f else 0.42f)
-    val indentWidthDp = if (isCompact) 14.dp else 18.dp
+    val indentWidthDp = when {
+        isUltraNarrow -> 10.dp
+        isCompact -> 14.dp
+        else -> 18.dp
+    }
     val folderTint = ext.folderColor
     val infoAccent = when {
         row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
@@ -1179,7 +1412,7 @@ private fun VaultTreeRow(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(if (isUltraNarrow) 4.dp else 8.dp))
 
             // Node Name + Optional Drive Capacity Bar / Inline Error
             Column(modifier = Modifier.weight(1f)) {
@@ -1398,6 +1631,7 @@ private fun FileListRow(
     isFocused: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
+    isUltraNarrow: Boolean = false,
     showInfoToggle: Boolean,
     isInfoExpanded: Boolean,
     telemetry: InlineTelemetry?,
@@ -1421,7 +1655,7 @@ private fun FileListRow(
         isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.surface
     }
-    val thumbSize = ((if (isCompact) 30f else 36f) * listScale).coerceIn(24f, 54f).toInt()
+    val thumbSize = ((when { isUltraNarrow -> 26f; isCompact -> 30f; else -> 36f }) * listScale).coerceIn(24f, 54f).toInt()
     val titleStyle = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1450,8 +1684,8 @@ private fun FileListRow(
                     }
                 )
                 .padding(
-                    start = if (showInfoToggle) 0.dp else if (isCompact) 6.dp else 10.dp,
-                    end = if (isCompact) 6.dp else 10.dp,
+                    start = if (showInfoToggle) 0.dp else if (isCompact) 4.dp else 10.dp,
+                    end = if (isUltraNarrow) 4.dp else if (isCompact) 6.dp else 10.dp,
                     top = (6f * listScale).dp,
                     bottom = (6f * listScale).dp
                 )
@@ -1479,7 +1713,7 @@ private fun FileListRow(
                 )
             }
             FileThumbnail(node = node, sizeDp = thumbSize)
-            Spacer(modifier = Modifier.width(if (isCompact) 7.dp else 10.dp))
+            Spacer(modifier = Modifier.width(if (isUltraNarrow) 5.dp else if (isCompact) 7.dp else 10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name,
@@ -1606,58 +1840,77 @@ private fun FileGridCard(
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.1f)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surface),
-            contentAlignment = Alignment.Center
-        ) {
-            FileThumbnail(node = node, sizeDp = 64, fillBox = true)
-            if (isSelected || isHovered) {
-                IconButton(
-                    onClick = onToggleSelect,
-                    modifier = Modifier.align(Alignment.TopEnd)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val narrowCard = maxWidth < 96.dp
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = "Selected",
-                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    FileThumbnail(node = node, sizeDp = 64, fillBox = true)
+                    if (showInfoToggle && narrowCard) {
+                        InlineInfoTogglePoint(
+                            expanded = isInfoExpanded,
+                            isLoading = telemetry?.isLoading == true,
+                            accentColor = infoAccent,
+                            itemName = node.name,
+                            onClick = onToggleInfo,
+                            tag = "info_toggle_grid_${node.name}",
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                    }
+                    if (isSelected || isHovered) {
+                        IconButton(
+                            onClick = onToggleSelect,
+                            modifier = Modifier.align(Alignment.TopEnd)
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = "Selected",
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
-            }
-        }
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showInfoToggle) {
-                InlineInfoTogglePoint(
-                    expanded = isInfoExpanded,
-                    isLoading = telemetry?.isLoading == true,
-                    accentColor = infoAccent,
-                    itemName = node.name,
-                    onClick = onToggleInfo,
-                    tag = "info_toggle_grid_${node.name}"
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = node.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (node.isDirectory) "DIR" else FileClassifier.formatBytes(node.sizeBytes),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showInfoToggle && !narrowCard) {
+                        InlineInfoTogglePoint(
+                            expanded = isInfoExpanded,
+                            isLoading = telemetry?.isLoading == true,
+                            accentColor = infoAccent,
+                            itemName = node.name,
+                            onClick = onToggleInfo,
+                            tag = "info_toggle_grid_${node.name}"
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = node.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (node.isDirectory) "DIR" else FileClassifier.formatBytes(node.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -1696,6 +1949,7 @@ fun FileThumbnail(
     val isVisualMedia = node.category == FileCategory.IMAGE || node.category == FileCategory.VIDEO
     if (isVisualMedia && node.backend != BackendType.ROOT && !node.isVirtualArchiveEntry) {
         val context = LocalContext.current
+        val targetPx = with(LocalDensity.current) { sizeDp.dp.roundToPx().coerceIn(32, 240) }
         val modelData: Any = when {
             node.backend == BackendType.SAF && node.uri != null -> node.uri
             else -> File(node.path)
@@ -1707,12 +1961,14 @@ fun FileThumbnail(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(modelData)
+                    .size(targetPx)
+                    .allowRgb565(true)
                     .apply {
                         if (node.category == FileCategory.VIDEO) {
                             videoFrameMillis(500)
                         }
                     }
-                    .crossfade(true)
+                    .crossfade(false)
                     .build(),
                 contentDescription = node.name,
                 contentScale = ContentScale.Crop,

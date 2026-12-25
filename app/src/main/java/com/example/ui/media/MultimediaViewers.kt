@@ -122,6 +122,9 @@ import com.example.data.BackendType
 import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalPaneVaultColors
+import com.example.ui.theme.LocalPaneVaultStyle
+import com.example.ui.theme.contrastingInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -517,6 +520,7 @@ fun VideoPlayerViewer(
         }
 
         // Custom Transport Controls
+        val videoAccent = LocalPaneVaultColors.current.videoControlsAccent
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -530,8 +534,8 @@ fun VideoPlayerViewer(
                     exoPlayer?.seekTo((fraction * safeDuration).toLong())
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary
+                    thumbColor = videoAccent,
+                    activeTrackColor = videoAccent
                 )
             )
             Row(
@@ -571,7 +575,7 @@ fun VideoPlayerViewer(
                 }
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary
+                    color = videoAccent
                 ) {
                     IconButton(
                         onClick = {
@@ -583,7 +587,7 @@ fun VideoPlayerViewer(
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = contrastingInk(videoAccent),
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -668,6 +672,7 @@ fun AudioPlayerViewer(
         }
     }
 
+    val audioAccent = LocalPaneVaultColors.current.musicPlayerAccent
     val pulseTransition = rememberInfiniteTransition(label = "eqPulse")
     val barA by pulseTransition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse), label = "a")
     val barB by pulseTransition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(560, easing = LinearEasing), RepeatMode.Reverse), label = "b")
@@ -697,7 +702,7 @@ fun AudioPlayerViewer(
             Text(
                 text = "AUDIO DECK • ${trackIndex + 1}/${items.size}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF60A5FA)
+                color = audioAccent
             )
             IconButton(onClick = { onShare(current) }) {
                 Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
@@ -710,7 +715,7 @@ fun AudioPlayerViewer(
             modifier = Modifier
                 .fillMaxWidth(0.76f)
                 .aspectRatio(1f),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape((LocalPaneVaultStyle.current.cornerRadius * 1.6f).coerceIn(14.dp, 28.dp)),
             shadowElevation = 18.dp,
             color = Color(0xFF111827)
         ) {
@@ -738,7 +743,7 @@ fun AudioPlayerViewer(
                         .width(5.dp)
                         .height((28f * activeH).dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFF60A5FA))
+                        .background(audioAccent)
                 )
             }
         }
@@ -766,8 +771,8 @@ fun AudioPlayerViewer(
             value = (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f),
             onValueChange = { exoPlayer?.seekTo((it * safeDur).toLong()) },
             colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF60A5FA),
-                activeTrackColor = Color(0xFF60A5FA)
+                thumbColor = audioAccent,
+                activeTrackColor = audioAccent
             )
         )
         Row(
@@ -792,7 +797,7 @@ fun AudioPlayerViewer(
                 Icon(
                     if (loopEnabled) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = stringResource(R.string.cd_loop),
-                    tint = if (loopEnabled) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.7f)
+                    tint = if (loopEnabled) audioAccent else Color.White.copy(alpha = 0.7f)
                 )
             }
             IconButton(
@@ -801,7 +806,7 @@ fun AudioPlayerViewer(
             ) {
                 Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.cd_previous), tint = Color.White, modifier = Modifier.size(32.dp))
             }
-            Surface(shape = CircleShape, color = Color(0xFF3B82F6)) {
+            Surface(shape = CircleShape, color = audioAccent) {
                 IconButton(
                     onClick = {
                         if (exoPlayer == null) return@IconButton
@@ -812,7 +817,7 @@ fun AudioPlayerViewer(
                     Icon(
                         if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = Color.White,
+                        tint = contrastingInk(audioAccent),
                         modifier = Modifier.size(34.dp)
                     )
                 }
@@ -860,6 +865,10 @@ fun PdfDocumentViewer(
     val offsetYAnim = remember(pageIndex) { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
+    DisposableEffect(node.id) {
+        onDispose { pageBitmap = null }
+    }
+
     LaunchedEffect(node.id) {
         onMaterialize(node, { localFile = it }, { errorMsg = it })
     }
@@ -875,9 +884,13 @@ fun PdfDocumentViewer(
                         if (renderer.pageCount > 0) {
                             val clamped = pageIndex.coerceIn(0, renderer.pageCount - 1)
                             renderer.openPage(clamped).use { page ->
+                                val maxEdge = 1440f
+                                val rawW = (page.width * 2f).coerceAtLeast(1f)
+                                val rawH = (page.height * 2f).coerceAtLeast(1f)
+                                val scale = (maxEdge / maxOf(rawW, rawH)).coerceAtMost(1f)
                                 val bmp = Bitmap.createBitmap(
-                                    (page.width * 2).coerceAtMost(2000),
-                                    (page.height * 2).coerceAtMost(2800),
+                                    (rawW * scale).toInt().coerceAtLeast(1),
+                                    (rawH * scale).toInt().coerceAtLeast(1),
                                     Bitmap.Config.ARGB_8888
                                 )
                                 bmp.eraseColor(android.graphics.Color.WHITE)

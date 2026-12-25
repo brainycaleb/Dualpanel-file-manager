@@ -683,6 +683,24 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         return node.category == FileCategory.ARCHIVE || FileClassifier.isPureArchiveFileName(node.name)
     }
 
+    private fun appendTreeHistoryIfChanged(state: PaneState, nextPath: String, nextFocusedKey: String?): List<HistoryEntry> {
+        if (state.currentPath.isBlank()) return state.historyBackStack
+        if (state.currentPath == nextPath && state.focusedDirKey == nextFocusedKey) return state.historyBackStack
+        val last = state.historyBackStack.lastOrNull()
+        if (last != null && last.path == state.currentPath && last.focusedDirKey == state.focusedDirKey) {
+            return state.historyBackStack
+        }
+        return (state.historyBackStack + HistoryEntry(
+            path = state.currentPath,
+            uri = state.currentUri,
+            label = state.currentLabel,
+            backend = state.backend,
+            safTreeUri = state.safTreeUri,
+            focusedDirKey = state.focusedDirKey,
+            expandedKeys = state.expandedKeys
+        )).takeLast(30)
+    }
+
     /**
      * Expands or collapses a drive, folder, or archive container inline inside the tree view,
      * and sets that folder as the pane's active target path for Copy/Move/New operations.
@@ -700,6 +718,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val targetSafTree = if (node.backend == BackendType.SAF) row.safTreeUri ?: node.uri else null
             flow.update { state ->
                 val nextExpanded = if (isCurrentlyExpanded) state.expandedKeys - row.key else state.expandedKeys + row.key
+                val nextHistory = if (!isCurrentlyExpanded) {
+                    appendTreeHistoryIfChanged(state, node.path, row.key)
+                } else {
+                    state.historyBackStack
+                }
                 state.copy(
                     expandedKeys = nextExpanded,
                     focusedDirKey = row.key,
@@ -708,6 +731,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     currentLabel = node.name,
                     backend = node.backend,
                     safTreeUri = targetSafTree,
+                    historyBackStack = nextHistory,
                     breadcrumbs = buildBreadcrumbs(node.path, node.uri, node.name, node.backend)
                 )
             }
@@ -716,6 +740,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val targetSafTree = if (node.backend == BackendType.SAF) row.safTreeUri ?: node.uri else null
             flow.update { state ->
                 val nextExpanded = if (isCurrentlyExpanded) state.expandedKeys - row.key else state.expandedKeys + row.key
+                val nextHistory = if (!isCurrentlyExpanded) {
+                    appendTreeHistoryIfChanged(state, targetVirtualPath, row.key)
+                } else {
+                    state.historyBackStack
+                }
                 state.copy(
                     expandedKeys = nextExpanded,
                     focusedDirKey = row.key,
@@ -724,6 +753,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     currentLabel = node.name,
                     backend = node.backend,
                     safTreeUri = targetSafTree ?: state.safTreeUri,
+                    historyBackStack = nextHistory,
                     breadcrumbs = buildBreadcrumbs(targetVirtualPath, node.uri, node.name, node.backend)
                 )
             }
@@ -872,10 +902,28 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         flow.update { it.copy(loadingKeys = it.loadingKeys + archiveNode.id) }
         rebuildTree(paneId, locs)
 
-        viewModelScope.launch(Dispatchers.IO) {
-            populateArchiveTreeCache(paneId, archiveNode)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                populateArchiveTreeCache(paneId, archiveNode)
+            }
+            trimChildrenCache(paneId)
             flow.update { it.copy(loadingKeys = it.loadingKeys - archiveNode.id) }
             rebuildTree(paneId, currentLocations())
+        }
+    }
+
+    private fun trimChildrenCache(paneId: PaneId, maxEntries: Int = 64) {
+        val cache = childrenCache(paneId)
+        val errs = errorCache(paneId)
+        if (cache.size <= maxEntries) return
+        val expanded = paneFlow(paneId).value.expandedKeys
+        val removable = cache.keys.filter { it !in expanded }
+        var overflow = cache.size - maxEntries
+        for (key in removable) {
+            if (overflow <= 0) break
+            cache.remove(key)
+            errs.remove(key)
+            overflow--
         }
     }
 
@@ -908,6 +956,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     errs[node.id] = error.message ?: "Access denied"
                 }
             )
+            trimChildrenCache(paneId)
             flow.update { it.copy(loadingKeys = it.loadingKeys - node.id) }
             rebuildTree(paneId, currentLocations())
         }
@@ -1047,14 +1096,21 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val flow = paneFlow(paneId)
         val previous = flow.value
-        val newHistory = if (pushHistory && previous.currentPath.isNotBlank()) {
-            (previous.historyBackStack + HistoryEntry(
-                path = previous.currentPath,
-                uri = previous.currentUri,
-                label = previous.currentLabel,
-                backend = previous.backend,
-                safTreeUri = previous.safTreeUri
-            )).takeLast(30)
+        val newHistory = if (pushHistory && previous.currentPath.isNotBlank() && previous.currentPath != path) {
+            val last = previous.historyBackStack.lastOrNull()
+            if (last != null && last.path == previous.currentPath && last.backend == previous.backend) {
+                previous.historyBackStack
+            } else {
+                (previous.historyBackStack + HistoryEntry(
+                    path = previous.currentPath,
+                    uri = previous.currentUri,
+                    label = previous.currentLabel,
+                    backend = previous.backend,
+                    safTreeUri = previous.safTreeUri,
+                    focusedDirKey = previous.focusedDirKey,
+                    expandedKeys = if (previous.viewMode == PaneViewMode.TREE) previous.expandedKeys else null
+                )).takeLast(30)
+            }
         } else {
             previous.historyBackStack
         }
@@ -1256,21 +1312,107 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         loadDirectory(paneId, parent, null, parentLabel, state.backend, pushHistory = true)
     }
 
+    /**
+     * Reverts the active or swiped pane to the previously visited folder across TREE, LIST, and GRID views.
+     * Falls back to stepping up to the parent folder if history stack is empty.
+     */
+    fun navigateBackFolder(paneId: PaneId) {
+        val state = getPane(paneId)
+        _activePaneId.value = paneId
+        val prev = state.historyBackStack.lastOrNull()
+        if (prev != null) {
+            if (state.viewMode == PaneViewMode.TREE) {
+                val targetExpanded = prev.expandedKeys ?: state.expandedKeys
+                val locs = currentLocations()
+                paneFlow(paneId).update {
+                    it.copy(
+                        historyBackStack = it.historyBackStack.dropLast(1),
+                        expandedKeys = targetExpanded,
+                        focusedDirKey = prev.focusedDirKey,
+                        currentPath = prev.path,
+                        currentUri = prev.uri,
+                        currentLabel = prev.label,
+                        backend = prev.backend,
+                        safTreeUri = prev.safTreeUri,
+                        selectedIds = emptySet(),
+                        breadcrumbs = buildBreadcrumbs(prev.path, prev.uri, prev.label, prev.backend)
+                    )
+                }
+                rebuildTree(paneId, locs)
+                return
+            } else {
+                paneFlow(paneId).update { it.copy(historyBackStack = it.historyBackStack.dropLast(1)) }
+                loadDirectory(
+                    paneId = paneId,
+                    path = prev.path,
+                    uri = prev.uri,
+                    label = prev.label,
+                    backend = prev.backend,
+                    safTreeUri = prev.safTreeUri,
+                    pushHistory = false
+                )
+                return
+            }
+        }
+
+        // No history stack entries left: step cleanly to parent row/directory
+        if (state.viewMode == PaneViewMode.TREE) {
+            val focusedKey = state.focusedDirKey
+            val focusedRow = focusedKey?.let { fk -> state.treeRows.firstOrNull { it.key == fk } }
+            val parentRow = focusedRow?.parentKey?.let { pk -> state.treeRows.firstOrNull { it.key == pk } }
+            val locs = currentLocations()
+            if (parentRow != null) {
+                paneFlow(paneId).update {
+                    it.copy(
+                        expandedKeys = it.expandedKeys - focusedKey,
+                        focusedDirKey = parentRow.key,
+                        currentPath = parentRow.node.path,
+                        currentUri = parentRow.node.uri,
+                        currentLabel = parentRow.node.name,
+                        backend = parentRow.node.backend,
+                        safTreeUri = parentRow.safTreeUri ?: it.safTreeUri,
+                        selectedIds = emptySet(),
+                        breadcrumbs = buildBreadcrumbs(parentRow.node.path, parentRow.node.uri, parentRow.node.name, parentRow.node.backend)
+                    )
+                }
+                rebuildTree(paneId, locs)
+            } else if (state.expandedKeys.isNotEmpty()) {
+                val nextExpanded = if (focusedKey != null && focusedKey in state.expandedKeys) {
+                    state.expandedKeys - focusedKey
+                } else {
+                    emptySet()
+                }
+                paneFlow(paneId).update {
+                    it.copy(
+                        expandedKeys = nextExpanded,
+                        focusedDirKey = if (nextExpanded.isEmpty()) null else it.focusedDirKey,
+                        selectedIds = emptySet()
+                    )
+                }
+                rebuildTree(paneId, locs)
+            }
+            return
+        }
+        navigateUp(paneId)
+    }
+
     fun navigateToLocation(paneId: PaneId, location: StorageLocation) {
         _activePaneId.value = paneId
         val flow = paneFlow(paneId)
         if (flow.value.viewMode == PaneViewMode.TREE) {
             val driveNode = location.toDriveNode()
             val locs = currentLocations()
-            flow.update {
-                it.copy(
-                    expandedKeys = it.expandedKeys + driveNode.id,
+            flow.update { state ->
+                val nextHistory = appendTreeHistoryIfChanged(state, location.path, driveNode.id)
+                state.copy(
+                    expandedKeys = state.expandedKeys + driveNode.id,
                     focusedDirKey = driveNode.id,
                     currentPath = location.path,
                     currentUri = location.uri,
                     currentLabel = location.label,
                     backend = location.backend,
                     safTreeUri = if (location.backend == BackendType.SAF) location.uri else null,
+                    historyBackStack = nextHistory,
                     breadcrumbs = buildBreadcrumbs(location.path, location.uri, location.label, location.backend)
                 )
             }
@@ -4199,6 +4341,80 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 )
             }
+            trimInlineTelemetryCache()
+        }
+    }
+
+    private fun trimInlineTelemetryCache(maxEntries: Int = 120) {
+        val current = _inlineTelemetry.value
+        if (current.size <= maxEntries) return
+        val keepKeys = _leftPane.value.expandedInfoKeys +
+            _rightPane.value.expandedInfoKeys +
+            _expandedStorageLocationIds.value
+        val trimmed = LinkedHashMap<String, InlineTelemetry>(maxEntries)
+        current.forEach { (k, v) ->
+            if (k in keepKeys) trimmed[k] = v
+        }
+        val remainingSlots = (maxEntries - trimmed.size).coerceAtLeast(0)
+        if (remainingSlots > 0) {
+            current.entries
+                .asSequence()
+                .filter { it.key !in keepKeys }
+                .toList()
+                .takeLast(remainingSlots)
+                .forEach { trimmed[it.key] = it.value }
+        }
+        _inlineTelemetry.value = trimmed
+        inlineTelemetryStamps.keys.retainAll(trimmed.keys)
+    }
+
+    /**
+     * Releases transient background caches and closed overlay data under Android memory pressure
+     * while keeping active panes, expanded tree nodes, and any open text/hex editor tabs intact.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun trimMemory(level: Int) {
+        inlineTelemetryJobs.values.forEach { it.cancel() }
+        inlineTelemetryJobs.clear()
+
+        listOf(PaneId.LEFT, PaneId.RIGHT).forEach { paneId ->
+            val expanded = paneFlow(paneId).value.expandedKeys
+            val cache = childrenCache(paneId)
+            val errs = errorCache(paneId)
+            cache.keys.retainAll(expanded)
+            errs.keys.retainAll(expanded)
+            if (paneFlow(paneId).value.viewMode == PaneViewMode.TREE) {
+                flatRawCache(paneId).clear()
+            }
+        }
+
+        val activeTelemetryKeys = _leftPane.value.expandedInfoKeys +
+            _rightPane.value.expandedInfoKeys +
+            _expandedStorageLocationIds.value
+        _inlineTelemetry.update { map -> map.filterKeys { it in activeTelemetryKeys } }
+        inlineTelemetryStamps.keys.retainAll(activeTelemetryKeys)
+
+        if (!_showMusicLibrary.value && _nowPlaying.value == null) {
+            _musicTracks.value = emptyList()
+        }
+        if (!_showVideoLibrary.value) {
+            _videoItems.value = emptyList()
+        }
+        if (!_showAppManager.value) {
+            _installedApps.value = emptyList()
+        }
+        if (!_showDiskMap.value) {
+            _diskMapAnalysis.value = null
+        }
+        if (!_showAdvancedSearch.value) {
+            _advSearchResults.value = emptyList()
+        }
+        if (!_showDuplicateFinder.value) {
+            _dupReport.value = null
+            _dupSelectedPaths.value = emptySet()
+        }
+        if (!_showRecycleBin.value) {
+            _recycleBinItems.value = emptyList()
         }
     }
 

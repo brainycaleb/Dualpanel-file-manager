@@ -1,6 +1,10 @@
 package com.example.ui.theme
 
+import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -12,13 +16,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.theme.CustomThemeSpec
 import java.io.File
@@ -110,6 +120,49 @@ fun resolveWallpaperModel(imageRef: String): Any? {
     }
 }
 
+@Composable
+fun ThemedWallpaperBackdrop(
+    style: PaneVaultVisualStyle = LocalPaneVaultStyle.current,
+    extraScrimBoost: Float = 0f
+) {
+    if (style.backgroundMode != CustomThemeSpec.BG_MODE_IMAGE) return
+    val wallpaperModel = remember(style.backgroundImageRef) {
+        resolveWallpaperModel(style.backgroundImageRef)
+    } ?: return
+    val context = LocalContext.current
+    val request = remember(wallpaperModel) {
+        ImageRequest.Builder(context)
+            .data(wallpaperModel)
+            .size(1080, 1920)
+            .allowRgb565(true)
+            .crossfade(true)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && style.backgroundBlurDp > 0.5.dp) {
+                    Modifier.blur(style.backgroundBlurDp)
+                } else {
+                    Modifier
+                }
+            )
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                MaterialTheme.colorScheme.background.copy(
+                    alpha = (style.backgroundScrimAlpha + extraScrimBoost).coerceIn(0.08f, 0.92f)
+                )
+            )
+    )
+}
+
 private val DarkColorScheme = darkColorScheme(
     primary = CobaltPrimaryDark,
     onPrimary = OnCobaltDark,
@@ -170,7 +223,7 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = OutlineSubtleLight
 )
 
-private fun contrastingInk(bg: Color): Color =
+fun contrastingInk(bg: Color): Color =
     if (bg.luminance() > 0.45f) Color(0xFF0B1220) else Color(0xFFF8FAFC)
 
 private fun TextStyle.scaledBy(scale: Float): TextStyle {

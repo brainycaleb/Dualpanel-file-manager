@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,16 +18,20 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
@@ -49,6 +55,8 @@ import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -86,9 +95,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +108,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.ExperimentalFoundationApi
 import com.example.R
 import com.example.data.EditorTab
 import com.example.data.FileClassifier
@@ -165,6 +177,10 @@ fun TextCodeEditorViewer(
     val editorScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val rootFocusRequester = remember { FocusRequester() }
+    @OptIn(ExperimentalFoundationApi::class)
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var lastTextLayout by remember(currentTab.id) { mutableStateOf<TextLayoutResult?>(null) }
+    val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
     val mono = LocalPaneVaultStyle.current.monoFontFamily
     val darkSurface = isSystemInDarkTheme() ||
         MaterialTheme.colorScheme.background.red < 0.35f
@@ -253,12 +269,27 @@ fun TextCodeEditorViewer(
         runCatching { rootFocusRequester.requestFocus() }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
+    LaunchedEffect(fieldValue.selection, isEditing, imeBottomPx, lastTextLayout) {
+        if (!isEditing) return@LaunchedEffect
+        val layout = lastTextLayout ?: return@LaunchedEffect
+        val safeOffset = fieldValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
+        val rect = layout.getCursorRect(safeOffset)
+        val padded = Rect(
+            left = rect.left,
+            top = (rect.top - 24f).coerceAtLeast(0f),
+            right = rect.right + 16f,
+            bottom = rect.bottom + 56f
+        )
+        runCatching { bringIntoViewRequester.bringIntoView(padded) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -312,62 +343,106 @@ fun TextCodeEditorViewer(
             }
     ) {
         // Primary Toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onClose, modifier = Modifier.testTag("viewer_close_btn")) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (currentTab.isDirty) "${currentTab.node.name} •" else currentTab.node.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$languageLabel • ${lines.size} lines • ${(editorFontSizeSp / 13.5f * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (!currentTab.isReadOnly) {
-                IconButton(
-                    onClick = { performUndo() },
-                    enabled = undoStack.isNotEmpty(),
-                    modifier = Modifier.testTag("editor_undo_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompactToolbar = maxWidth < 380.dp
+            var showToolbarMenu by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = if (isCompactToolbar) 2.dp else 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose, modifier = Modifier.testTag("viewer_close_btn")) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
                 }
-                IconButton(
-                    onClick = { performRedo() },
-                    enabled = redoStack.isNotEmpty(),
-                    modifier = Modifier.testTag("editor_redo_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                }
-                IconButton(
-                    onClick = {
-                        onSave(currentTab.node, text)
-                    },
-                    enabled = currentTab.isDirty,
-                    modifier = Modifier.testTag("editor_save_btn")
-                ) {
-                    Icon(
-                        Icons.Rounded.Save,
-                        contentDescription = stringResource(R.string.cd_save),
-                        tint = if (currentTab.isDirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (currentTab.isDirty) "${currentTab.node.name} •" else currentTab.node.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$languageLabel • ${lines.size} lines • ${(editorFontSizeSp / 13.5f * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            IconButton(onClick = { onShare(currentTab.node) }) {
-                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share))
+                if (!currentTab.isReadOnly && !isCompactToolbar) {
+                    IconButton(
+                        onClick = { performUndo() },
+                        enabled = undoStack.isNotEmpty(),
+                        modifier = Modifier.testTag("editor_undo_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                    }
+                    IconButton(
+                        onClick = { performRedo() },
+                        enabled = redoStack.isNotEmpty(),
+                        modifier = Modifier.testTag("editor_redo_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
+                    }
+                }
+                if (!currentTab.isReadOnly) {
+                    IconButton(
+                        onClick = {
+                            onSave(currentTab.node, text)
+                        },
+                        enabled = currentTab.isDirty,
+                        modifier = Modifier.testTag("editor_save_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Save,
+                            contentDescription = stringResource(R.string.cd_save),
+                            tint = if (currentTab.isDirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+                if (isCompactToolbar) {
+                    Box {
+                        IconButton(onClick = { showToolbarMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Editor actions")
+                        }
+                        DropdownMenu(expanded = showToolbarMenu, onDismissRequest = { showToolbarMenu = false }) {
+                            if (!currentTab.isReadOnly) {
+                                DropdownMenuItem(
+                                    text = { Text("Undo") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
+                                    enabled = undoStack.isNotEmpty(),
+                                    onClick = {
+                                        showToolbarMenu = false
+                                        performUndo()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Redo") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null) },
+                                    enabled = redoStack.isNotEmpty(),
+                                    onClick = {
+                                        showToolbarMenu = false
+                                        performRedo()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_share)) },
+                                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                onClick = {
+                                    showToolbarMenu = false
+                                    onShare(currentTab.node)
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(onClick = { onShare(currentTab.node) }) {
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share))
+                    }
+                }
             }
         }
 
@@ -630,6 +705,7 @@ fun TextCodeEditorViewer(
                         }
                     }
 
+                    @OptIn(ExperimentalFoundationApi::class)
                     BasicTextField(
                         value = fieldValue,
                         onValueChange = { next ->
@@ -659,6 +735,7 @@ fun TextCodeEditorViewer(
                             }
                             fieldValue = next
                         },
+                        onTextLayout = { lastTextLayout = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = mono,
                             fontSize = editorFontSizeSp.sp,
@@ -668,6 +745,7 @@ fun TextCodeEditorViewer(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .then(if (currentTab.wordWrap) Modifier.weight(1f) else Modifier.widthIn(min = 900.dp))
+                            .bringIntoViewRequester(bringIntoViewRequester)
                             .testTag("editor_text_field")
                     )
                 }

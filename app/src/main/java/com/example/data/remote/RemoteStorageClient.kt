@@ -67,12 +67,24 @@ object RemoteStorageClient {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             destFile.parentFile?.mkdirs()
-            when (profile.protocol) {
-                RemoteProtocol.WEBDAV -> webDavDownload(profile, password, remotePath, destFile)
-                RemoteProtocol.FTP -> ftpDownload(profile, password, remotePath, destFile)
+            val staging = com.example.data.ops.FileEngineSafety.buildPartialStagingFile(destFile)
+            var promoted = false
+            try {
+                when (profile.protocol) {
+                    RemoteProtocol.WEBDAV -> webDavDownload(profile, password, remotePath, staging)
+                    RemoteProtocol.FTP -> ftpDownload(profile, password, remotePath, staging)
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!staging.renameTo(destFile)) {
+                    staging.copyTo(destFile, overwrite = true)
+                    staging.delete()
+                }
+                promoted = true
+                OperationLog.info("Remote", "Downloaded ${destFile.name} from ${profile.label}")
+                destFile
+            } finally {
+                if (!promoted && staging.exists()) runCatching { staging.delete() }
             }
-            OperationLog.info("Remote", "Downloaded ${destFile.name} from ${profile.label}")
-            destFile
         }.onFailure { err ->
             OperationLog.error("Remote", "Download failed: $remotePath", err)
         }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DataObject
@@ -50,6 +52,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.PaneId
 import com.example.ui.theme.LocalPaneVaultStyle
+
+private val LocalCompactToolBar = compositionLocalOf { false }
 
 @Composable
 fun TransferActionBar(
@@ -86,6 +92,8 @@ fun TransferActionBar(
     onOpenAdvancedSearch: () -> Unit = {},
     onOpenDuplicateFinder: () -> Unit = {},
     onOpenHexEditor: () -> Unit = {},
+    showViewEditAsText: Boolean = false,
+    onViewEditAsText: () -> Unit = {},
     clipboardCount: Int = 0,
     onPaste: () -> Unit = {},
     onClearSelection: () -> Unit
@@ -112,24 +120,31 @@ fun TransferActionBar(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = dividerColor)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectedCount > 0) {
-                    CommanderToolButton(
-                        icon = Icons.Rounded.FileCopy,
-                        label = "Copy →$targetLabel",
-                        accent = MaterialTheme.colorScheme.primary,
-                        onClick = onCopyToOpposite,
-                        tag = "action_copy"
-                    )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompactWidth = maxWidth < 380.dp
+            CompositionLocalProvider(LocalCompactToolBar provides isCompactWidth) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = dividerColor)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = if (isCompactWidth) 4.dp else 8.dp,
+                            vertical = if (isCompactWidth) 4.dp else 6.dp
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 3.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedCount > 0) {
+                        CommanderToolButton(
+                            icon = Icons.Rounded.FileCopy,
+                            label = "Copy →$targetLabel",
+                            accent = MaterialTheme.colorScheme.primary,
+                            compact = isCompactWidth,
+                            onClick = onCopyToOpposite,
+                            tag = "action_copy"
+                        )
                     CommanderToolButton(
                         icon = Icons.AutoMirrored.Rounded.DriveFileMove,
                         label = "Move →$targetLabel",
@@ -176,6 +191,15 @@ fun TransferActionBar(
                             onClick = onPlayFolder,
                             tag = "action_play_folder_selected"
                         )
+                        if (showViewEditAsText) {
+                            CommanderToolButton(
+                                icon = Icons.Rounded.Code,
+                                label = "As Text",
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onViewEditAsText,
+                                tag = "action_view_edit_text"
+                            )
+                        }
                         CommanderToolButton(
                             icon = Icons.Rounded.DataObject,
                             label = "Hex",
@@ -291,11 +315,14 @@ fun TransferActionBar(
                         icon = directionIcon,
                         label = "→ $targetLabel",
                         enabled = false,
+                        compact = isCompactWidth,
                         onClick = {},
                         tag = "action_target_hint"
                     )
                 }
             }
+            }
+        }
         }
     }
 }
@@ -306,13 +333,14 @@ private fun CommanderToolButton(
     label: String,
     accent: Color = MaterialTheme.colorScheme.onSurface,
     enabled: Boolean = true,
+    compact: Boolean = LocalCompactToolBar.current,
     onClick: () -> Unit,
     tag: String
 ) {
     val contentColor = if (enabled) accent else MaterialTheme.colorScheme.outline
     Column(
         modifier = Modifier
-            .widthIn(min = 56.dp)
+            .widthIn(min = if (compact) 48.dp else 56.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
@@ -323,7 +351,7 @@ private fun CommanderToolButton(
                 }
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 4.dp else 6.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -332,7 +360,7 @@ private fun CommanderToolButton(
             imageVector = icon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(if (compact) 18.dp else 20.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
