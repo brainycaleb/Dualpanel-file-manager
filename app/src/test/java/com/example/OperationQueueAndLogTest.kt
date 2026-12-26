@@ -49,15 +49,16 @@ class OperationQueueAndLogTest {
 
     @Test
     fun operationLogRingBufferCapsAndExportsFilteredEntries() {
-        for (i in 1..320) {
+        for (i in 1..1520) {
             OperationLog.info("Test", "Entry $i")
         }
         OperationLog.error("Archive", "Corrupt header", detail = "offset 0x10")
 
-        assertEquals(300, OperationLog.entries.value.size)
+        assertEquals(1500, OperationLog.entries.value.size)
+        val allText = OperationLog.exportAsText()
+        assertFalse(allText.contains("Entry 1\n"))
         val errText = OperationLog.exportAsText(LogLevel.ERROR)
         assertTrue(errText.contains("Corrupt header"))
         assertTrue(errText.contains("offset 0x10"))
-        assertFalse(errText.contains("Entry 1\n"))
     }
 }

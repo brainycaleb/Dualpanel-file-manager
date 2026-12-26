@@ -460,6 +460,72 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
         runCatching { manifestFile.writeText(manifestText, Charsets.UTF_8) }
     }
 
+    fun dismissSafetyNotice() {
+        _state.update { it.copy(hasDismissedSafetyNotice = true) }
+    }
+
+    fun prepareRestoreImageFromUri(
+        pitEntry: PitEntry,
+        uri: Uri,
+        onReady: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val ctx = getApplication<Application>()
+        val cleanName = pitEntry.partitionName.ifBlank { "part_${pitEntry.identifier}" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        _state.update {
+            it.copy(
+                banner = OdinBannerState.ANALYZING,
+                bannerSubtext = "STAGE",
+                isAnalyzing = true,
+                progress = OdinFlashProgress(
+                    active = true,
+                    phaseLabel = "STAGE",
+                    currentFile = cleanName
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val cacheFile = File(ctx.cacheDir, "restore_${cleanName}.img")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Unable to open selected backup image stream")
+                require(cacheFile.exists() && cacheFile.length() > 0L) {
+                    "Selected partition backup image is empty"
+                }
+                cacheFile
+            }
+            result.fold(
+                onSuccess = { cacheFile ->
+                    addOsmLog("Staged restore image: ${cacheFile.name} (${cacheFile.length()} bytes)", OdinLogKind.OSM)
+                    _state.update {
+                        it.copy(
+                            banner = OdinBannerState.IDLE,
+                            bannerSubtext = "",
+                            isAnalyzing = false,
+                            progress = OdinFlashProgress()
+                        )
+                    }
+                    withContext(Dispatchers.Main) { onReady(cacheFile) }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to read selected partition backup image"
+                    addOsmLog("Restore staging failed: $msg", OdinLogKind.ERROR)
+                    _state.update {
+                        it.copy(
+                            banner = OdinBannerState.FAIL,
+                            bannerSubtext = "STAGE ERR",
+                            isAnalyzing = false,
+                            progress = OdinFlashProgress()
+                        )
+                    }
+                    withContext(Dispatchers.Main) { onError(msg) }
+                }
+            )
+        }
+    }
+
     fun restorePartition(pitEntry: PitEntry, sourceFile: File, onResult: (String) -> Unit) {
         val dev = _state.value.activePort?.usbDevice ?: run {
             onResult("No connected Samsung device in Download Mode.")

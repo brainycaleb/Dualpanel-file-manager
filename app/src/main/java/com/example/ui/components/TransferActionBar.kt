@@ -59,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -319,11 +321,11 @@ fun TransferActionBar(
                         onClick = {},
                         tag = "action_target_hint"
                     )
+                    }
                 }
             }
-            }
         }
-        }
+    }
     }
 }
 
@@ -337,6 +339,7 @@ private fun CommanderToolButton(
     onClick: () -> Unit,
     tag: String
 ) {
+    val haptics = LocalHapticFeedback.current
     val contentColor = if (enabled) accent else MaterialTheme.colorScheme.outline
     Column(
         modifier = Modifier
@@ -350,7 +353,10 @@ private fun CommanderToolButton(
                     Color.Transparent
                 }
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 4.dp else 6.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,

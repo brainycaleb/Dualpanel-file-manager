@@ -128,7 +128,6 @@ fun ValhallaHallScreen(
     var pendingPitEntryForRestore by remember { mutableStateOf<PitEntry?>(null) }
     var pendingRestoreFile by remember { mutableStateOf<File?>(null) }
     var showRestoreConfirmDialog by remember { mutableStateOf(false) }
-    var showInitialPowerWarning by remember { mutableStateOf(true) }
 
     val singleSlotPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -161,20 +160,18 @@ fun ValhallaHallScreen(
     ) { uri: Uri? ->
         val entry = pendingPitEntryForRestore
         if (uri != null && entry != null) {
-            val localFile = runCatching {
-                val cacheFile = File(context.cacheDir, "restore_${entry.partitionName}.img")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    cacheFile.outputStream().use { output -> input.copyTo(output) }
+            viewModel.prepareRestoreImageFromUri(
+                pitEntry = entry,
+                uri = uri,
+                onReady = { localFile ->
+                    pendingRestoreFile = localFile
+                    showRestoreConfirmDialog = true
+                },
+                onError = { errMsg ->
+                    pendingPitEntryForRestore = null
+                    Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
                 }
-                cacheFile
-            }.getOrNull()
-            if (localFile != null && localFile.exists()) {
-                pendingRestoreFile = localFile
-                showRestoreConfirmDialog = true
-            } else {
-                pendingPitEntryForRestore = null
-                Toast.makeText(context, "Failed to read selected partition backup image", Toast.LENGTH_SHORT).show()
-            }
+            )
         } else {
             pendingPitEntryForRestore = null
         }
@@ -357,9 +354,9 @@ fun ValhallaHallScreen(
         )
     }
 
-    if (showInitialPowerWarning) {
+    if (!state.hasDismissedSafetyNotice) {
         AlertDialog(
-            onDismissRequest = { showInitialPowerWarning = false },
+            onDismissRequest = { viewModel.dismissSafetyNotice() },
             icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = OdinWarnAmber) },
             title = { Text("Power & Cable Safety Notice", fontWeight = FontWeight.Bold) },
             text = {
@@ -388,7 +385,7 @@ fun ValhallaHallScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = { showInitialPowerWarning = false },
+                    onClick = { viewModel.dismissSafetyNotice() },
                     colors = ButtonDefaults.buttonColors(containerColor = OdinActiveBlue),
                     modifier = Modifier.heightIn(min = 48.dp).testTag("valhalla_power_warning_proceed")
                 ) {
@@ -1119,7 +1116,7 @@ private fun OdinPitTab(
                 Text("ID", modifier = Modifier.width(30.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 Text("Partition", modifier = Modifier.weight(1f), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 Text("Filename", modifier = Modifier.weight(1f), fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                Text("Actions", modifier = Modifier.width(110.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text("Actions", modifier = Modifier.width(124.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1141,23 +1138,23 @@ private fun OdinPitTab(
                         }
                         Text(p.flashFilename.ifBlank { "—" }, modifier = Modifier.weight(1f), fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(
-                            modifier = Modifier.width(110.dp),
+                            modifier = Modifier.width(124.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
                                 onClick = { onBackup(p) },
-                                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
-                                contentPadding = PaddingValues(2.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text("Backup", fontSize = 9.sp, maxLines = 1)
+                                Text("Backup", fontSize = 10.sp, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { onRestore(p) },
-                                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
-                                contentPadding = PaddingValues(2.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text("Restore", fontSize = 9.sp, maxLines = 1, color = OdinFailRed)
+                                Text("Restore", fontSize = 10.sp, maxLines = 1, color = OdinFailRed)
                             }
                         }
                     }

@@ -28,10 +28,12 @@ import com.example.data.HistoryEntry
 import com.example.data.InlineTelemetry
 import com.example.data.LayoutMode
 import com.example.data.OpenAsMode
+import com.example.data.OperatingModeManager
 import com.example.data.OperationPauseGate
 import com.example.data.PaneId
 import com.example.data.PaneState
 import com.example.data.PaneTab
+import com.example.data.PaneVaultMode
 import com.example.data.PaneViewMode
 import com.example.data.PreferencesRepository
 import com.example.data.RootAvailability
@@ -422,6 +424,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val status = rootShell.checkAvailability()
             _rootStatus.value = status
             val currentPrefs = prefsRepo.preferencesFlow.first()
+            OperatingModeManager.setMode(currentPrefs.operatingMode)
             syncLoggerConfigFromPrefs(currentPrefs)
             if (currentPrefs.rootModeEnabled && status.availability != RootAvailability.AVAILABLE) {
                 prefsRepo.setRootModeEnabled(false)
@@ -632,6 +635,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun setEqEnabled(enabled: Boolean) {
         val p = preferences.value
         saveEqSettings(enabled, p.eqPreset, p.eqPreampDb, p.eqBandsDb)
+    }
+
+    fun setOperatingMode(mode: PaneVaultMode) {
+        OperatingModeManager.setMode(mode)
+        OperationLog.action("Settings", "Operating mode switched", target = mode.name)
+        viewModelScope.launch {
+            prefsRepo.setOperatingMode(mode)
+            _events.tryEmit(UiEvent.Snackbar("Switched to ${mode.label}"))
+        }
     }
 
     fun updateSplitRatio(ratio: Float) {

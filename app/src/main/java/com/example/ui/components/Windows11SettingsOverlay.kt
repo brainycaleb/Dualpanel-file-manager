@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
@@ -49,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -134,6 +137,7 @@ fun Windows11SettingsOverlay(
 ) {
     BackHandler(onBack = onClose)
     var category by remember { mutableStateOf(Win11SettingsCategory.FEATURES) }
+    var globalQuery by remember { mutableStateOf("") }
     val mono = LocalPaneVaultStyle.current.monoFontFamily
 
     Column(
@@ -143,28 +147,88 @@ fun Windows11SettingsOverlay(
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        // Windows 11-inspired Header
+        // Windows 11-inspired Header + Live Cross-Category Search
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onClose, modifier = Modifier.testTag("win11_settings_close_btn")) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onClose, modifier = Modifier.testTag("win11_settings_close_btn")) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                        Text(
+                            "System, Display Scaling, Personalization & Workspace Controls",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                    Text(
-                        "System, Display Scaling, Personalization & Workspace Controls",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                OutlinedTextField(
+                    value = globalQuery,
+                    onValueChange = { globalQuery = it },
+                    placeholder = { Text("Search all settings, toggles, themes, storage…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (globalQuery.isNotEmpty()) {
+                            IconButton(onClick = { globalQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear settings search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 10.dp)
+                        .testTag("win11_settings_search_input")
+                )
             }
+        }
+
+        val trimmedQuery = globalQuery.trim()
+        if (trimmedQuery.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                GlobalSettingsSearchResults(
+                    query = trimmedQuery,
+                    preferences = preferences,
+                    rootStatus = rootStatus,
+                    allFilesAccessGranted = allFilesAccessGranted,
+                    onJumpToCategory = { target ->
+                        category = target
+                        globalQuery = ""
+                    },
+                    onToggleHidden = onToggleHidden,
+                    onToggleConfirmDelete = onToggleConfirmDelete,
+                    onToggleHideBottomBar = onToggleHideBottomBar,
+                    onToggleShowFuturisticHud = onToggleShowFuturisticHud,
+                    onToggleShowTopQuickActions = onToggleShowTopQuickActions,
+                    onToggleShowPathBar = onToggleShowPathBar,
+                    onToggleShowPaneFooter = onToggleShowPaneFooter,
+                    onToggleShowMiniPlayerBar = onToggleShowMiniPlayerBar,
+                    onToggleKeepVideoScreenOn = onToggleKeepVideoScreenOn,
+                    onToggleAutoBackgroundMediaScan = onToggleAutoBackgroundMediaScan,
+                    onToggleRoot = onToggleRoot,
+                    onSetFeatureEnabled = onSetFeatureEnabled,
+                    onSetEqEnabled = onSetEqEnabled,
+                    onClearSearch = { globalQuery = "" }
+                )
+            }
+            return@Column
         }
 
         // Category Rail / Scrollable Navigation Pills (adapts to side-by-side pane on unfolded foldables & tablets)
@@ -189,6 +253,7 @@ fun Windows11SettingsOverlay(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable { category = item }
                                     .testTag("win11_cat_${item.name.lowercase()}")
                             ) {
@@ -789,6 +854,7 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -818,6 +884,7 @@ private fun Win11ThemeChoiceChip(
         shape = RoundedCornerShape(10.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -839,6 +906,155 @@ private fun Win11ThemeChoiceChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun GlobalSettingsSearchResults(
+    query: String,
+    preferences: AppPreferences,
+    rootStatus: RootStatus,
+    allFilesAccessGranted: Boolean,
+    onJumpToCategory: (Win11SettingsCategory) -> Unit,
+    onToggleHidden: (Boolean) -> Unit,
+    onToggleConfirmDelete: (Boolean) -> Unit,
+    onToggleHideBottomBar: (Boolean) -> Unit,
+    onToggleShowFuturisticHud: (Boolean) -> Unit,
+    onToggleShowTopQuickActions: (Boolean) -> Unit,
+    onToggleShowPathBar: (Boolean) -> Unit,
+    onToggleShowPaneFooter: (Boolean) -> Unit,
+    onToggleShowMiniPlayerBar: (Boolean) -> Unit,
+    onToggleKeepVideoScreenOn: (Boolean) -> Unit,
+    onToggleAutoBackgroundMediaScan: (Boolean) -> Unit,
+    onToggleRoot: (Boolean) -> Unit,
+    onSetFeatureEnabled: (String, Boolean) -> Unit,
+    onSetEqEnabled: (Boolean) -> Unit,
+    onClearSearch: () -> Unit
+) {
+    val q = query.lowercase()
+    val matchingCategories = remember(q) {
+        Win11SettingsCategory.entries.filter {
+            it.label.lowercase().contains(q) || it.name.lowercase().contains(q)
+        }
+    }
+    data class QuickToggleMatch(
+        val title: String,
+        val subtitle: String,
+        val categoryLabel: String,
+        val checked: Boolean,
+        val onToggle: (Boolean) -> Unit
+    )
+    val toggleCandidates = listOf(
+        QuickToggleMatch("Show Hidden Dotfiles (.)", "Reveal UNIX/Android hidden files", "System", preferences.showHiddenFiles, onToggleHidden),
+        QuickToggleMatch("Confirm Before Deleting Files", "Ask confirmation before permanent deletion", "System", preferences.confirmDelete, onToggleConfirmDelete),
+        QuickToggleMatch("Minimal Touch-Only Mode (Hide Bottom Controls)", "Hide bottom transfer bar", "Workspace UI", preferences.hideBottomActionBar, onToggleHideBottomBar),
+        QuickToggleMatch("Futuristic Telemetry HUD Strip", "RAM, Disk & shortcut telemetry bar", "Workspace UI", preferences.showFuturisticHud, onToggleShowFuturisticHud),
+        QuickToggleMatch("Top Quick Action Icons", "Music, Video, Layout, and Theme buttons", "Workspace UI", preferences.showTopQuickActions, onToggleShowTopQuickActions),
+        QuickToggleMatch("Pane Path Breadcrumb Bar", "Folder breadcrumbs below pane header", "Workspace UI", preferences.showPathBar, onToggleShowPathBar),
+        QuickToggleMatch("Pane Item & Storage Footer", "Counts & selection bytes strip", "Workspace UI", preferences.showPaneFooter, onToggleShowPaneFooter),
+        QuickToggleMatch("Floating Mini Audio Bar", "Background Now Playing control strip", "Workspace UI", preferences.showMiniPlayerBar, onToggleShowMiniPlayerBar),
+        QuickToggleMatch("Keep Screen Awake While Video Plays", "Prevent display timeout during playback", "Sound & Video", preferences.keepVideoScreenOn, onToggleKeepVideoScreenOn),
+        QuickToggleMatch("Auto-Scan Storage for Music & Video", "Continuous background media indexing", "Sound & Video", preferences.autoBackgroundMediaScan, onToggleAutoBackgroundMediaScan),
+        QuickToggleMatch("10-Band Audio Equalizer", "RBJ parametric EQ & preamp", "Sound & Video", preferences.eqEnabled, onSetEqEnabled),
+        QuickToggleMatch(
+            "Enable Root Access Mode",
+            "Superuser elevation (${rootStatus.suPath ?: "su"})",
+            "Privacy & Root",
+            preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED,
+            onToggleRoot
+        )
+    )
+    val matchingToggles = remember(q, preferences, rootStatus) {
+        toggleCandidates.filter {
+            it.title.lowercase().contains(q) ||
+                it.subtitle.lowercase().contains(q) ||
+                it.categoryLabel.lowercase().contains(q)
+        }
+    }
+    val matchingFeatures = remember(q) {
+        ALL_FEATURE_SPECS.filter {
+            it.title.lowercase().contains(q) ||
+                it.subtitle.lowercase().contains(q) ||
+                it.group.lowercase().contains(q)
+        }
+    }
+
+    if (matchingCategories.isEmpty() && matchingToggles.isEmpty() && matchingFeatures.isEmpty()) {
+        SettingsSectionCard(title = "No matching settings") {
+            Text(
+                "No settings or feature switches matched \"$query\".",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(onClick = onClearSearch, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Clear Search")
+            }
+        }
+        return
+    }
+
+    if (matchingCategories.isNotEmpty()) {
+        SettingsSectionCard(title = "Jump to Category") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                matchingCategories.forEach { cat ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onJumpToCategory(cat) },
+                        leadingIcon = { Icon(cat.icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(cat.label) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (matchingToggles.isNotEmpty()) {
+        SettingsSectionCard(title = "Matching Settings (${matchingToggles.size})") {
+            matchingToggles.forEach { item ->
+                SettingsSwitchRow(
+                    title = item.title,
+                    subtitle = "${item.categoryLabel} • ${item.subtitle}",
+                    checked = item.checked,
+                    onCheckedChange = item.onToggle
+                )
+            }
+        }
+    }
+
+    if (matchingFeatures.isNotEmpty()) {
+        SettingsSectionCard(title = "Matching Feature Switches (${matchingFeatures.size})") {
+            matchingFeatures.forEach { spec ->
+                FeatureToggleRow(
+                    title = spec.title,
+                    subtitle = "${spec.group} • ${spec.subtitle}",
+                    checked = spec.isEnabled(preferences),
+                    onCheckedChange = { onSetFeatureEnabled(spec.key, it) },
+                    tag = "feat_search_toggle_${spec.key}"
+                )
+            }
+        }
+    }
+
+    if (q.contains("storage") || q.contains("saf") || q.contains("permission") || q.contains("scale") || q.contains("font") || q.contains("theme")) {
+        SettingsSectionCard(title = "Quick Links") {
+            val linkTarget = when {
+                q.contains("scale") || q.contains("font") -> Win11SettingsCategory.DISPLAY
+                q.contains("theme") -> Win11SettingsCategory.PERSONALIZATION
+                else -> Win11SettingsCategory.STORAGE
+            }
+            OutlinedButton(
+                onClick = { onJumpToCategory(linkTarget) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("Open ${linkTarget.label}" + if (linkTarget == Win11SettingsCategory.STORAGE && !allFilesAccessGranted) " (Permissions needed)" else "")
+            }
         }
     }
 }

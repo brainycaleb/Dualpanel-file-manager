@@ -93,6 +93,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -101,11 +104,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import coil.compose.AsyncImage
@@ -204,6 +209,8 @@ fun PaneView(
         stringResource(R.string.pane_right_label)
     }
     val tagPrefix = if (state.id == PaneId.LEFT) "pane_left" else "pane_right"
+    val haptics = LocalHapticFeedback.current
+    val paneFocusInteraction = remember { MutableInteractionSource() }
 
     Surface(
         modifier = modifier
@@ -214,7 +221,11 @@ fun PaneView(
                 onDropInternalNode = onDropInternalNode,
                 onDropExternalUris = onDropExternalUris
             )
-            .clickable(onClick = onActivate)
+            .clickable(
+                interactionSource = paneFocusInteraction,
+                indication = null,
+                onClick = onActivate
+            )
             .testTag(tagPrefix),
         color = paneSurfaceColor,
         tonalElevation = if (isActive && !style.isGlassEnabled) 2.dp else 0.dp
@@ -602,26 +613,33 @@ fun PaneView(
                         )
                     }
 
+                    val breadcrumbScrollState = rememberScrollState()
+                    LaunchedEffect(state.currentPath, state.breadcrumbs.size) {
+                        breadcrumbScrollState.animateScrollTo(breadcrumbScrollState.maxValue)
+                    }
+
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(breadcrumbScrollState),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (state.viewMode == PaneViewMode.TREE) {
-                            // Show compact parent trail + glowing active working folder pill
+                            // Show compact clickable parent trail + glowing active working folder pill
                             val crumbs = state.breadcrumbs
                             if (crumbs.size > 1) {
                                 crumbs.dropLast(1).takeLast(2).forEach { parent ->
                                     Text(
                                         text = parent.label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.84f),
                                         maxLines = 1,
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                                            .clickable { onBreadcrumbClick(parent.path, parent.uri) }
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
                                     )
                                     Text(
                                         text = "›",
@@ -732,26 +750,37 @@ fun PaneView(
                 }
             }
 
-            // Optional Search Filter Strip
+            // Optional Search Filter Strip with auto-focus, clear query button, and match counter
+            val searchFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(state.isSearchVisible) {
+                if (state.isSearchVisible) {
+                    runCatching { searchFocusRequester.requestFocus() }
+                }
+            }
             AnimatedVisibility(visible = state.isSearchVisible) {
+                val matchCount = if (state.viewMode == PaneViewMode.TREE) {
+                    state.treeRows.count { !it.isDriveRoot }
+                } else {
+                    state.files.size
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(modifier = Modifier.weight(1f)) {
                         if (state.searchQuery.isEmpty()) {
                             Text(
-                                text = "Filter…",
+                                text = "Filter folder items…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -766,11 +795,32 @@ fun PaneView(
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
                                 .testTag("${tagPrefix}_search_input")
                         )
                     }
+                    if (state.searchQuery.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Text(
+                                text = "$matchCount",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = style.monoFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.testTag("${tagPrefix}_search_clear_btn")
+                        ) {
+                            Icon(Icons.Rounded.UnfoldLess, contentDescription = "Clear filter text", modifier = Modifier.size(15.dp))
+                        }
+                    }
                     IconButton(onClick = onToggleSearch) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -899,6 +949,7 @@ fun PaneView(
                                 val triggered = horizontalLocked && !aborted && swipeBackDx >= swipeThresholdPx
                                 swipeBackDx = 0f
                                 if (triggered) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     latestOnSwipeBack()
                                 }
                             }
@@ -965,7 +1016,16 @@ fun PaneView(
                         if (state.isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(26.dp).align(Alignment.Center))
                         } else if (state.files.isEmpty()) {
-                            EmptyPaneState(isNarrowPane || isShortPane, modifier = Modifier.align(Alignment.Center))
+                            EmptyPaneState(
+                                isCompactSideBySide = isNarrowPane || isShortPane,
+                                isFiltered = state.searchQuery.isNotBlank(),
+                                searchQuery = state.searchQuery,
+                                canGoUp = state.canNavigateUp,
+                                onClearSearch = { onSearchQueryChange("") },
+                                onNavigateUp = onNavigateUp,
+                                onOpenStorageSheet = onOpenStorageSheet,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = adaptiveGridMinCellSizeDp(paneWidthDp.value).dp),
@@ -994,6 +1054,7 @@ fun PaneView(
                                         onCopyTelemetryText = onCopyTelemetryText,
                                         onClick = { onItemClick(node) },
                                         onLongClickAt = { ax, ay ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             if (onItemLongClickAt != null) onItemLongClickAt(node, ax, ay)
                                             else onItemLongClick(node)
                                         },
@@ -1016,7 +1077,16 @@ fun PaneView(
                                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                             )
                         } else if (state.files.isEmpty()) {
-                            EmptyPaneState(isNarrowPane || isShortPane, modifier = Modifier.align(Alignment.Center))
+                            EmptyPaneState(
+                                isCompactSideBySide = isNarrowPane || isShortPane,
+                                isFiltered = state.searchQuery.isNotBlank(),
+                                searchQuery = state.searchQuery,
+                                canGoUp = state.canNavigateUp,
+                                onClearSearch = { onSearchQueryChange("") },
+                                onNavigateUp = onNavigateUp,
+                                onOpenStorageSheet = onOpenStorageSheet,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
                         } else {
                             LazyColumn(
                                 contentPadding = PaddingValues(vertical = 2.dp),
@@ -1107,17 +1177,35 @@ fun PaneView(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val count = state.files.size
+                    val selectedCount = state.selectedIds.size
                     val totalBytes = remember(state.files) {
                         state.files.sumOf { if (it.isDirectory) 0L else it.sizeBytes }
                     }
+                    val selectedBytes = remember(state.files, state.selectedIds) {
+                        if (selectedCount == 0) 0L
+                        else state.files.sumOf { if (it.id in state.selectedIds && !it.isDirectory) it.sizeBytes else 0L }
+                    }
+                    val leftStatus = buildString {
+                        append(if (state.viewMode == PaneViewMode.TREE) "TREE • $count" else "$count items")
+                        if (selectedCount > 0) {
+                            append(" • $selectedCount sel")
+                        }
+                    }
+                    val rightStatus = if (selectedCount > 0 && selectedBytes > 0L) {
+                        "${FileClassifier.formatBytes(selectedBytes)} / ${FileClassifier.formatBytes(totalBytes)}"
+                    } else {
+                        FileClassifier.formatBytes(totalBytes)
+                    }
                     Text(
-                        text = if (state.viewMode == PaneViewMode.TREE) "TREE • $count" else "$count items",
+                        text = leftStatus,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        color = if (selectedCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = FileClassifier.formatBytes(totalBytes),
+                        text = rightStatus,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
@@ -1595,30 +1683,111 @@ private fun TreeDisclosureChevron(
 }
 
 @Composable
-private fun EmptyPaneState(isCompactSideBySide: Boolean, modifier: Modifier = Modifier) {
+private fun EmptyPaneState(
+    isCompactSideBySide: Boolean,
+    isFiltered: Boolean = false,
+    searchQuery: String = "",
+    canGoUp: Boolean = false,
+    onClearSearch: () -> Unit = {},
+    onNavigateUp: () -> Unit = {},
+    onOpenStorageSheet: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier.padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
-            imageVector = Icons.Rounded.FolderOpen,
+            imageVector = if (isFiltered) Icons.Rounded.Search else Icons.Rounded.FolderOpen,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.outline,
             modifier = Modifier.size(34.dp)
         )
-        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = stringResource(R.string.empty_folder_title),
+            text = if (isFiltered) "No matches for \"$searchQuery\"" else stringResource(R.string.empty_folder_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (!isCompactSideBySide) {
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.empty_folder_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
+                text = if (isFiltered) {
+                    "Try a shorter keyword or clear the folder filter."
+                } else {
+                    stringResource(R.string.empty_folder_subtitle)
+                },
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isFiltered) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onClearSearch)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Clear Filter",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            } else {
+                if (canGoUp) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onNavigateUp)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Go Up",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                if (!isCompactSideBySide) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenStorageSheet)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Locations",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

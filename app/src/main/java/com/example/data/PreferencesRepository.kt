@@ -78,6 +78,7 @@ class PreferencesRepository(private val context: Context) {
         val LOGGING_MAX_SIZE_KB = intPreferencesKey("logging_max_file_size_kb")
         val LOGGING_STACK_TRACES = booleanPreferencesKey("logging_capture_stack_traces")
         val LOGGING_CRASHES = booleanPreferencesKey("logging_capture_crashes")
+        val OPERATING_MODE = stringPreferencesKey("operating_mode")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.paneVaultDataStore.data.map { prefs ->
@@ -155,7 +156,10 @@ class PreferencesRepository(private val context: Context) {
             loggingMinLevel = prefs[Keys.LOGGING_MIN_LEVEL] ?: "DEBUG",
             loggingMaxFileSizeKb = (prefs[Keys.LOGGING_MAX_SIZE_KB] ?: 2048).coerceIn(128, 16_384),
             loggingCaptureStackTraces = prefs[Keys.LOGGING_STACK_TRACES] ?: true,
-            loggingCaptureCrashes = prefs[Keys.LOGGING_CRASHES] ?: true
+            loggingCaptureCrashes = prefs[Keys.LOGGING_CRASHES] ?: true,
+            operatingMode = runCatching {
+                PaneVaultMode.valueOf(prefs[Keys.OPERATING_MODE] ?: PaneVaultMode.WORKSTATION.name)
+            }.getOrDefault(PaneVaultMode.WORKSTATION)
         )
     }
 
@@ -292,6 +296,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLoggingCaptureCrashes(capture: Boolean) {
         context.paneVaultDataStore.edit { it[Keys.LOGGING_CRASHES] = capture }
+    }
+
+    suspend fun setOperatingMode(mode: PaneVaultMode) {
+        context.paneVaultDataStore.edit { it[Keys.OPERATING_MODE] = mode.name }
     }
 
     suspend fun setFeatureEnabled(key: String, enabled: Boolean) {

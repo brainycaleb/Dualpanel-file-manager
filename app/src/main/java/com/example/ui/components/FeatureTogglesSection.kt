@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppPreferences
 
-private data class FeatureToggleSpec(
+internal data class FeatureToggleSpec(
     val key: String,
     val group: String,
     val title: String,
@@ -40,7 +41,7 @@ private data class FeatureToggleSpec(
     val isEnabled: (AppPreferences) -> Boolean
 )
 
-private val ALL_FEATURE_SPECS = listOf(
+internal val ALL_FEATURE_SPECS = listOf(
     // Everyday Mode
     FeatureToggleSpec("dual_pane", "Everyday Mode Features", "Dual-Pane Split View", "Allow side-by-side and stacked split layouts") { it.featureDualPaneEnabled },
     FeatureToggleSpec("folder_tabs", "Everyday Mode Features", "Browser-Style Folder Tabs", "Show tab strip to open, switch, and close folders per pane") { it.featureFolderTabsEnabled },
@@ -173,7 +174,7 @@ fun FeatureTogglesContent(
 }
 
 @Composable
-private fun FeatureToggleRow(
+internal fun FeatureToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -183,6 +184,7 @@ private fun FeatureToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically

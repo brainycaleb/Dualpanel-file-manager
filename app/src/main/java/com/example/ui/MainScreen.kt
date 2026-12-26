@@ -13,6 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +43,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -353,22 +358,6 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val primaryAbi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "x86_64" } }
     var ramLabel by remember { mutableStateOf("") }
     var storageLabel by remember { mutableStateOf("") }
-    LaunchedEffect(preferences.showFuturisticHud) {
-        if (!preferences.showFuturisticHud) return@LaunchedEffect
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        while (true) {
-            runCatching {
-                val mi = ActivityManager.MemoryInfo()
-                am?.getMemoryInfo(mi)
-                if (mi.totalMem > 0L) {
-                    ramLabel = "RAM ${FileClassifier.formatBytes(mi.availMem)}/${FileClassifier.formatBytes(mi.totalMem)}"
-                }
-                val stat = StatFs(Environment.getDataDirectory().path)
-                storageLabel = "DISK ${FileClassifier.formatBytes(stat.availableBytes)}"
-            }
-            delay(4000L)
-        }
-    }
 
     val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -529,9 +518,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         !showRemoteSheet &&
         !showCommandPalette &&
         !showAppsHub &&
+        !showIdeChooser &&
+        !showBasketSheet &&
         !showModeSelector &&
         !showBatchRenameSheet &&
         paneCompareResult == null &&
+        comparePairFiles == null &&
         !showWorkstationStudio &&
         gitClientDir == null &&
         sqliteTargetFile == null &&
@@ -543,6 +535,23 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         contextMenuTarget == null &&
         inspectingPackage == null &&
         activeDialog == ActiveDialog.NONE
+
+    LaunchedEffect(preferences.showFuturisticHud, isWorkspaceInteractive) {
+        if (!preferences.showFuturisticHud || !isWorkspaceInteractive) return@LaunchedEffect
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        while (true) {
+            runCatching {
+                val mi = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(mi)
+                if (mi.totalMem > 0L) {
+                    ramLabel = "RAM ${FileClassifier.formatBytes(mi.availMem)}/${FileClassifier.formatBytes(mi.totalMem)}"
+                }
+                val stat = StatFs(Environment.getDataDirectory().path)
+                storageLabel = "DISK ${FileClassifier.formatBytes(stat.availableBytes)}"
+            }
+            delay(4000L)
+        }
+    }
 
     var autoFoldAdapt by remember { mutableStateOf(true) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
@@ -1242,95 +1251,103 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            modifier = Modifier.fillMaxHeight()
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
                         ) {
-                            NavigationRailItem(
-                                selected = showAppsHub,
-                                onClick = { showAppsHub = true },
-                                icon = { Icon(Icons.Rounded.Apps, contentDescription = "All Apps") },
-                                label = { Text("Apps", maxLines = 1) }
-                            )
-                            NavigationRailItem(
-                                selected = false,
-                                onClick = { storageSheetPane = activePaneId },
-                                icon = { Icon(Icons.Rounded.FolderSpecial, contentDescription = "Drives & OTG") },
-                                label = { Text("Drives", maxLines = 1) }
-                            )
-                            if (preferences.featureMusicLibraryEnabled) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openMusicLibrary() },
-                                    icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music") },
-                                    label = { Text("Music", maxLines = 1) }
-                                )
-                            }
-                            if (preferences.featureVideoLibraryEnabled) {
-                                NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openVideoLibrary() },
-                                    icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
-                                    label = { Text("Videos", maxLines = 1) }
-                                )
-                            }
-                            if (preferences.featureAppManagerEnabled) {
-                                NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openAppManager() },
-                                    icon = { Icon(Icons.Rounded.Android, contentDescription = "Apps") },
+                                    selected = showAppsHub,
+                                    onClick = { showAppsHub = true },
+                                    icon = { Icon(Icons.Rounded.Apps, contentDescription = "All Apps") },
                                     label = { Text("Apps", maxLines = 1) }
                                 )
-                            }
-                            if (preferences.featureAddonsEnabled) {
                                 NavigationRailItem(
                                     selected = false,
-                                    onClick = { viewModel.openAddonManager() },
-                                    icon = { Icon(Icons.Rounded.Extension, contentDescription = "Add-ons") },
-                                    label = { Text("Add-ons", maxLines = 1) }
+                                    onClick = { storageSheetPane = activePaneId },
+                                    icon = { Icon(Icons.Rounded.FolderSpecial, contentDescription = "Drives & OTG") },
+                                    label = { Text("Drives", maxLines = 1) }
                                 )
-                            }
-                            if (preferences.featureDiskMapEnabled) {
+                                if (preferences.featureMusicLibraryEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openMusicLibrary() },
+                                        icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = "Music") },
+                                        label = { Text("Music", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureVideoLibraryEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openVideoLibrary() },
+                                        icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
+                                        label = { Text("Videos", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureAppManagerEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openAppManager() },
+                                        icon = { Icon(Icons.Rounded.Android, contentDescription = "Apps") },
+                                        label = { Text("Packages", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureAddonsEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openAddonManager() },
+                                        icon = { Icon(Icons.Rounded.Extension, contentDescription = "Add-ons") },
+                                        label = { Text("Add-ons", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureDiskMapEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openDiskMap(activePaneId) },
+                                        icon = { Icon(Icons.Rounded.PieChart, contentDescription = "Disk Map") },
+                                        label = { Text("Disk Map", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureAdvancedSearchEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openAdvancedSearch() },
+                                        icon = { Icon(Icons.Rounded.ManageSearch, contentDescription = "Adv Search") },
+                                        label = { Text("Search", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureDuplicateFinderEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openDuplicateFinder() },
+                                        icon = { Icon(Icons.Rounded.FilterNone, contentDescription = "Duplicates") },
+                                        label = { Text("Dupes", maxLines = 1) }
+                                    )
+                                }
+                                if (preferences.featureThemeStudioEnabled) {
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = { viewModel.openThemeStudio() },
+                                        icon = { Icon(Icons.Rounded.Palette, contentDescription = "Themes") },
+                                        label = { Text("Themes", maxLines = 1) }
+                                    )
+                                }
                                 NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openDiskMap(activePaneId) },
-                                    icon = { Icon(Icons.Rounded.PieChart, contentDescription = "Disk Map") },
-                                    label = { Text("Disk Map", maxLines = 1) }
+                                    selected = showWorkstationStudio,
+                                    onClick = {
+                                        workstationInitialFile = null
+                                        workstationInitialTab = WorkstationStudioTab.GIT
+                                        showWorkstationStudio = true
+                                    },
+                                    icon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = "Workstation") },
+                                    label = { Text("Studio", maxLines = 1) }
                                 )
                             }
-                            if (preferences.featureAdvancedSearchEnabled) {
-                                NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openAdvancedSearch() },
-                                    icon = { Icon(Icons.Rounded.ManageSearch, contentDescription = "Adv Search") },
-                                    label = { Text("Search", maxLines = 1) }
-                                )
-                            }
-                            if (preferences.featureDuplicateFinderEnabled) {
-                                NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openDuplicateFinder() },
-                                    icon = { Icon(Icons.Rounded.FilterNone, contentDescription = "Duplicates") },
-                                    label = { Text("Dupes", maxLines = 1) }
-                                )
-                            }
-                            if (preferences.featureThemeStudioEnabled) {
-                                NavigationRailItem(
-                                    selected = false,
-                                    onClick = { viewModel.openThemeStudio() },
-                                    icon = { Icon(Icons.Rounded.Palette, contentDescription = "Themes") },
-                                    label = { Text("Themes", maxLines = 1) }
-                                )
-                            }
-                            NavigationRailItem(
-                                selected = showWorkstationStudio,
-                                onClick = {
-                                    workstationInitialFile = null
-                                    workstationInitialTab = WorkstationStudioTab.GIT
-                                    showWorkstationStudio = true
-                                },
-                                icon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = "Workstation") },
-                                label = { Text("Studio", maxLines = 1) }
-                            )
-                            Spacer(Modifier.weight(1f))
                             if (preferences.featureDesktopShortcutsEnabled) {
                                 NavigationRailItem(
                                     selected = showShortcutsDialog,
@@ -1909,12 +1926,15 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             }
         }
 
-        // Snackbar Host floating cleanly above bottom toolbar
+        // Snackbar Host floating cleanly above bottom toolbar and navigation bars
+        val dynamicSnackbarBottomPad = (if (preferences.hideBottomActionBar) 16.dp else 78.dp) +
+            (if (nowPlaying != null && preferences.showMiniPlayerBar && viewerTarget == null) 60.dp else 0.dp)
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 78.dp, start = 12.dp, end = 12.dp)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = dynamicSnackbarBottomPad, start = 12.dp, end = 12.dp)
         ) { data ->
             Snackbar(
                 snackbarData = data,
@@ -2845,13 +2865,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     }
 
     // Non-intrusive floating Selection Basket notification
-    if (viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showBasketSheet) {
-        val bottomClearance = if (transferProgress != null && progressDialogHidden) 156.dp else 86.dp
+    if (viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showBasketSheet && !showSettingsSheet && !showAppsHub && !showWorkstationStudio) {
+        val baseClearance = if (preferences.hideBottomActionBar) 16.dp else 82.dp
+        val miniBarClearance = if (nowPlaying != null && preferences.showMiniPlayerBar) 58.dp else 0.dp
+        val progressClearance = if (transferProgress != null && progressDialogHidden) 68.dp else 0.dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(bottom = bottomClearance),
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = baseClearance + miniBarClearance + progressClearance),
             contentAlignment = Alignment.BottomCenter
         ) {
             FloatingBasketNotification(
@@ -2932,6 +2955,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             initialTab = workstationInitialTab,
             rootEnabled = rootActive,
             onRefreshFiles = viewModel::refreshBoth,
+            onNotify = viewModel::notifyMessage,
             onDismiss = { showWorkstationStudio = false }
         )
     }
@@ -3168,6 +3192,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
     if (showModeSelector) {
         OperatingModeSelectorSheet(
+            onSelectMode = viewModel::setOperatingMode,
             onDismiss = { showModeSelector = false }
         )
     }

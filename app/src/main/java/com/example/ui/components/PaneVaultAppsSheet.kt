@@ -63,10 +63,12 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -644,6 +646,19 @@ fun PaneVaultAppsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                AssistChip(
+                    onClick = {
+                        onDismiss()
+                        callbacks.onOpenModeSelector()
+                    },
+                    label = {
+                        Text(
+                            text = operatingMode.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() },
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("apps_hub_mode_chip")
+                )
             }
 
             // Search bar
@@ -766,6 +781,17 @@ fun PaneVaultAppsSheet(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (query.isNotEmpty() || selectedCategory != AppHubCategory.ALL) {
+                                OutlinedButton(
+                                    onClick = {
+                                        query = ""
+                                        selectedCategory = AppHubCategory.ALL
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Reset Filters")
+                                }
+                            }
                         }
                     }
                 } else {

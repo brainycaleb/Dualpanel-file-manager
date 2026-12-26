@@ -225,6 +225,7 @@ data class OdinUiState(
     val protocolVersion: String = "v(ID:4.000)",
     val lastDeviceSummary: String? = null,
     val showConfirmFlashDialog: Boolean = false,
+    val hasDismissedSafetyNotice: Boolean = false,
     val usbHostSupported: Boolean = true,
     val statusMessage: String? = null
 ) {

@@ -373,5 +373,6 @@ data class AppPreferences(
     val loggingMinLevel: String = "DEBUG",
     val loggingMaxFileSizeKb: Int = 2048,
     val loggingCaptureStackTraces: Boolean = true,
-    val loggingCaptureCrashes: Boolean = true
+    val loggingCaptureCrashes: Boolean = true,
+    val operatingMode: PaneVaultMode = PaneVaultMode.WORKSTATION
 )
