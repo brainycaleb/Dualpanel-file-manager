@@ -23,7 +23,10 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.example.data.BackendType
 import com.example.data.FileNode
+import com.example.data.audio.AdvancedDspState
+import com.example.data.audio.AudioDspManager
 import com.example.data.audio.TenBandEqAudioProcessor
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,7 +63,9 @@ data class AudioPlaybackState(
     val sleepRemainingLabel: String? = null,
     val sleepEndOfTrack: Boolean = false,
     val embeddedArt: Bitmap? = null,
-    val currentTags: MediaTagData? = null
+    val currentTags: MediaTagData? = null,
+    val gaplessEnabled: Boolean = true,
+    val audioFormatInfo: String = ""
 ) {
     val currentTrack: FileNode?
         get() = queue.getOrNull(trackIndex) ?: queue.firstOrNull()
@@ -138,11 +143,13 @@ object AudioPlaybackController {
         eqEnabled: Boolean,
         eqPreampDb: Float,
         eqBandsDb: List<Float>,
-        crossfadeSeconds: Int
+        crossfadeSeconds: Int,
+        stereoWidth: Float = 1.0f,
+        tubeHarmonics: Float = 0.0f
     ) {
         if (items.isEmpty()) return
         dispatch(context) {
-            applyEq(eqEnabled, eqPreampDb, eqBandsDb)
+            applyEq(eqEnabled, eqPreampDb, eqBandsDb, stereoWidth, tubeHarmonics)
             setCrossfadeSeconds(crossfadeSeconds)
             startQueue(items, initialIndex, startShuffled, playlistLabel)
         }
@@ -160,10 +167,18 @@ object AudioPlaybackController {
     fun setSpeed(speed: Float) = activeService?.setSpeed(speed)
     fun setSleepMinutes(minutes: Int) = activeService?.setSleepMinutes(minutes)
     fun setSleepEndOfTrack() = activeService?.setSleepEndOfTrack()
-    fun updateEq(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) =
-        activeService?.applyEq(enabled, preampDb, bandsDb)
+    fun updateEq(
+        enabled: Boolean,
+        preampDb: Float,
+        bandsDb: List<Float>,
+        stereoWidth: Float = 1.0f,
+        tubeHarmonics: Float = 0.0f
+    ) = activeService?.applyEq(enabled, preampDb, bandsDb, stereoWidth, tubeHarmonics)
     fun updateCrossfade(seconds: Int) = activeService?.setCrossfadeSeconds(seconds)
+    fun setGapless(enabled: Boolean) = activeService?.setGaplessEnabled(enabled)
+    fun applyAdvancedDsp(adv: AdvancedDspState) = activeService?.applyAdvancedDsp(adv)
     fun refreshCurrentTags() = activeService?.reloadCurrentTrackTags()
+    fun refreshCurrentArtwork() = activeService?.reloadCurrentArtwork()
     fun stopAndDismiss() = activeService?.stopPlaybackAndSelf()
 }
 
@@ -183,6 +198,11 @@ class PaneVaultAudioService : Service() {
     private var crossfadeStartedAtMs = 0L
     private var duckScale = 1f
     private var crossfadeSeconds = 0
+    private var gaplessEnabled = true
+    private var isUsingGaplessQueue = false
+    private var lastEqEnabled = true
+    private var lastPreampDb = 0f
+    private var lastBandsDb: List<Float> = List(10) { 0f }
 
     private var sleepEndAtMs = 0L
     private var sleepEndOfTrack = false
@@ -207,6 +227,9 @@ class PaneVaultAudioService : Service() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    publishAudioFormat(activePlayer())
+                }
                 if (playbackState == Player.STATE_ENDED && !isCrossfading) {
                     if (sleepEndOfTrack) {
                         sleepEndOfTrack = false
@@ -222,10 +245,31 @@ class PaneVaultAudioService : Service() {
                             activePlayer().seekTo(0L)
                             activePlayer().play()
                         }
-                        RepeatCycle.ALL -> if (snap.queue.size > 1) skipNext()
-                        RepeatCycle.OFF -> if (snap.trackIndex < snap.queue.lastIndex) skipNext()
+                        RepeatCycle.ALL -> if (snap.queue.size > 1 && !isUsingGaplessQueue) skipNext()
+                        RepeatCycle.OFF -> if (snap.trackIndex < snap.queue.lastIndex && !isUsingGaplessQueue) skipNext()
                     }
                 }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (isUsingGaplessQueue && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    if (sleepEndOfTrack) {
+                        sleepEndOfTrack = false
+                        pauseAll()
+                        AudioPlaybackController.publish {
+                            it.copy(sleepEndOfTrack = false, sleepRemainingLabel = null, isPlaying = false)
+                        }
+                        return
+                    }
+                    val nextIdx = activePlayer().currentMediaItemIndex
+                    val snap = AudioPlaybackController.state.value
+                    if (nextIdx in snap.queue.indices && nextIdx != snap.trackIndex) {
+                        AudioPlaybackController.publish { it.copy(trackIndex = nextIdx, positionMs = 0L) }
+                        reloadCurrentTrackTags()
+                        reloadCurrentArtwork()
+                    }
+                }
+                publishAudioFormat(activePlayer())
             }
         }
         playerA.addListener(listener)
@@ -275,14 +319,85 @@ class PaneVaultAudioService : Service() {
     private fun activePlayer(): ExoPlayer = if (activeDeckIsA) playerA else playerB
     private fun standbyPlayer(): ExoPlayer = if (activeDeckIsA) playerB else playerA
 
-    fun applyEq(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) {
-        eqProcessorA.updateSettings(enabled, preampDb, bandsDb)
-        eqProcessorB.updateSettings(enabled, preampDb, bandsDb)
+    fun applyEq(
+        enabled: Boolean,
+        preampDb: Float,
+        bandsDb: List<Float>,
+        stereoWidth: Float = 1.0f,
+        tubeHarmonics: Float = 0.0f
+    ) {
+        lastEqEnabled = enabled
+        lastPreampDb = preampDb
+        lastBandsDb = bandsDb
+        val adv = AudioDspManager.advanced.value
+        eqProcessorA.updateSettings(
+            enabled = enabled,
+            preampDb = preampDb,
+            gainsDb = bandsDb,
+            stereoWidth = stereoWidth,
+            tubeHarmonics = tubeHarmonics,
+            bassBoost = adv.bassBoost,
+            reverbMix = adv.reverbMix,
+            compressorAmount = adv.compressorAmount,
+            crossfeedAmount = adv.crossfeedAmount,
+            replayGainLinear = adv.replayGainLinear,
+            loudnessNormEnabled = adv.loudnessNormEnabled,
+            loudnessTargetLufs = adv.loudnessTargetLufs,
+            monoFold = adv.monoFold,
+            limiterEnabled = adv.limiterEnabled
+        )
+        eqProcessorB.updateSettings(
+            enabled = enabled,
+            preampDb = preampDb,
+            gainsDb = bandsDb,
+            stereoWidth = stereoWidth,
+            tubeHarmonics = tubeHarmonics,
+            bassBoost = adv.bassBoost,
+            reverbMix = adv.reverbMix,
+            compressorAmount = adv.compressorAmount,
+            crossfeedAmount = adv.crossfeedAmount,
+            replayGainLinear = adv.replayGainLinear,
+            loudnessNormEnabled = adv.loudnessNormEnabled,
+            loudnessTargetLufs = adv.loudnessTargetLufs,
+            monoFold = adv.monoFold,
+            limiterEnabled = adv.limiterEnabled
+        )
+    }
+
+    fun applyAdvancedDsp(adv: AdvancedDspState) {
+        applyEq(lastEqEnabled, lastPreampDb, lastBandsDb, adv.stereoWidth, adv.tubeHarmonics)
+    }
+
+    fun setGaplessEnabled(enabled: Boolean) {
+        gaplessEnabled = enabled
+        AudioPlaybackController.publish { it.copy(gaplessEnabled = enabled) }
     }
 
     fun setCrossfadeSeconds(seconds: Int) {
         crossfadeSeconds = seconds.coerceIn(0, 30)
         AudioPlaybackController.publish { it.copy(crossfadeSeconds = crossfadeSeconds) }
+    }
+
+    private fun publishAudioFormat(player: ExoPlayer) {
+        val fmt = player.audioFormat ?: return
+        val codec = (fmt.sampleMimeType?.substringAfterLast('/') ?: fmt.codecs ?: "PCM")
+            .uppercase(Locale.ROOT)
+        val sr = if (fmt.sampleRate > 0) String.format(Locale.US, "%.1f kHz", fmt.sampleRate / 1000f) else null
+        val ch = when (fmt.channelCount) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            else -> if (fmt.channelCount > 0) "${fmt.channelCount}ch" else null
+        }
+        val br = if (fmt.bitrate > 0) "${fmt.bitrate / 1000} kbps" else null
+        val bitDepth = when (fmt.pcmEncoding) {
+            androidx.media3.common.C.ENCODING_PCM_16BIT -> "16-bit"
+            androidx.media3.common.C.ENCODING_PCM_24BIT -> "24-bit"
+            androidx.media3.common.C.ENCODING_PCM_32BIT -> "32-bit"
+            androidx.media3.common.C.ENCODING_PCM_FLOAT -> "32f"
+            else -> null
+        }
+        val info = listOfNotNull(codec, sr, bitDepth, ch, br).joinToString(" • ")
+        AudioPlaybackController.publish { it.copy(audioFormatInfo = info) }
     }
 
     fun startQueue(
@@ -332,9 +447,28 @@ class PaneVaultAudioService : Service() {
             if (uri != null && !isCrossfading) {
                 val active = activePlayer()
                 val snap = AudioPlaybackController.state.value
-                active.setMediaItem(MediaItem.fromUri(uri))
+                val useGapless = gaplessEnabled && crossfadeSeconds == 0 && snap.queue.size > 1
+                if (useGapless) {
+                    val mediaItems = snap.queue.mapNotNull { item ->
+                        resolveAudioUri(item)?.let { MediaItem.fromUri(it) }
+                    }
+                    if (mediaItems.size == snap.queue.size) {
+                        isUsingGaplessQueue = true
+                        active.setMediaItems(mediaItems, snap.trackIndex.coerceIn(0, mediaItems.lastIndex), 0L)
+                    } else {
+                        isUsingGaplessQueue = false
+                        active.setMediaItem(MediaItem.fromUri(uri))
+                    }
+                } else {
+                    isUsingGaplessQueue = false
+                    active.setMediaItem(MediaItem.fromUri(uri))
+                }
                 active.volume = duckScale
-                active.repeatMode = if (snap.repeatMode == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                active.repeatMode = when (snap.repeatMode) {
+                    RepeatCycle.ONE -> Player.REPEAT_MODE_ONE
+                    RepeatCycle.ALL -> if (isUsingGaplessQueue) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+                    RepeatCycle.OFF -> Player.REPEAT_MODE_OFF
+                }
                 active.setPlaybackSpeed(snap.speed)
                 active.prepare()
                 active.playWhenReady = true
@@ -348,6 +482,15 @@ class PaneVaultAudioService : Service() {
         serviceScope.launch {
             val tags = AudioPlaybackController.metadataReader?.invoke(track)
             AudioPlaybackController.publish { it.copy(currentTags = tags) }
+            syncNotification()
+        }
+    }
+
+    fun reloadCurrentArtwork() {
+        val track = AudioPlaybackController.state.value.currentTrack ?: return
+        serviceScope.launch {
+            val art = withContext(Dispatchers.IO) { extractEmbeddedArt(this@PaneVaultAudioService, track) }
+            AudioPlaybackController.publish { it.copy(embeddedArt = art) }
             syncNotification()
         }
     }

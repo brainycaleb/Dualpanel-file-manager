@@ -47,7 +47,7 @@ class AddonRepository(private val context: Context) {
 
     /** Public workspace directory where users can drop `.pvaddon` packages and inspect ADDONS_README.md */
     val workspaceAddonsDir: File
-        get() = File(context.filesDir, "Addons").apply { mkdirs() }
+        get() = File(context.filesDir, "DPF/Add-ons").apply { mkdirs() }
 
     /** Internal installed registry directory */
     private val installedRootDir: File
@@ -57,12 +57,9 @@ class AddonRepository(private val context: Context) {
         get() = File(installedRootDir, "registry_state.json")
 
     suspend fun ensureStarterAddonsAndReadme() = withContext(Dispatchers.IO) {
-        val docsDir = File(context.filesDir, "Documents").apply { mkdirs() }
         val readmeText = buildAddonsReadme()
         val readmeInAddons = File(workspaceAddonsDir, "ADDONS_README.md")
-        val readmeInDocs = File(docsDir, "ADDONS_README.md")
         if (!readmeInAddons.exists()) readmeInAddons.writeText(readmeText, Charsets.UTF_8)
-        if (!readmeInDocs.exists()) readmeInDocs.writeText(readmeText, Charsets.UTF_8)
 
         val marker = File(installedRootDir, SEED_MARKER)
         if (marker.exists()) return@withContext
@@ -707,6 +704,58 @@ class AddonRepository(private val context: Context) {
                             "preampDb": -0.5,
                             "bandsDb": [3.0, 2.5, 1.5, 0.5, 0.0, -0.5, -1.5, -2.5, -3.5, -4.5],
                             "crossfadeSeconds": 15
+                          }
+                        },
+                        {
+                          "id": "dsp_tube_warmth",
+                          "name": "DSP: Tube Amp Warmth",
+                          "description": "Simulates vintage vacuum tube harmonics, warmth, and analog saturation.",
+                          "type": "audio_eq_preset",
+                          "targets": ["none", "audio"],
+                          "eqPreset": {
+                            "presetName": "Tube Amp Warmth",
+                            "preampDb": -1.0,
+                            "bandsDb": [3.5, 3.0, 2.0, 1.0, 0.0, -0.5, -1.0, -1.5, -2.5, -3.5],
+                            "crossfadeSeconds": 5
+                          }
+                        },
+                        {
+                          "id": "dsp_spatial_3d",
+                          "name": "DSP: 3D Spatial Concert Hall",
+                          "description": "Binaural 3D stereo expansion with expansive psychoacoustic soundstage.",
+                          "type": "audio_eq_preset",
+                          "targets": ["none", "audio"],
+                          "eqPreset": {
+                            "presetName": "3D Spatial Concert Hall",
+                            "preampDb": -0.5,
+                            "bandsDb": [1.5, 1.0, 0.0, -1.0, 1.5, 2.0, 2.5, 4.0, 5.0, 5.5],
+                            "crossfadeSeconds": 8
+                          }
+                        },
+                        {
+                          "id": "dsp_bass_impact",
+                          "name": "DSP: BASS+ Sub-Woofer Impact",
+                          "description": "Deep sub-bass punch and low-end resonance for dynamic club energy.",
+                          "type": "audio_eq_preset",
+                          "targets": ["none", "audio"],
+                          "eqPreset": {
+                            "presetName": "BASS+ Sub-Woofer Impact",
+                            "preampDb": -2.0,
+                            "bandsDb": [8.0, 7.0, 5.5, 3.0, 1.0, -0.5, -1.0, 0.5, 2.0, 2.5],
+                            "crossfadeSeconds": 5
+                          }
+                        },
+                        {
+                          "id": "dsp_cinema_surround",
+                          "name": "DSP: Cinema Surround Immersion",
+                          "description": "Explosive cinematic sub-bass with enhanced dialogue intelligibility.",
+                          "type": "audio_eq_preset",
+                          "targets": ["none", "audio"],
+                          "eqPreset": {
+                            "presetName": "Cinema Surround Immersion",
+                            "preampDb": -1.5,
+                            "bandsDb": [6.0, 5.0, 2.5, 0.0, 2.5, 3.5, 2.0, 3.0, 4.5, 5.0],
+                            "crossfadeSeconds": 0
                           }
                         },
                         {

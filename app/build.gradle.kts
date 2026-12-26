@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
-    versionCode = 7
-    versionName = "7.0"
+    versionCode = 9
+    versionName = "9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -71,6 +71,23 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  packaging {
+    resources {
+      excludes += setOf(
+        "META-INF/DEPENDENCIES",
+        "META-INF/LICENSE",
+        "META-INF/LICENSE.txt",
+        "META-INF/LICENSE.md",
+        "META-INF/NOTICE",
+        "META-INF/NOTICE.txt",
+        "META-INF/NOTICE.md",
+        "META-INF/AL2.0",
+        "META-INF/LGPL2.1",
+        "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+        "plugin.properties"
+      )
+    }
   }
 }
 
@@ -126,6 +143,13 @@ dependencies {
   implementation(libs.zip4j)
   implementation(libs.junrar)
   implementation(libs.brotli.dec)
+  implementation(libs.jgit)
+  implementation(libs.smali)
+  implementation(libs.smali.baksmali)
+  implementation(libs.smali.dexlib2)
+  implementation(libs.apksig)
+  implementation(libs.bouncycastle.bcpkix)
+  implementation(libs.bouncycastle.bcprov)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

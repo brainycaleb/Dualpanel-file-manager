@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +26,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -123,12 +128,17 @@ fun MetadataEditorSheet(
     initial: MediaTagData,
     initialLyricsMode: Boolean = false,
     onPlayAudioForSync: (FileNode) -> Unit = {},
+    onReplaceArtwork: ((Uri) -> Unit)? = null,
     onSave: (MediaTagData) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember(initial) { mutableStateOf(initial.title) }
     var artist by remember(initial) { mutableStateOf(initial.artist) }
     var album by remember(initial) { mutableStateOf(initial.album) }
+    var albumArtist by remember(initial) { mutableStateOf(initial.albumArtist) }
+    var composer by remember(initial) { mutableStateOf(initial.composer) }
+    var discNumber by remember(initial) { mutableStateOf(initial.discNumber) }
+    var trackNumber by remember(initial) { mutableStateOf(initial.trackNumber) }
     var genre by remember(initial) { mutableStateOf(initial.genre) }
     var mood by remember(initial) { mutableStateOf(initial.mood) }
     var bpmText by remember(initial) { mutableStateOf(if (initial.bpm > 0) initial.bpm.toString() else "") }
@@ -136,6 +146,12 @@ fun MetadataEditorSheet(
     var comment by remember(initial) { mutableStateOf(initial.comment) }
     var copyright by remember(initial) { mutableStateOf(initial.copyright) }
     var dateTaken by remember(initial) { mutableStateOf(initial.dateTaken) }
+
+    val artworkPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onReplaceArtwork?.invoke(uri)
+    }
 
     val isImage = node.category == FileCategory.IMAGE
     val isAudio = node.category == FileCategory.AUDIO
@@ -605,6 +621,56 @@ fun MetadataEditorSheet(
                             )
                         }
                     }
+                    if (isAudio) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = albumArtist,
+                            onValueChange = { albumArtist = it },
+                            label = { Text("Album Artist") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = composer,
+                            onValueChange = { composer = it },
+                            label = { Text("Composer") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = discNumber,
+                                onValueChange = { discNumber = it.take(7) },
+                                label = { Text("Disc # (e.g. 1/2)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = trackNumber,
+                                onValueChange = { trackNumber = it.take(7) },
+                                label = { Text("Track # (e.g. 3/12)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (onReplaceArtwork != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    artworkPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("metadata_replace_artwork_btn")
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Replace Cover Artwork")
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -650,6 +716,10 @@ fun MetadataEditorSheet(
                             title = title.trim(),
                             artist = artist.trim(),
                             album = album.trim(),
+                            albumArtist = albumArtist.trim(),
+                            composer = composer.trim(),
+                            discNumber = discNumber.trim(),
+                            trackNumber = trackNumber.trim(),
                             genre = genre.trim(),
                             mood = mood.trim(),
                             bpm = bpmText.toIntOrNull() ?: 0,
@@ -673,3 +743,82 @@ fun MetadataEditorSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BatchMetadataEditorSheet(
+    trackCount: Int,
+    onApply: (
+        artist: String?,
+        album: String?,
+        albumArtist: String?,
+        composer: String?,
+        discNumber: String?,
+        genre: String?,
+        year: String?,
+        mood: String?,
+        comment: String?
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var artist by remember { mutableStateOf("") }
+    var album by remember { mutableStateOf("") }
+    var albumArtist by remember { mutableStateOf("") }
+    var composer by remember { mutableStateOf("") }
+    var discNumber by remember { mutableStateOf("") }
+    var genre by remember { mutableStateOf("") }
+    var year by remember { mutableStateOf("") }
+    var mood by remember { mutableStateOf("") }
+    var comment by remember { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Batch Edit $trackCount Track(s)", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Only fields you fill in will be updated. Blank fields stay unchanged.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = albumArtist, onValueChange = { albumArtist = it }, label = { Text("Album Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = composer, onValueChange = { composer = it }, label = { Text("Composer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = discNumber, onValueChange = { discNumber = it }, label = { Text("Disc #") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit).take(4) }, label = { Text("Year") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = mood, onValueChange = { mood = it }, label = { Text("Mood") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(value = comment, onValueChange = { comment = it }, label = { Text("Comment / Notes") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = {
+                    onApply(
+                        artist.trim().ifBlank { null },
+                        album.trim().ifBlank { null },
+                        albumArtist.trim().ifBlank { null },
+                        composer.trim().ifBlank { null },
+                        discNumber.trim().ifBlank { null },
+                        genre.trim().ifBlank { null },
+                        year.trim().ifBlank { null },
+                        mood.trim().ifBlank { null },
+                        comment.trim().ifBlank { null }
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().testTag("batch_metadata_apply_btn")
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Apply to $trackCount Track(s)")
+            }
+        }
+    }
+}

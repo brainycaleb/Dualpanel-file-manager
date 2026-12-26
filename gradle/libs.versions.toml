@@ -50,6 +50,10 @@ zip4j = "2.11.5"
 junrar = "7.5.5"
 brotliDec = "0.1.2"
 window = "1.4.0"
+jgit = "6.10.0.202406032230-r"
+smali = "3.0.9"
+apksig = "8.7.3"
+bouncycastle = "1.79"
 
 
 [libraries]
@@ -120,6 +124,13 @@ zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 brotli-dec = { group = "org.brotli", name = "dec", version.ref = "brotliDec" }
 androidx-window = { group = "androidx.window", name = "window", version.ref = "window" }
+jgit = { group = "org.eclipse.jgit", name = "org.eclipse.jgit", version.ref = "jgit" }
+smali = { group = "com.android.tools.smali", name = "smali", version.ref = "smali" }
+smali-baksmali = { group = "com.android.tools.smali", name = "smali-baksmali", version.ref = "smali" }
+smali-dexlib2 = { group = "com.android.tools.smali", name = "smali-dexlib2", version.ref = "smali" }
+apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
+bouncycastle-bcpkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcprov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
 
 
 [plugins]

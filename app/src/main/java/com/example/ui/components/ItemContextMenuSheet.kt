@@ -23,10 +23,12 @@ import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Code
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -52,12 +55,16 @@ import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ShoppingBasket
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import com.example.data.SelectionBasketManager
+import java.io.File
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -142,6 +149,13 @@ fun ItemContextMenuSheet(
     onOpenDuplicateFinder: () -> Unit,
     onOpenWith: () -> Unit,
     onShare: () -> Unit,
+    onOpenWorkstation: () -> Unit = {},
+    onOpenGitClient: () -> Unit = {},
+    onOpenSqlite: () -> Unit = {},
+    onOpenLogcat: () -> Unit = {},
+    onOpenDexSmali: () -> Unit = {},
+    onOpenApkSigner: () -> Unit = {},
+    onOpenSmaliEditor: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val oppPaneName = if (paneId == PaneId.LEFT) "Pane B" else "Pane A"
@@ -303,6 +317,18 @@ fun ItemContextMenuSheet(
                         onClick = { onDismiss(); onOpen() }
                     )
 
+                    val isInBasket = remember(node.path) { SelectionBasketManager.contains(File(node.path)) }
+                    CompactMenuRow(
+                        icon = Icons.Rounded.ShoppingBasket,
+                        label = if (isInBasket) "Remove from Basket" else "Collect in Basket",
+                        tint = if (isInBasket) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            SelectionBasketManager.toggle(File(node.path))
+                            onDismiss()
+                        },
+                        tag = "ctx_toggle_basket_btn"
+                    )
+
                     if (!node.isDirectory) {
                         if (FileClassifier.isExtensionlessOrUnpopularExtension(node.name, node.extension)) {
                             CompactMenuRow(
@@ -462,10 +488,59 @@ fun ItemContextMenuSheet(
                     }
 
                     // Category-specific quick actions
+                    val lowerExt = node.extension.lowercase(Locale.ROOT)
                     when {
-                        node.category == FileCategory.APK -> {
-                            CompactMenuRow(Icons.Rounded.Android, "Inspect Package & Install") {
-                                onDismiss(); onInspectPackage()
+                        node.category == FileCategory.APK || lowerExt == "dex" -> {
+                            if (node.category == FileCategory.APK) {
+                                CompactMenuRow(Icons.Rounded.Android, "Inspect Package & Install") {
+                                    onDismiss(); onInspectPackage()
+                                }
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.Security,
+                                    label = "Sign / Verify APK",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_apk_signer_btn"
+                                ) {
+                                    onDismiss(); onOpenApkSigner()
+                                }
+                            }
+                            CompactMenuRow(
+                                icon = Icons.Rounded.DeveloperMode,
+                                label = "Decompile DEX / Smali",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                tag = "ctx_dex_smali_btn"
+                            ) {
+                                onDismiss(); onOpenDexSmali()
+                            }
+                        }
+                        lowerExt == "smali" -> {
+                            CompactMenuRow(
+                                icon = Icons.Rounded.Code,
+                                label = "Open in Smali Editor",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                tag = "ctx_smali_editor_btn"
+                            ) {
+                                onDismiss(); onOpenSmaliEditor()
+                            }
+                        }
+                        lowerExt == "db" || lowerExt == "sqlite" || lowerExt == "sqlite3" -> {
+                            CompactMenuRow(
+                                icon = Icons.Rounded.Storage,
+                                label = "Browse & Edit SQLite",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                tag = "ctx_sqlite_browser_btn"
+                            ) {
+                                onDismiss(); onOpenSqlite()
+                            }
+                        }
+                        lowerExt == "log" || lowerExt == "txt" -> {
+                            CompactMenuRow(
+                                icon = Icons.Rounded.BugReport,
+                                label = "Analyze in Logcat Viewer",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                tag = "ctx_logcat_viewer_btn"
+                            ) {
+                                onDismiss(); onOpenLogcat()
                             }
                         }
                         node.category == FileCategory.AUDIO -> {
@@ -496,6 +571,24 @@ fun ItemContextMenuSheet(
                             CompactMenuRow(Icons.Rounded.PlayArrow, "Play Audio in Folder") {
                                 onDismiss(); onPlayFolderAudio()
                             }
+                            CompactMenuRow(
+                                icon = Icons.Rounded.AccountTree,
+                                label = "Open in Git Client",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                tag = "ctx_git_client_btn"
+                            ) {
+                                onDismiss(); onOpenGitClient()
+                            }
+                        }
+                    }
+
+                    if (!node.isVirtualArchiveEntry) {
+                        CompactMenuRow(
+                            icon = Icons.Rounded.DeveloperMode,
+                            label = "Open in Workstation Studio",
+                            tag = "ctx_workstation_btn"
+                        ) {
+                            onDismiss(); onOpenWorkstation()
                         }
                     }
 

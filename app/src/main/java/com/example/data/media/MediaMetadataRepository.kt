@@ -38,6 +38,10 @@ data class MediaTagData(
     val title: String = "",
     val artist: String = "",
     val album: String = "",
+    val albumArtist: String = "",
+    val composer: String = "",
+    val discNumber: String = "",
+    val trackNumber: String = "",
     val genre: String = "",
     val mood: String = "",
     val bpm: Int = 0,
@@ -48,6 +52,9 @@ data class MediaTagData(
     val cameraModel: String = "",
     val durationMs: Long = 0L,
     val resolution: String = "",
+    val replayGainDb: Float = 0f,
+    val sampleRateHz: Int = 0,
+    val bitrateKbps: Int = 0,
     val isOfflineSaved: Boolean = false,
     val supportsEmbeddedWrite: Boolean = false,
     val lyrics: String = ""
@@ -174,11 +181,17 @@ class MediaMetadataRepository(private val context: Context) {
                                 title = v2.title?.takeIf { it.isNotBlank() } ?: tag.title,
                                 artist = v2.artist.orEmpty(),
                                 album = v2.album.orEmpty(),
+                                albumArtist = v2.albumArtist.orEmpty(),
+                                composer = v2.composer.orEmpty(),
+                                discNumber = v2.partOfSet.orEmpty(),
+                                trackNumber = v2.track.orEmpty(),
                                 genre = v2.genreDescription.orEmpty(),
                                 year = v2.year.orEmpty(),
                                 bpm = v2.bpm.coerceAtLeast(0),
                                 comment = v2.comment.orEmpty(),
-                                lyrics = v2.lyrics.orEmpty()
+                                lyrics = v2.lyrics.orEmpty(),
+                                sampleRateHz = mp3.sampleRate,
+                                bitrateKbps = mp3.bitrate
                             )
                         } else if (mp3.hasId3v1Tag()) {
                             val v1 = mp3.id3v1Tag
@@ -205,16 +218,30 @@ class MediaMetadataRepository(private val context: Context) {
                         val title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                         val artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                         val album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                        val albumArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                        val composer = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+                        val disc = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+                        val trackNo = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
                         val genre = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
                         val year = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
                         val dur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        val br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.div(1000) ?: 0
+                        val sr = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
+                        } else 0
                         tag = tag.copy(
                             title = if (tag.title == node.name.substringBeforeLast('.') && !title.isNullOrBlank()) title else tag.title,
                             artist = tag.artist.ifBlank { artist.orEmpty() },
                             album = tag.album.ifBlank { album.orEmpty() },
+                            albumArtist = tag.albumArtist.ifBlank { albumArtist.orEmpty() },
+                            composer = tag.composer.ifBlank { composer.orEmpty() },
+                            discNumber = tag.discNumber.ifBlank { disc.orEmpty() },
+                            trackNumber = tag.trackNumber.ifBlank { trackNo.orEmpty() },
                             genre = tag.genre.ifBlank { genre.orEmpty() },
                             year = tag.year.ifBlank { year.orEmpty() },
-                            durationMs = if (tag.durationMs > 0L) tag.durationMs else dur
+                            durationMs = if (tag.durationMs > 0L) tag.durationMs else dur,
+                            bitrateKbps = if (tag.bitrateKbps > 0) tag.bitrateKbps else br,
+                            sampleRateHz = if (tag.sampleRateHz > 0) tag.sampleRateHz else sr
                         )
                     } finally {
                         mmr.release()
@@ -271,6 +298,10 @@ class MediaMetadataRepository(private val context: Context) {
                 title = stored.optString("title", tag.title).ifBlank { tag.title },
                 artist = stored.optString("artist", tag.artist),
                 album = stored.optString("album", tag.album),
+                albumArtist = stored.optString("albumArtist", tag.albumArtist),
+                composer = stored.optString("composer", tag.composer),
+                discNumber = stored.optString("discNumber", tag.discNumber),
+                trackNumber = stored.optString("trackNumber", tag.trackNumber),
                 genre = stored.optString("genre", tag.genre),
                 mood = stored.optString("mood", tag.mood),
                 bpm = stored.optInt("bpm", tag.bpm),
@@ -278,6 +309,7 @@ class MediaMetadataRepository(private val context: Context) {
                 comment = stored.optString("comment", tag.comment),
                 copyright = stored.optString("copyright", tag.copyright),
                 dateTaken = stored.optString("dateTaken", tag.dateTaken),
+                replayGainDb = stored.optDouble("replayGainDb", tag.replayGainDb.toDouble()).toFloat(),
                 lyrics = stored.optString("lyrics", tag.lyrics).ifBlank { tag.lyrics }
             )
         }
@@ -315,6 +347,10 @@ class MediaMetadataRepository(private val context: Context) {
                                 tag.title = updated.title
                                 tag.artist = updated.artist
                                 tag.album = updated.album
+                                if (updated.albumArtist.isNotBlank()) tag.albumArtist = updated.albumArtist
+                                if (updated.composer.isNotBlank()) tag.composer = updated.composer
+                                if (updated.discNumber.isNotBlank()) tag.partOfSet = updated.discNumber
+                                if (updated.trackNumber.isNotBlank()) tag.track = updated.trackNumber
                                 tag.genreDescription = updated.genre
                                 tag.year = updated.year
                                 if (updated.bpm > 0) tag.bpm = updated.bpm
@@ -343,7 +379,7 @@ class MediaMetadataRepository(private val context: Context) {
                     }
                 }
 
-                // Always persist full fields (incl. Mood, BPM & Lyrics) to JSON index for fast sorting
+                // Always persist full fields (incl. Album Artist, Composer, Disc#, Track#, ReplayGain, Mood, BPM & Lyrics)
                 val index = loadIndex()
                 index.put(
                     node.path,
@@ -351,6 +387,10 @@ class MediaMetadataRepository(private val context: Context) {
                         put("title", updated.title)
                         put("artist", updated.artist)
                         put("album", updated.album)
+                        put("albumArtist", updated.albumArtist)
+                        put("composer", updated.composer)
+                        put("discNumber", updated.discNumber)
+                        put("trackNumber", updated.trackNumber)
                         put("genre", updated.genre)
                         put("mood", updated.mood)
                         put("bpm", updated.bpm)
@@ -358,6 +398,7 @@ class MediaMetadataRepository(private val context: Context) {
                         put("comment", updated.comment)
                         put("copyright", updated.copyright)
                         put("dateTaken", updated.dateTaken)
+                        put("replayGainDb", updated.replayGainDb.toDouble())
                         put("lyrics", updated.lyrics)
                     }
                 )
@@ -365,6 +406,76 @@ class MediaMetadataRepository(private val context: Context) {
                 embeddedMsg
             }
         }
+
+    /**
+     * Replaces embedded cover artwork inside an MP3 (ID3v2 APIC frame) or saves a sibling cover.jpg sidecar.
+     */
+    suspend fun replaceArtwork(node: FileNode, imageUri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                ?: error("Cannot read selected image")
+            require(bytes.isNotEmpty()) { "Selected image is empty" }
+            val mime = context.contentResolver.getType(imageUri) ?: "image/jpeg"
+            if (node.backend == BackendType.LOCAL && node.extension.equals("mp3", true)) {
+                val file = File(node.path)
+                if (file.exists() && file.canWrite()) {
+                    val mp3 = Mp3File(node.path)
+                    val tag = mp3.id3v2Tag ?: ID3v24Tag().also { mp3.id3v2Tag = it }
+                    tag.setAlbumImage(bytes, mime)
+                    val tmp = File(file.parentFile, ".tmp_art_${file.name}")
+                    mp3.save(tmp.absolutePath)
+                    if (tmp.exists() && tmp.length() > 0) {
+                        file.delete()
+                        tmp.renameTo(file)
+                        return@runCatching "Embedded cover art updated in ${node.name}"
+                    }
+                }
+            }
+            // Fallback: save sidecar cover image in cache dir keyed by track path
+            val artDir = File(context.filesDir, "Media/Artwork").apply { mkdirs() }
+            val key = node.path.hashCode().toUInt().toString(16)
+            val ext = if (mime.contains("png", true)) "png" else "jpg"
+            File(artDir, "$key.$ext").writeBytes(bytes)
+            "Saved custom artwork for ${node.name}"
+        }
+    }
+
+    /**
+     * Applies non-blank metadata fields across multiple selected audio tracks in one batch.
+     */
+    suspend fun batchUpdateMetadata(
+        nodes: List<FileNode>,
+        artist: String? = null,
+        album: String? = null,
+        albumArtist: String? = null,
+        composer: String? = null,
+        discNumber: String? = null,
+        genre: String? = null,
+        year: String? = null,
+        mood: String? = null,
+        comment: String? = null
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            var count = 0
+            for (n in nodes) {
+                val cur = readMetadata(n)
+                val updated = cur.copy(
+                    artist = artist?.takeIf { it.isNotBlank() } ?: cur.artist,
+                    album = album?.takeIf { it.isNotBlank() } ?: cur.album,
+                    albumArtist = albumArtist?.takeIf { it.isNotBlank() } ?: cur.albumArtist,
+                    composer = composer?.takeIf { it.isNotBlank() } ?: cur.composer,
+                    discNumber = discNumber?.takeIf { it.isNotBlank() } ?: cur.discNumber,
+                    genre = genre?.takeIf { it.isNotBlank() } ?: cur.genre,
+                    year = year?.takeIf { it.isNotBlank() } ?: cur.year,
+                    mood = mood?.takeIf { it.isNotBlank() } ?: cur.mood,
+                    comment = comment?.takeIf { it.isNotBlank() } ?: cur.comment
+                )
+                saveMetadata(n, updated)
+                count++
+            }
+            count
+        }
+    }
 
     /**
      * Automatically scans device storage via MediaStore.Audio.Media + workspace/external directories
@@ -476,7 +587,7 @@ class MediaMetadataRepository(private val context: Context) {
             buildList {
                 add(offlineMusicDir)
                 add(appMediaDir)
-                add(File(context.filesDir, "Workspace"))
+                add(File(context.filesDir, "DPF/Workspace"))
                 val extMusic = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                 val extDl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (extMusic.exists() && extMusic.canRead()) add(extMusic)
@@ -613,7 +724,7 @@ class MediaMetadataRepository(private val context: Context) {
 
         val scanRoots = buildList {
             add(appMediaDir)
-            add(File(context.filesDir, "Workspace"))
+            add(File(context.filesDir, "DPF/Workspace"))
             listOf(
                 Environment.DIRECTORY_MOVIES,
                 Environment.DIRECTORY_DCIM,

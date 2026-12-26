@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -73,6 +74,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
@@ -86,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -93,9 +96,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.FileClassifier
 import com.example.data.FileNode
+import com.example.data.audio.AudioDspManager
 import com.example.data.media.AudioFolderGroup
 import com.example.data.media.MediaPlaylist
 import com.example.data.media.MusicSortBy
@@ -280,6 +285,154 @@ fun MusicLibraryOverlay(
             }
 
             if (openPlaylist == null) {
+                val activeDsp by AudioDspManager.activePreset.collectAsStateWithLifecycle()
+                val dspEnabled by AudioDspManager.dspEnabled.collectAsStateWithLifecycle()
+
+                // Immersive Soundstage & DSP Add-on Hero Card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    musicAccent.copy(alpha = if (ext.isDark) 0.22f else 0.14f),
+                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+                                )
+                            )
+                        )
+                        .clickable {
+                            if (nowPlaying != null && nowPlaying.items.isNotEmpty()) {
+                                onOpenNowPlaying()
+                            } else if (filtered.isNotEmpty()) {
+                                onPlayTrack(filtered.map { it.node }, 0, true, "All Tracks")
+                            }
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = musicAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (nowPlaying?.isPlaying == true) "FEELING THE VIBE" else "SOUNDSTAGE DSP STUDIO",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = musicAccent,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = nowPlaying?.title ?: if (filtered.isNotEmpty()) "Shuffle ${filtered.size} Tracks" else "Your Immersive Audio Deck",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (dspEnabled) "${activeDsp.name} • Active in Music & Video" else "DSP Bypassed • Tap switch to engage",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (filtered.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = musicAccent
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            if (nowPlaying != null && nowPlaying.items.isNotEmpty()) {
+                                                onTogglePlayPause()
+                                            } else {
+                                                onPlayTrack(filtered.map { it.node }, 0, true, "All Tracks")
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("music_hero_play_btn")
+                                    ) {
+                                        Icon(
+                                            when {
+                                                nowPlaying?.isPlaying == true -> Icons.Rounded.Pause
+                                                nowPlaying != null -> Icons.Rounded.PlayArrow
+                                                else -> Icons.Rounded.Shuffle
+                                            },
+                                            contentDescription = "Play or shuffle library",
+                                            tint = onMusicAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        DancingWaveformVisualizer(
+                            isPlaying = nowPlaying?.isPlaying == true,
+                            accentColor = musicAccent,
+                            barCount = 26,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                        )
+
+                        // Quick DSP Add-on Toggle Strip
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = dspEnabled,
+                                onClick = { AudioDspManager.toggleDsp(!dspEnabled) },
+                                label = { Text(if (dspEnabled) "DSP ON" else "DSP OFF", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = musicAccent.copy(alpha = 0.24f),
+                                    selectedLabelColor = musicAccent
+                                )
+                            )
+                            AudioDspManager.PRESETS.forEach { preset ->
+                                val selected = dspEnabled && activeDsp.id == preset.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        AudioDspManager.toggleDsp(true)
+                                        AudioDspManager.selectPreset(preset)
+                                    },
+                                    label = {
+                                        Text(
+                                            preset.name.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = musicAccent.copy(alpha = 0.20f),
+                                        selectedLabelColor = musicAccent
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 SecondaryScrollableTabRow(
                     selectedTabIndex = selectedTab,
                     edgePadding = 8.dp,

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,16 +40,21 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.FolderSpecial
@@ -77,8 +83,11 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewColumn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -157,13 +166,23 @@ import com.example.ui.components.CreateArchiveStudioDialog
 import com.example.ui.components.CreateItemDialog
 import com.example.ui.components.CreateItemKind
 import com.example.ui.components.DesktopShortcutsDialog
+import com.example.ui.components.DexSmaliStudioSheet
 import com.example.ui.components.DiskMapSheet
 import com.example.ui.components.DuplicateFinderSheet
 import com.example.ui.components.FilePropertiesSheet
+import com.example.ui.components.FloatingBasketNotification
+import com.example.ui.components.GitClientSheet
 import com.example.ui.components.ItemContextMenuSheet
 import com.example.ui.components.LocalFoldPosture
+import com.example.ui.components.ApkSignerSheet
+import com.example.ui.components.BatchMetadataEditorSheet
+import com.example.ui.components.LogcatViewerSheet
 import com.example.ui.components.MetadataEditorSheet
 import com.example.ui.components.OperationCenterSheet
+import com.example.ui.components.SelectionBasketSheet
+import com.example.ui.components.SqliteDatabaseBrowserSheet
+import com.example.ui.components.TextDiffViewerSheet
+import com.example.ui.components.BinaryDiffViewerSheet
 import com.example.ui.components.PackageInspectorSheet
 import com.example.ui.components.PaneView
 import com.example.ui.components.RecycleBinSheet
@@ -174,7 +193,18 @@ import com.example.ui.components.TextInputDialog
 import com.example.ui.components.ThemeStudioOverlay
 import com.example.ui.components.TransferActionBar
 import com.example.ui.components.TransferProgressDialog
+import com.example.data.OperatingModeManager
+import com.example.data.SelectionBasketManager
+import com.example.data.WorkspaceProductivityEngine
+import com.example.data.PaneComparisonResult
+import com.example.ui.components.AppHubCallbacks
+import com.example.ui.components.BatchRenameSheet
+import com.example.ui.components.OperatingModeSelectorSheet
+import com.example.ui.components.PaneComparisonSheet
+import com.example.ui.components.PaneVaultAppsSheet
 import com.example.ui.components.Windows11SettingsOverlay
+import com.example.ui.components.WorkstationStudioHub
+import com.example.ui.components.WorkstationStudioTab
 import com.example.ui.components.desktopSplitResizeCursor
 import com.example.ui.components.rememberFoldPosture
 import com.example.ui.components.resolveEffectiveLayoutMode
@@ -185,6 +215,7 @@ import com.example.ui.media.HexEditorViewer
 import com.example.ui.media.ImageGalleryViewer
 import com.example.ui.media.MusicLibraryOverlay
 import com.example.ui.media.PdfDocumentViewer
+import com.example.ui.media.SmaliEditorSheet
 import com.example.ui.media.TextCodeEditorViewer
 import com.example.ui.media.VideoLibraryOverlay
 import com.example.ui.theme.LocalPaneVaultColors
@@ -271,6 +302,24 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val showOperationCenter by viewModel.showOperationCenter.collectAsStateWithLifecycle()
     val showRemoteSheet by viewModel.showRemoteSheet.collectAsStateWithLifecycle()
     val showCommandPalette by viewModel.showCommandPalette.collectAsStateWithLifecycle()
+    var showBasketSheet by remember { mutableStateOf(false) }
+    var showAppsHub by remember { mutableStateOf(false) }
+    var showModeSelector by remember { mutableStateOf(false) }
+    var showBatchRenameSheet by remember { mutableStateOf(false) }
+    var paneCompareResult by remember { mutableStateOf<PaneComparisonResult?>(null) }
+    var comparePairFiles by remember { mutableStateOf<Pair<java.io.File, java.io.File>?>(null) }
+    var showWorkstationStudio by remember { mutableStateOf(false) }
+    var workstationInitialFile by remember { mutableStateOf<java.io.File?>(null) }
+    var workstationInitialTab by remember { mutableStateOf<WorkstationStudioTab?>(null) }
+    var gitClientDir by remember { mutableStateOf<java.io.File?>(null) }
+    var sqliteTargetFile by remember { mutableStateOf<java.io.File?>(null) }
+    var logcatTargetState by remember { mutableStateOf<Pair<Boolean, java.io.File?>?>(null) }
+    var dexTargetFile by remember { mutableStateOf<java.io.File?>(null) }
+    var apkSignerTargetFile by remember { mutableStateOf<java.io.File?>(null) }
+    var smaliTargetFile by remember { mutableStateOf<java.io.File?>(null) }
+    var batchMetadataTargets by remember { mutableStateOf<List<FileNode>?>(null) }
+    val operatingMode by OperatingModeManager.currentMode.collectAsStateWithLifecycle()
+    val basketItems by SelectionBasketManager.basketItems.collectAsStateWithLifecycle()
     val inlineTelemetry by viewModel.inlineTelemetry.collectAsStateWithLifecycle()
     val expandedStorageLocationIds by viewModel.expandedStorageLocationIds.collectAsStateWithLifecycle()
     val copyTelemetryText: (String, String) -> Unit = { label, value ->
@@ -477,11 +526,54 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         !showOperationCenter &&
         !showRemoteSheet &&
         !showCommandPalette &&
+        !showAppsHub &&
+        !showModeSelector &&
+        !showBatchRenameSheet &&
+        paneCompareResult == null &&
+        !showWorkstationStudio &&
+        gitClientDir == null &&
+        sqliteTargetFile == null &&
+        logcatTargetState == null &&
+        dexTargetFile == null &&
+        apkSignerTargetFile == null &&
+        smaliTargetFile == null &&
+        batchMetadataTargets == null &&
         contextMenuTarget == null &&
         inspectingPackage == null &&
         activeDialog == ActiveDialog.NONE
 
     var autoFoldAdapt by remember { mutableStateOf(true) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isWorkspaceInteractive) {
+        showExitConfirmDialog = true
+    }
+
+    if (showExitConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirmDialog = false },
+            title = { Text("Exit PaneVault") },
+            text = { Text("Do you want to push the app to the background or exit immediately?") },
+            confirmButton = {
+                Button(onClick = {
+                    showExitConfirmDialog = false
+                    val activity = context as? android.app.Activity
+                    activity?.moveTaskToBack(true)
+                }) {
+                    Text("Push to Background")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    showExitConfirmDialog = false
+                    val activity = context as? android.app.Activity
+                    activity?.finishAffinity()
+                }) {
+                    Text("Kill Immediately")
+                }
+            }
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -764,6 +856,17 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
                     Spacer(modifier = Modifier.weight(1f))
 
+                    IconButton(
+                        onClick = { showAppsHub = true },
+                        modifier = Modifier.testTag("top_all_apps_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Apps,
+                            contentDescription = "All PaneVault Apps & Workstation",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     if (preferences.showTopQuickActions) {
                         if (!isCompactPhoneBar) {
                             if (preferences.featureMusicLibraryEnabled) {
@@ -907,6 +1010,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         )
                                     }
                                     DropdownMenuItem(
+                                        text = { Text("Workstation Studio") },
+                                        leadingIcon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = null) },
+                                        onClick = {
+                                            showTopOverflowMenu = false
+                                            workstationInitialFile = null
+                                            workstationInitialTab = WorkstationStudioTab.GIT
+                                            showWorkstationStudio = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_refresh)) },
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                                         onClick = { showTopOverflowMenu = false; viewModel.refreshBoth() }
@@ -1011,49 +1124,29 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(if (isCompactPhoneBar) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (ramLabel.isNotBlank()) {
-                            HudMetricChip(
-                                icon = Icons.Rounded.Memory,
-                                label = ramLabel
-                            )
-                        }
-                        if (storageLabel.isNotBlank()) {
-                            HudMetricChip(
-                                icon = Icons.Rounded.Storage,
-                                label = storageLabel
-                            )
-                        }
+                        HudActionPill(
+                            icon = Icons.Rounded.Apps,
+                            label = "Apps & Tools",
+                            highlighted = true,
+                            onClick = { showAppsHub = true },
+                            tag = "hud_all_apps_chip"
+                        )
+                        HudActionPill(
+                            icon = Icons.Rounded.DeveloperMode,
+                            label = "Studio",
+                            onClick = {
+                                workstationInitialFile = null
+                                workstationInitialTab = WorkstationStudioTab.GIT
+                                showWorkstationStudio = true
+                            },
+                            tag = "hud_studio_chip"
+                        )
                         HudActionPill(
                             icon = Icons.Rounded.AddCircleOutline,
                             label = "Create",
-                            highlighted = true,
                             onClick = { activeDialog = ActiveDialog.CREATE_UNIFIED },
                             tag = "hud_create_chip"
                         )
-                        if (preferences.featureDiskMapEnabled) {
-                            HudActionPill(
-                                icon = Icons.Rounded.PieChart,
-                                label = "Disk Map",
-                                onClick = { viewModel.openDiskMap(activePaneId) },
-                                tag = "hud_diskmap_chip"
-                            )
-                        }
-                        if (preferences.featureAdvancedSearchEnabled) {
-                            HudActionPill(
-                                icon = Icons.Rounded.ManageSearch,
-                                label = "Search+",
-                                onClick = { viewModel.openAdvancedSearch() },
-                                tag = "hud_advsearch_chip"
-                            )
-                        }
-                        if (preferences.featureDuplicateFinderEnabled) {
-                            HudActionPill(
-                                icon = Icons.Rounded.FilterNone,
-                                label = "Duplicates",
-                                onClick = { viewModel.openDuplicateFinder() },
-                                tag = "hud_duplicates_chip"
-                            )
-                        }
                         if (preferences.featureMusicLibraryEnabled) {
                             HudActionPill(
                                 icon = Icons.Rounded.LibraryMusic,
@@ -1070,14 +1163,6 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tag = "hud_video_chip"
                             )
                         }
-                        if (preferences.featureAppManagerEnabled) {
-                            HudActionPill(
-                                icon = Icons.Rounded.Android,
-                                label = "Apps",
-                                onClick = { viewModel.openAppManager() },
-                                tag = "hud_apps_chip"
-                            )
-                        }
                         val clip = clipboard
                         if (clip != null && clip.nodes.isNotEmpty()) {
                             HudActionPill(
@@ -1088,16 +1173,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tag = "hud_paste_chip"
                             )
                         }
-                        HudMetricChip(
-                            icon = Icons.Rounded.DeveloperBoard,
-                            label = "ABI $primaryAbi"
-                        )
-                        if (preferences.featureDesktopShortcutsEnabled) {
-                            HudActionPill(
-                                icon = Icons.Rounded.Keyboard,
-                                label = "Keys (F1)",
-                                onClick = { showShortcutsDialog = true },
-                                tag = "hud_keys_chip"
+                        if (ramLabel.isNotBlank()) {
+                            HudMetricChip(
+                                icon = Icons.Rounded.Memory,
+                                label = ramLabel
+                            )
+                        }
+                        if (storageLabel.isNotBlank()) {
+                            HudMetricChip(
+                                icon = Icons.Rounded.Storage,
+                                label = storageLabel
                             )
                         }
                         HudActionPill(
@@ -1153,6 +1238,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             },
                             modifier = Modifier.fillMaxHeight()
                         ) {
+                            NavigationRailItem(
+                                selected = showAppsHub,
+                                onClick = { showAppsHub = true },
+                                icon = { Icon(Icons.Rounded.Apps, contentDescription = "All Apps") },
+                                label = { Text("Apps", maxLines = 1) }
+                            )
                             NavigationRailItem(
                                 selected = false,
                                 onClick = { storageSheetPane = activePaneId },
@@ -1223,6 +1314,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     label = { Text("Themes", maxLines = 1) }
                                 )
                             }
+                            NavigationRailItem(
+                                selected = showWorkstationStudio,
+                                onClick = {
+                                    workstationInitialFile = null
+                                    workstationInitialTab = WorkstationStudioTab.GIT
+                                    showWorkstationStudio = true
+                                },
+                                icon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = "Workstation") },
+                                label = { Text("Studio", maxLines = 1) }
+                            )
                             Spacer(Modifier.weight(1f))
                             if (preferences.featureDesktopShortcutsEnabled) {
                                 NavigationRailItem(
@@ -1767,7 +1868,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         else viewModel.deleteSelected()
                     },
                     onInfo = { viewModel.inspectSelectedProperties() },
-                    onEditTags = { viewModel.openMetadataEditorForSelected() },
+                    onEditTags = {
+                        val selectedAudio = viewModel.selectedNodes(activePaneId).filter { it.category == FileCategory.AUDIO }
+                        if (selectedAudio.size >= 2) {
+                            batchMetadataTargets = selectedAudio
+                        } else {
+                            viewModel.openMetadataEditorForSelected()
+                        }
+                    },
                     onShare = { viewModel.selectedNodes(activePaneId).firstOrNull()?.let(viewModel::shareNode) },
                     onNewFolder = { activeDialog = ActiveDialog.NEW_FOLDER },
                     onNewFile = { activeDialog = ActiveDialog.NEW_FILE },
@@ -2290,6 +2398,30 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
             onOpenWith = { viewModel.openWithExternal(cmNode) },
             onShare = { viewModel.shareNode(cmNode) },
+            onOpenWorkstation = {
+                workstationInitialFile = java.io.File(cmNode.path)
+                workstationInitialTab = null
+                showWorkstationStudio = true
+            },
+            onOpenGitClient = {
+                val target = java.io.File(cmNode.path)
+                gitClientDir = if (target.isDirectory) target else (target.parentFile ?: viewModel.repository.workspaceDir)
+            },
+            onOpenSqlite = {
+                sqliteTargetFile = java.io.File(cmNode.path)
+            },
+            onOpenLogcat = {
+                logcatTargetState = true to java.io.File(cmNode.path)
+            },
+            onOpenDexSmali = {
+                dexTargetFile = java.io.File(cmNode.path)
+            },
+            onOpenApkSigner = {
+                apkSignerTargetFile = java.io.File(cmNode.path)
+            },
+            onOpenSmaliEditor = {
+                smaliTargetFile = java.io.File(cmNode.path)
+            },
             onDismiss = viewModel::dismissContextMenu
         )
     }
@@ -2358,6 +2490,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onPlayAudioForSync = { audioNode ->
                 viewModel.playFromMusicLibrary(listOf(audioNode), 0, false, "Lyrics Studio")
             },
+            onReplaceArtwork = { uri -> viewModel.replaceMediaArtwork(node, uri) },
             onSave = { updated -> viewModel.saveEditedMetadata(node, updated) },
             onDismiss = viewModel::dismissMetadataEditor
         )
@@ -2600,6 +2733,58 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (preferences.featureAddonsEnabled) {
                     add(CommandAction("addons", "Add-ons Manager", "Tools", "Extend workspace tools", icon = Icons.Rounded.Extension) { viewModel.openAddonManager() })
                 }
+                add(CommandAction("workstation_studio", "Developer Workstation Studio", "Dev", "Git, DEX/Smali, SQLite, Logcat", icon = Icons.Rounded.DeveloperMode) {
+                    workstationInitialFile = null
+                    workstationInitialTab = WorkstationStudioTab.GIT
+                    showWorkstationStudio = true
+                })
+                add(CommandAction("git_client", "Git Client", "Dev", activePane.currentLabel, icon = Icons.Rounded.AccountTree) {
+                    val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
+                    gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
+                })
+                add(CommandAction("logcat_viewer", "Live Logcat & Issue Finder", "Dev", "Highlight errors & detect issues", icon = Icons.Rounded.BugReport) {
+                    logcatTargetState = true to null
+                })
+                add(CommandAction("dex_smali_studio", "DEX Decompiler & Recompiler", "Dev", "Inspect & edit DEX / APK bytecode", icon = Icons.Rounded.Android) {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
+                        dexTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.DEX_SMALI
+                        showWorkstationStudio = true
+                    }
+                })
+                add(CommandAction("apk_signer", "APK Signer & Verifier", "Dev", "Sign v1/v2/v3, generate keystore, verify", icon = Icons.Rounded.Security) {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && sel.extension.equals("apk", true)) {
+                        apkSignerTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.APK_SIGNER
+                        showWorkstationStudio = true
+                    }
+                })
+                add(CommandAction("smali_editor", "Smali Bytecode Editor", "Dev", "Syntax check, outline & opcodes", icon = Icons.Rounded.Code) {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && sel.extension.equals("smali", true)) {
+                        smaliTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
+                        showWorkstationStudio = true
+                    }
+                })
+                add(CommandAction("sqlite_browser", "SQLite Browser & Editor", "Dev", "Browse tables & run SQL", icon = Icons.Rounded.Storage) {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
+                        sqliteTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.DATABASE
+                        showWorkstationStudio = true
+                    }
+                })
                 if (preferences.featureDualPaneEnabled) {
                     add(CommandAction("layout", "Cycle Layout Mode", "View", "Split vertical / horizontal / single", "F9", icon = Icons.Rounded.ViewColumn) { viewModel.cycleLayoutMode() })
                 }
@@ -2617,6 +2802,333 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         CommandPaletteOverlay(
             actions = paletteActions,
             onDismiss = viewModel::closeCommandPalette
+        )
+    }
+
+    // Non-intrusive floating Selection Basket notification
+    if (viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showBasketSheet) {
+        val bottomClearance = if (transferProgress != null && progressDialogHidden) 156.dp else 86.dp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(bottom = bottomClearance),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            FloatingBasketNotification(
+                onOpenBasket = { showBasketSheet = true }
+            )
+        }
+    }
+
+    if (showBasketSheet) {
+        SelectionBasketSheet(
+            onDismiss = { showBasketSheet = false },
+            onPerformBatchCopy = { files ->
+                showBasketSheet = false
+                viewModel.transferBasketFiles(files, move = false)
+            },
+            onPerformBatchMove = { files ->
+                showBasketSheet = false
+                viewModel.transferBasketFiles(files, move = true)
+            },
+            onPerformBatchDelete = { files ->
+                showBasketSheet = false
+                viewModel.deleteBasketFiles(files)
+            },
+            onPerformBatchZip = { files ->
+                showBasketSheet = false
+                viewModel.zipBasketFiles(files)
+            },
+            onPerformBatchRename = { files ->
+                showBasketSheet = false
+                viewModel.notifyMessage("Opening ${files.size} basket item(s) — select files in pane for regex rename")
+            },
+            onComparePair = { fileA, fileB ->
+                showBasketSheet = false
+                comparePairFiles = fileA to fileB
+            }
+        )
+    }
+
+    comparePairFiles?.let { (fileA, fileB) ->
+        val isText = remember(fileA.path, fileB.path) {
+            val catA = FileClassifier.classifyExtension(fileA.extension)
+            val catB = FileClassifier.classifyExtension(fileB.extension)
+            catA == FileCategory.TEXT_CODE || catB == FileCategory.TEXT_CODE
+        }
+        if (isText) {
+            TextDiffViewerSheet(
+                fileA = fileA,
+                fileB = fileB,
+                onDismiss = { comparePairFiles = null },
+                onSaveMerged = { merged ->
+                    runCatching {
+                        val out = java.io.File(fileA.parentFile, "merged_${fileA.name}")
+                        out.writeText(merged)
+                        viewModel.refreshBoth()
+                        viewModel.notifyMessage("Saved merged file: ${out.name}")
+                    }.onFailure { err ->
+                        viewModel.notifyMessage(err.message ?: "Failed to save merged file")
+                    }
+                    comparePairFiles = null
+                }
+            )
+        } else {
+            BinaryDiffViewerSheet(
+                fileA = fileA,
+                fileB = fileB,
+                onDismiss = { comparePairFiles = null }
+            )
+        }
+    }
+
+    if (showWorkstationStudio) {
+        val wsDir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+            ?.takeIf { it.isDirectory }
+            ?: viewModel.repository.workspaceDir
+        WorkstationStudioHub(
+            initialDir = wsDir,
+            initialFile = workstationInitialFile,
+            initialTab = workstationInitialTab,
+            rootEnabled = rootActive,
+            onRefreshFiles = viewModel::refreshBoth,
+            onDismiss = { showWorkstationStudio = false }
+        )
+    }
+
+    gitClientDir?.let { dir ->
+        GitClientSheet(
+            directory = dir,
+            embedded = false,
+            onRefreshFiles = viewModel::refreshBoth,
+            onDismiss = { gitClientDir = null }
+        )
+    }
+
+    sqliteTargetFile?.let { dbFile ->
+        SqliteDatabaseBrowserSheet(
+            file = dbFile,
+            embedded = false,
+            onDismiss = { sqliteTargetFile = null }
+        )
+    }
+
+    logcatTargetState?.let { (_, logFile) ->
+        LogcatViewerSheet(
+            file = logFile,
+            useRoot = rootActive,
+            embedded = false,
+            onDismiss = { logcatTargetState = null }
+        )
+    }
+
+    dexTargetFile?.let { dexOrApk ->
+        DexSmaliStudioSheet(
+            file = dexOrApk,
+            embedded = false,
+            onRefreshFiles = viewModel::refreshBoth,
+            onDismiss = { dexTargetFile = null }
+        )
+    }
+
+    apkSignerTargetFile?.let { apkFile ->
+        val defaultDir = apkFile.parentFile ?: viewModel.repository.workspaceDir
+        ApkSignerSheet(
+            initialApk = apkFile,
+            defaultDir = defaultDir,
+            embedded = false,
+            onRefreshFiles = viewModel::refreshBoth,
+            onDismiss = { apkSignerTargetFile = null }
+        )
+    }
+
+    batchMetadataTargets?.let { tracks ->
+        BatchMetadataEditorSheet(
+            trackCount = tracks.size,
+            onApply = { artist, album, albumArtist, composer, discNumber, genre, year, mood, comment ->
+                viewModel.batchUpdateMediaMetadata(
+                    nodes = tracks,
+                    artist = artist,
+                    album = album,
+                    albumArtist = albumArtist,
+                    composer = composer,
+                    discNumber = discNumber,
+                    genre = genre,
+                    year = year,
+                    mood = mood,
+                    comment = comment
+                )
+                batchMetadataTargets = null
+            },
+            onDismiss = { batchMetadataTargets = null }
+        )
+    }
+
+    smaliTargetFile?.let { smaliFile ->
+        val content = remember(smaliFile) {
+            runCatching { smaliFile.readText() }.getOrElse { "" }
+        }
+        SmaliEditorSheet(
+            title = smaliFile.name,
+            initialContent = content,
+            targetFile = smaliFile,
+            onSaveToFile = { updated ->
+                runCatching {
+                    smaliFile.writeText(updated)
+                    viewModel.refreshBoth()
+                    viewModel.notifyMessage("Saved ${smaliFile.name}")
+                }.onFailure { err ->
+                    viewModel.notifyMessage(err.message ?: "Failed to save ${smaliFile.name}")
+                }
+            },
+            onDismiss = { smaliTargetFile = null }
+        )
+    }
+
+    if (showAppsHub) {
+        PaneVaultAppsSheet(
+            preferences = preferences,
+            operatingMode = operatingMode,
+            rootGranted = rootActive,
+            musicCount = musicTracks.size,
+            videoCount = videoItems.size,
+            recycleBinCount = recycleBinItems.size,
+            basketCount = basketItems.size,
+            callbacks = AppHubCallbacks(
+                onOpenLocation = { id -> viewModel.openLocationById(id) },
+                onOpenMusic = { viewModel.openMusicLibrary() },
+                onOpenVideo = { viewModel.openVideoLibrary() },
+                onOpenMediaFolder = { viewModel.openLocationById("app_media") },
+                onOpenDocumentsFolder = { viewModel.openLocationById("app_docs") },
+                onOpenTextEditor = { viewModel.openActiveOrSelectedInEditor() },
+                onOpenThemeStudio = { viewModel.openThemeStudio() },
+                onOpenRecycleBin = { viewModel.openRecycleBin() },
+                onOpenBasket = { showBasketSheet = true },
+                onOpenAppManager = { viewModel.openAppManager() },
+                onOpenArchiveStudio = { activeDialog = ActiveDialog.CREATE_UNIFIED },
+                onOpenPaneCompare = {
+                    val engine = WorkspaceProductivityEngine(context)
+                    paneCompareResult = engine.comparePanes(leftPane.files, rightPane.files)
+                },
+                onOpenBatchRename = {
+                    val sel = viewModel.selectedNodes(activePaneId)
+                    if (sel.isEmpty()) {
+                        viewModel.notifyMessage("Select one or more files first to batch rename")
+                    } else {
+                        showBatchRenameSheet = true
+                    }
+                },
+                onOpenRemote = { viewModel.openRemoteSheet() },
+                onOpenDiskMap = { viewModel.openDiskMap(activePaneId) },
+                onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
+                onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
+                onOpenOperationCenter = { viewModel.openOperationCenter() },
+                onOpenAddons = { viewModel.openAddonManager() },
+                onOpenWorkstationHub = { tab ->
+                    workstationInitialFile = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    workstationInitialTab = tab
+                    showWorkstationStudio = true
+                },
+                onOpenGit = {
+                    val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
+                    gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
+                },
+                onOpenDexSmali = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
+                        dexTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.DEX_SMALI
+                        showWorkstationStudio = true
+                    }
+                },
+                onOpenApkSigner = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && sel.extension.equals("apk", true)) {
+                        apkSignerTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.APK_SIGNER
+                        showWorkstationStudio = true
+                    }
+                },
+                onOpenSmaliEditor = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && sel.extension.equals("smali", true)) {
+                        smaliTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
+                        showWorkstationStudio = true
+                    }
+                },
+                onOpenSqlite = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
+                        sqliteTargetFile = sel
+                    } else {
+                        workstationInitialFile = sel
+                        workstationInitialTab = WorkstationStudioTab.DATABASE
+                        showWorkstationStudio = true
+                    }
+                },
+                onOpenLogcat = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                    logcatTargetState = true to sel?.takeIf { it.isFile && (it.extension.equals("log", true) || it.extension.equals("txt", true)) }
+                },
+                onOpenHexEditor = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                    if (sel != null && !sel.isDirectory) {
+                        viewModel.openHexEditor(sel)
+                    } else {
+                        workstationInitialFile = sel?.let { java.io.File(it.path) }
+                        workstationInitialTab = WorkstationStudioTab.FIRMWARE
+                        showWorkstationStudio = true
+                    }
+                },
+                onOpenCommandPalette = { viewModel.openCommandPalette() },
+                onOpenModeSelector = { showModeSelector = true },
+                onOpenShortcuts = { showShortcutsDialog = true },
+                onOpenSettings = { showSettingsSheet = true }
+            ),
+            onDismiss = { showAppsHub = false }
+        )
+    }
+
+    if (showModeSelector) {
+        OperatingModeSelectorSheet(
+            onDismiss = { showModeSelector = false }
+        )
+    }
+
+    paneCompareResult?.let { cmp ->
+        PaneComparisonSheet(
+            leftLabel = leftPane.currentLabel,
+            rightLabel = rightPane.currentLabel,
+            comparison = cmp,
+            onClose = { paneCompareResult = null }
+        )
+    }
+
+    if (showBatchRenameSheet) {
+        val sel = viewModel.selectedNodes(activePaneId)
+        BatchRenameSheet(
+            selectedNodes = sel,
+            onApplyBatchRename = { pairs ->
+                val preview = pairs.map { (node, newName) ->
+                    com.example.data.addons.RenamePreviewItem(
+                        nodeId = node.id,
+                        oldName = node.name,
+                        newName = newName,
+                        path = node.path
+                    )
+                }
+                viewModel.applyBatchRename(preview)
+                showBatchRenameSheet = false
+            },
+            onClose = { showBatchRenameSheet = false }
         )
     }
 }

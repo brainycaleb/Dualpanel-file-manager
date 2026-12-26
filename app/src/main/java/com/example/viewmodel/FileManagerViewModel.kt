@@ -45,6 +45,8 @@ import com.example.data.TransferProgress
 import com.example.data.TreeRow
 import com.example.data.ViewerTarget
 import com.example.data.WorkspaceToolsEngine
+import com.example.data.audio.AudioDspManager
+import com.example.data.audio.DspPreset
 import com.example.data.ops.FileOperationService
 import com.example.data.ops.OperationJobItem
 import com.example.data.ops.OperationJobStatus
@@ -419,24 +421,24 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 prefsRepo.setRootModeEnabled(false)
             }
 
-            // Pane A opens with Workspace expanded in tree view; Pane B opens with Media expanded!
+            // Pane A opens with sanitized DPF folder expanded (Workspace, Fonts, Add-ons, Themes); Pane B opens with Media!
             val locs = repository.buildStorageLocations(
                 safBookmarks = currentPrefs.safBookmarks,
                 rootGranted = currentPrefs.rootModeEnabled && status.availability == RootAvailability.GRANTED
             )
-            val workspaceNode = locs.firstOrNull { it.id == "app_workspace" }?.toDriveNode()
+            val dpfNode = locs.firstOrNull { it.id == "dpf_root" }?.toDriveNode()
             val mediaNode = locs.firstOrNull { it.id == "app_media" }?.toDriveNode()
 
             _leftPane.update {
-                val initPath = repository.workspaceDir.absolutePath
+                val initPath = repository.dpfDir.absolutePath
                 it.copy(
                     currentPath = initPath,
-                    currentLabel = "Workspace",
+                    currentLabel = "DPF",
                     backend = BackendType.LOCAL,
-                    focusedDirKey = workspaceNode?.id,
-                    expandedKeys = setOfNotNull(workspaceNode?.id),
-                    breadcrumbs = buildBreadcrumbs(initPath, null, "Workspace", BackendType.LOCAL),
-                    tabs = listOf(PaneTab(id = "left_tab_init", label = "Workspace", path = initPath, backend = BackendType.LOCAL, viewMode = PaneViewMode.TREE, focusedDirKey = workspaceNode?.id)),
+                    focusedDirKey = dpfNode?.id,
+                    expandedKeys = setOfNotNull(dpfNode?.id),
+                    breadcrumbs = buildBreadcrumbs(initPath, null, "DPF", BackendType.LOCAL),
+                    tabs = listOf(PaneTab(id = "left_tab_init", label = "DPF", path = initPath, backend = BackendType.LOCAL, viewMode = PaneViewMode.TREE, focusedDirKey = dpfNode?.id)),
                     activeTabIndex = 0
                 )
             }
@@ -444,12 +446,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 val initPath = repository.mediaDir.absolutePath
                 it.copy(
                     currentPath = initPath,
-                    currentLabel = "Media",
+                    currentLabel = "Media Files",
                     backend = BackendType.LOCAL,
                     focusedDirKey = mediaNode?.id,
                     expandedKeys = setOfNotNull(mediaNode?.id),
-                    breadcrumbs = buildBreadcrumbs(initPath, null, "Media", BackendType.LOCAL),
-                    tabs = listOf(PaneTab(id = "right_tab_init", label = "Media", path = initPath, backend = BackendType.LOCAL, viewMode = PaneViewMode.TREE, focusedDirKey = mediaNode?.id)),
+                    breadcrumbs = buildBreadcrumbs(initPath, null, "Media Files", BackendType.LOCAL),
+                    tabs = listOf(PaneTab(id = "right_tab_init", label = "Media Files", path = initPath, backend = BackendType.LOCAL, viewMode = PaneViewMode.TREE, focusedDirKey = mediaNode?.id)),
                     activeTabIndex = 0
                 )
             }
@@ -457,7 +459,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             // Rebuild initial tree skeletons and asynchronously load expanded drive roots
             rebuildTree(PaneId.LEFT, locs)
             rebuildTree(PaneId.RIGHT, locs)
-            workspaceNode?.let { fetchTreeChildren(PaneId.LEFT, it, locs) }
+            dpfNode?.let { fetchTreeChildren(PaneId.LEFT, it, locs) }
             mediaNode?.let { fetchTreeChildren(PaneId.RIGHT, it, locs) }
 
             // Background full-storage media scan (music & videos)
@@ -2140,6 +2142,191 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun filesToLocalNodes(files: List<File>): List<FileNode> = files.mapNotNull { file ->
+        if (!file.exists()) null
+        else {
+            val ext = if (file.isDirectory) "" else file.extension
+            FileNode(
+                id = "local:${file.absolutePath}",
+                name = file.name,
+                path = file.absolutePath,
+                uri = null,
+                isDirectory = file.isDirectory,
+                sizeBytes = if (file.isFile) file.length() else 0L,
+                lastModifiedMillis = file.lastModified(),
+                mimeType = if (file.isDirectory) "resource/folder" else FileClassifier.mimeTypeForExtension(ext),
+                extension = ext,
+                category = if (file.isDirectory) FileCategory.FOLDER else FileClassifier.classifyExtension(ext),
+                isReadable = file.canRead(),
+                isWritable = file.canWrite(),
+                backend = BackendType.LOCAL
+            )
+        }
+    }
+
+    fun transferBasketFiles(files: List<File>, move: Boolean) {
+        val items = filesToLocalNodes(files)
+        if (items.isEmpty()) {
+            _events.tryEmit(UiEvent.Snackbar("No accessible files in selection basket", isError = true))
+            return
+        }
+        val destPane = getActivePane()
+        val verb = if (move) "Moving" else "Copying"
+        val destLabel = destPane.currentLabel
+        transferJob?.cancel()
+        transferJob = viewModelScope.launch {
+            val tracker = TransferTracker(
+                title = "$verb basket to $destLabel",
+                totalFiles = items.size,
+                operationKind = if (move) "Move" else "Copy"
+            )
+            var successCount = 0
+            var lastError: String? = null
+            var cancelled = false
+            try {
+                val plan = repository.estimateTransferPlan(items) { name, f, b ->
+                    tracker.emitScanning(name, f, b)
+                }
+                tracker.updateTotals(plan.totalFiles, plan.totalBytes)
+                val rootOn = effectiveRootEnabled()
+                items.forEach { node ->
+                    val res = repository.copyOrMoveNode(
+                        source = node,
+                        destPane = destPane,
+                        move = move,
+                        rootEnabled = rootOn,
+                        onProgress = { fileName, bytesDelta, filesDone ->
+                            tracker.onDelta(fileName, bytesDelta, filesDone)
+                        }
+                    )
+                    if (res.isSuccess) successCount++
+                    else {
+                        val err = res.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        lastError = err?.message
+                    }
+                }
+            } catch (_: CancellationException) {
+                cancelled = true
+            } finally {
+                val elapsed = com.example.data.FileClassifier.formatElapsedCompact(tracker.elapsedMillis)
+                clearTransferState(
+                    tracker,
+                    finalStatus = when {
+                        cancelled -> OperationJobStatus.CANCELLED
+                        successCount == items.size -> OperationJobStatus.COMPLETED
+                        else -> OperationJobStatus.FAILED
+                    },
+                    finalDetail = "Basket $successCount/${items.size} in $elapsed"
+                )
+                if (!cancelled && successCount > 0) {
+                    com.example.data.SelectionBasketManager.clear()
+                }
+                followArchiveRedirectIfNeeded(destPane.id)
+                refreshBoth()
+                when {
+                    cancelled -> _events.tryEmit(UiEvent.Snackbar("Basket $verb cancelled"))
+                    successCount == items.size -> _events.tryEmit(
+                        UiEvent.Snackbar("${if (move) "Moved" else "Copied"} $successCount basket item(s) to $destLabel")
+                    )
+                    else -> _events.tryEmit(
+                        UiEvent.Snackbar("Basket transferred $successCount/${items.size}: ${lastError ?: "Error"}", isError = true)
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteBasketFiles(files: List<File>) {
+        val items = filesToLocalNodes(files)
+        if (items.isEmpty()) return
+        transferJob?.cancel()
+        transferJob = viewModelScope.launch {
+            val tracker = TransferTracker(
+                title = "Deleting basket items",
+                totalFiles = items.size,
+                operationKind = "Delete"
+            )
+            tracker.emit(force = true)
+            var count = 0
+            var lastErr: String? = null
+            var cancelled = false
+            try {
+                val rootOn = effectiveRootEnabled()
+                items.forEach { node ->
+                    OperationPauseGate.awaitIfPaused()
+                    val res = repository.deleteNode(node, rootOn)
+                    if (res.isSuccess) count++
+                    else {
+                        val err = res.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        lastErr = err?.message
+                    }
+                    tracker.onDelta(node.name, 0L, 1)
+                }
+            } catch (_: CancellationException) {
+                cancelled = true
+            } finally {
+                clearTransferState(tracker)
+                if (!cancelled && count > 0) {
+                    com.example.data.SelectionBasketManager.clear()
+                }
+                refreshBoth()
+                when {
+                    cancelled -> _events.tryEmit(UiEvent.Snackbar("Basket delete cancelled"))
+                    count == items.size -> _events.tryEmit(UiEvent.Snackbar("Deleted $count basket item(s)"))
+                    else -> _events.tryEmit(UiEvent.Snackbar("Deleted $count/${items.size}: ${lastErr ?: "Error"}", isError = true))
+                }
+            }
+        }
+    }
+
+    fun zipBasketFiles(files: List<File>) {
+        val items = filesToLocalNodes(files)
+        if (items.isEmpty()) return
+        val destPane = getActivePane()
+        val archiveName = "basket_${System.currentTimeMillis() / 1000}.zip"
+        transferJob?.cancel()
+        transferJob = viewModelScope.launch {
+            val tracker = TransferTracker(
+                title = "Archiving basket",
+                totalFiles = items.size,
+                operationKind = "Archive"
+            )
+            tracker.emit(force = true)
+            val result = try {
+                repository.createArchiveFromNodes(
+                    sources = items,
+                    destPane = destPane,
+                    options = ArchiveCreateOptions(
+                        archiveName = archiveName,
+                        format = ArchiveFormat.ZIP,
+                        saveToOppositePane = false
+                    ),
+                    rootEnabled = effectiveRootEnabled(),
+                    onProgress = { name, bytesDelta, filesDone ->
+                        tracker.onDelta(name, bytesDelta, filesDone)
+                    }
+                )
+            } catch (e: CancellationException) {
+                clearTransferState(tracker)
+                _events.tryEmit(UiEvent.Snackbar("Basket archive cancelled"))
+                return@launch
+            }
+            clearTransferState(tracker)
+            result.fold(
+                onSuccess = { created ->
+                    com.example.data.SelectionBasketManager.clear()
+                    refreshBoth()
+                    _events.tryEmit(UiEvent.Snackbar("Archived basket to $created"))
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Basket archive failed", isError = true))
+                }
+            )
+        }
+    }
+
     private fun followArchiveRedirectIfNeeded(paneId: PaneId) {
         val state = getPane(paneId)
         val vp = repository.parseArchiveVirtualPath(state.currentPath) ?: return
@@ -3093,9 +3280,53 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun saveEqSettings(enabled: Boolean, preset: String, preampDb: Float, bandsDb: List<Float>) {
-        AudioPlaybackController.updateEq(enabled, preampDb, bandsDb)
+    fun saveEqSettings(
+        enabled: Boolean,
+        preset: String,
+        preampDb: Float,
+        bandsDb: List<Float>,
+        stereoWidth: Float? = null,
+        tubeHarmonics: Float? = null
+    ) {
+        val matchedDsp = AudioDspManager.PRESETS.firstOrNull {
+            it.name.equals(preset, ignoreCase = true) || it.id.equals(preset, ignoreCase = true)
+        }
+        val effectiveWidth = stereoWidth ?: matchedDsp?.spatialStereoWidth ?: AudioDspManager.activePreset.value.spatialStereoWidth
+        val effectiveTube = tubeHarmonics ?: matchedDsp?.tubeHarmonics ?: AudioDspManager.activePreset.value.tubeHarmonics
+        AudioDspManager.toggleDsp(enabled)
+        if (matchedDsp != null) AudioDspManager.selectPreset(matchedDsp)
+        AudioPlaybackController.updateEq(enabled, preampDb, bandsDb, effectiveWidth, effectiveTube)
         viewModelScope.launch { prefsRepo.saveEqSettings(enabled, preset, preampDb, bandsDb) }
+    }
+
+    fun applyDspPreset(preset: DspPreset) {
+        AudioDspManager.toggleDsp(true)
+        AudioDspManager.selectPreset(preset)
+        AudioPlaybackController.updateEq(
+            enabled = true,
+            preampDb = preset.preampDb,
+            bandsDb = preset.bandsDb,
+            stereoWidth = preset.spatialStereoWidth,
+            tubeHarmonics = preset.tubeHarmonics
+        )
+        viewModelScope.launch {
+            prefsRepo.saveEqSettings(true, preset.name, preset.preampDb, preset.bandsDb)
+        }
+    }
+
+    fun toggleDspEngine(enabled: Boolean) {
+        AudioDspManager.toggleDsp(enabled)
+        val active = AudioDspManager.activePreset.value
+        AudioPlaybackController.updateEq(
+            enabled = enabled,
+            preampDb = active.preampDb,
+            bandsDb = active.bandsDb,
+            stereoWidth = active.spatialStereoWidth,
+            tubeHarmonics = active.tubeHarmonics
+        )
+        viewModelScope.launch {
+            prefsRepo.saveEqSettings(enabled, active.name, active.preampDb, active.bandsDb)
+        }
     }
 
     fun saveCrossfadeSeconds(seconds: Int) {
@@ -3146,6 +3377,62 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 },
                 onFailure = { err ->
                     _events.tryEmit(UiEvent.Snackbar(err.message ?: "Failed to save metadata", isError = true))
+                }
+            )
+        }
+    }
+
+    fun replaceMediaArtwork(node: FileNode, imageUri: Uri) {
+        viewModelScope.launch {
+            mediaMetadata.replaceArtwork(node, imageUri).fold(
+                onSuccess = { msg ->
+                    val refreshed = mediaMetadata.readMetadata(node)
+                    _editingMetadata.value = node to refreshed
+                    _activeTrackTags.value = refreshed.copy(isOfflineSaved = mediaMetadata.isSavedOffline(node))
+                    AudioPlaybackController.refreshCurrentArtwork()
+                    AudioPlaybackController.refreshCurrentTags()
+                    if (_showMusicLibrary.value) scanMusicLibrary()
+                    _events.tryEmit(UiEvent.Snackbar(msg))
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Failed to replace artwork", isError = true))
+                }
+            )
+        }
+    }
+
+    fun batchUpdateMediaMetadata(
+        nodes: List<FileNode>,
+        artist: String?,
+        album: String?,
+        albumArtist: String?,
+        composer: String?,
+        discNumber: String?,
+        genre: String?,
+        year: String?,
+        mood: String?,
+        comment: String?
+    ) {
+        viewModelScope.launch {
+            mediaMetadata.batchUpdateMetadata(
+                nodes = nodes,
+                artist = artist,
+                album = album,
+                albumArtist = albumArtist,
+                composer = composer,
+                discNumber = discNumber,
+                genre = genre,
+                year = year,
+                mood = mood,
+                comment = comment
+            ).fold(
+                onSuccess = { count ->
+                    AudioPlaybackController.refreshCurrentTags()
+                    if (_showMusicLibrary.value) scanMusicLibrary()
+                    _events.tryEmit(UiEvent.Snackbar("Updated metadata for $count track(s)"))
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Batch tag edit failed", isError = true))
                 }
             )
         }
@@ -3215,16 +3502,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (playlist.isEmpty()) return
         val safeIdx = index.coerceIn(0, playlist.lastIndex)
         val prefs = preferences.value
+        val activeDsp = AudioDspManager.activePreset.value
+        val dspOn = AudioDspManager.dspEnabled.value
         AudioPlaybackController.playQueue(
             context = getApplication<Application>(),
             items = playlist,
             initialIndex = safeIdx,
             startShuffled = startShuffled,
             playlistLabel = playlistLabel,
-            eqEnabled = prefs.eqEnabled,
-            eqPreampDb = prefs.eqPreampDb,
-            eqBandsDb = prefs.eqBandsDb,
-            crossfadeSeconds = prefs.crossfadeSeconds
+            eqEnabled = dspOn || prefs.eqEnabled,
+            eqPreampDb = if (dspOn) activeDsp.preampDb else prefs.eqPreampDb,
+            eqBandsDb = if (dspOn) activeDsp.bandsDb else prefs.eqBandsDb,
+            crossfadeSeconds = prefs.crossfadeSeconds,
+            stereoWidth = if (dspOn) activeDsp.spatialStereoWidth else 1.0f,
+            tubeHarmonics = if (dspOn) activeDsp.tubeHarmonics else 0.0f
         )
         _showMusicLibrary.value = false
         _viewerTarget.value = ViewerTarget.AudioPlayer(
@@ -3594,8 +3885,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openAddonsFolder() {
         _showAddonManager.value = false
-        val loc = currentLocations().firstOrNull { it.id == "app_addons" } ?: return
-        navigateToLocation(_activePaneId.value, loc)
+        navigateToLocation(
+            _activePaneId.value,
+            StorageLocation(
+                id = "dpf_addons",
+                label = "Add-ons",
+                subtitle = "DPF / Add-ons",
+                path = repository.addonsDir.absolutePath,
+                backend = BackendType.LOCAL
+            )
+        )
     }
 
     fun requestRunAddonAction(pkg: AddonPackage, action: AddonAction) {
@@ -3623,13 +3922,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 inputValues = inputs,
                 rootEnabled = effectiveRootEnabled(),
                 onApplyEqPreset = { preset ->
+                    val matched = AudioDspManager.PRESETS.firstOrNull {
+                        it.name.equals(preset.presetName, ignoreCase = true) ||
+                            it.name.contains(preset.presetName, ignoreCase = true)
+                    }
                     saveEqSettings(
                         enabled = true,
-                        preset = preset.presetName,
+                        preset = matched?.name ?: preset.presetName,
                         preampDb = preset.preampDb,
-                        bandsDb = preset.bandsDb
+                        bandsDb = preset.bandsDb,
+                        stereoWidth = matched?.spatialStereoWidth ?: 1.0f,
+                        tubeHarmonics = matched?.tubeHarmonics ?: 0.0f
                     )
                     preset.crossfadeSeconds?.let { saveCrossfadeSeconds(it) }
+                    _events.tryEmit(UiEvent.Snackbar("DSP active in Music & Video: ${matched?.name ?: preset.presetName}"))
                 }
             ).fold(
                 onSuccess = { result ->
@@ -3720,13 +4026,34 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openThemesFolder() {
         _showThemeStudio.value = false
-        val loc = currentLocations().firstOrNull { it.id == "app_themes" } ?: return
-        navigateToLocation(_activePaneId.value, loc)
+        navigateToLocation(
+            _activePaneId.value,
+            StorageLocation(
+                id = "dpf_themes",
+                label = "Themes",
+                subtitle = "DPF / Themes",
+                path = repository.themesDir.absolutePath,
+                backend = BackendType.LOCAL
+            )
+        )
     }
 
     fun openFontsFolder() {
         _showThemeStudio.value = false
-        val loc = currentLocations().firstOrNull { it.id == "app_fonts" } ?: return
+        navigateToLocation(
+            _activePaneId.value,
+            StorageLocation(
+                id = "dpf_fonts",
+                label = "Fonts",
+                subtitle = "DPF / Fonts",
+                path = repository.fontsDir.absolutePath,
+                backend = BackendType.LOCAL
+            )
+        )
+    }
+
+    fun openLocationById(id: String) {
+        val loc = currentLocations().firstOrNull { it.id == id } ?: return
         navigateToLocation(_activePaneId.value, loc)
     }
 

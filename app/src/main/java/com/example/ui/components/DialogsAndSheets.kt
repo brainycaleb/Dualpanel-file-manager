@@ -35,7 +35,9 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Folder
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -744,11 +747,16 @@ fun StorageLocationsSheet(
                     val icon = when {
                         loc.backend == BackendType.ROOT -> Icons.Rounded.Security
                         loc.isRemovableOrSaf -> Icons.Rounded.Folder
-                        loc.id == "ext_app" -> Icons.Rounded.PhoneAndroid
+                        loc.id == "internal_shared" -> Icons.Rounded.PhoneAndroid
+                        loc.id == "app_docs" -> Icons.Rounded.Description
+                        loc.id == "app_media" -> Icons.Rounded.PhotoLibrary
+                        loc.id == "app_archives" -> Icons.Rounded.FolderZip
+                        loc.id == "dpf_root" -> Icons.Rounded.Dashboard
                         else -> Icons.Rounded.Storage
                     }
                     val tint = when {
                         loc.backend == BackendType.ROOT -> LocalPaneVaultColors.current.rootAccent
+                        loc.id == "dpf_root" -> MaterialTheme.colorScheme.tertiary
                         loc.isRemovableOrSaf -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.primary
                     }

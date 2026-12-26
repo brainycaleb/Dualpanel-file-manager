@@ -124,7 +124,7 @@ data class PaneState(
     val id: PaneId,
     val currentPath: String = "",
     val currentUri: Uri? = null,
-    val currentLabel: String = "Workspace",
+    val currentLabel: String = "DPF",
     val backend: BackendType = BackendType.LOCAL,
     val canNavigateUp: Boolean = false,
     val files: List<FileNode> = emptyList(),

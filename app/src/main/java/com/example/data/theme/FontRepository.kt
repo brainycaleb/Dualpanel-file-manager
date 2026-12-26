@@ -49,7 +49,7 @@ class FontRepository(private val context: Context) {
 
     /** Public folder visible in PaneVault's tree view for dropping `.ttf`/`.otf` fonts */
     val workspaceFontsDir: File
-        get() = File(context.filesDir, "Fonts").apply { mkdirs() }
+        get() = File(context.filesDir, "DPF/Fonts").apply { mkdirs() }
 
     /** Internal registry of validated installed fonts */
     private val installedFontsDir: File

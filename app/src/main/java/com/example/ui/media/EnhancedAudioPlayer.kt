@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
@@ -62,6 +66,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
@@ -72,8 +77,10 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -85,6 +92,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +103,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -104,9 +113,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AppPreferences
+import com.example.data.BackendType
 import com.example.data.FileClassifier
 import com.example.data.FileNode
+import com.example.data.audio.AudioConvertPreset
+import com.example.data.audio.AudioDspManager
+import com.example.data.audio.AudioStudioEngine
 import com.example.data.audio.EqConstants
+import com.example.data.audio.TenBandEqAudioProcessor
 import com.example.data.media.AudioPlaybackController
 import com.example.data.media.MediaPlaylist
 import com.example.data.media.RepeatCycle
@@ -114,6 +128,10 @@ import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
 import com.example.ui.theme.ThemedWallpaperBackdrop
 import com.example.ui.theme.contrastingInk
+import kotlinx.coroutines.launch
+import android.net.Uri
+import java.io.File
+import java.util.Locale
 
 /**
  * Full-screen Now Playing UI connected to the background [com.example.data.media.PaneVaultAudioService].
@@ -168,11 +186,19 @@ fun EnhancedAudioPlayerViewer(
     }
 
     var showEqSheet by remember { mutableStateOf(false) }
+    var showDspSheet by remember { mutableStateOf(false) }
+    var showTrimConvertSheet by remember { mutableStateOf(false) }
     var showCrossfadeRow by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showLyricsView by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val activeDsp by AudioDspManager.activePreset.collectAsStateWithLifecycle()
+    val dspEnabled by AudioDspManager.dspEnabled.collectAsStateWithLifecycle()
+    val advancedDsp by AudioDspManager.advanced.collectAsStateWithLifecycle()
 
     val parsedLyrics = remember(state.currentTags?.lyrics) {
         parsePlayerLyrics(state.currentTags?.lyrics.orEmpty())
@@ -192,8 +218,15 @@ fun EnhancedAudioPlayerViewer(
         }
     }
 
-    LaunchedEffect(preferences.eqEnabled, preferences.eqPreampDb, preferences.eqBandsDb) {
-        AudioPlaybackController.updateEq(preferences.eqEnabled, preferences.eqPreampDb, preferences.eqBandsDb)
+    LaunchedEffect(activeDsp, dspEnabled, advancedDsp) {
+        AudioPlaybackController.updateEq(
+            enabled = dspEnabled,
+            preampDb = activeDsp.preampDb,
+            bandsDb = activeDsp.bandsDb,
+            stereoWidth = advancedDsp.stereoWidth,
+            tubeHarmonics = advancedDsp.tubeHarmonics
+        )
+        AudioPlaybackController.applyAdvancedDsp(advancedDsp)
     }
     LaunchedEffect(preferences.crossfadeSeconds) {
         AudioPlaybackController.updateCrossfade(preferences.crossfadeSeconds)
@@ -283,17 +316,24 @@ fun EnhancedAudioPlayerViewer(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 6.dp))
+                if (!isVeryShortScreen) {
+                    Spacer(modifier = Modifier.weight(0.5f))
+                } else {
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
 
-                // Embedded Album Art OR Interactive Synced Lyrics Deck
+                // Immersive Spinning Vinyl Turntable OR Interactive Synced Lyrics Deck
                 val artRadius = (style.cornerRadius * 1.6f).coerceIn(14.dp, 28.dp)
+                val artBitmap = remember(state.embeddedArt) { state.embeddedArt?.asImageBitmap() }
                 Box(
                     modifier = Modifier
                         .sizeIn(maxWidth = maxArtEdge, maxHeight = maxArtEdge)
-                        .fillMaxWidth(if (showLyricsView) 0.94f else 0.76f)
+                        .fillMaxWidth(if (showLyricsView) 0.94f else 0.78f)
                         .aspectRatio(if (showLyricsView) 0.95f else 1f)
-                        .clip(RoundedCornerShape(artRadius))
-                        .background(cardDeckBg)
+                        .then(
+                            if (showLyricsView) Modifier.clip(RoundedCornerShape(artRadius)).background(cardDeckBg)
+                            else Modifier
+                        )
                         .clickable { showLyricsView = !showLyricsView },
                     contentAlignment = Alignment.Center
                 ) {
@@ -377,28 +417,12 @@ fun EnhancedAudioPlayerViewer(
                             }
                         }
                     } else {
-                        val art = state.embeddedArt
-                        if (art != null) {
-                            Image(
-                                bitmap = art.asImageBitmap(),
-                                contentDescription = "Album art",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(R.drawable.audio_cover_default_1798106329335),
-                                contentDescription = "Album artwork",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        rotationZ = if (state.isPlaying) spinAngle else 0f
-                                        scaleX = 1.15f
-                                        scaleY = 1.15f
-                                    }
-                            )
-                        }
+                        VinylTurntableDisc(
+                            isPlaying = state.isPlaying,
+                            artworkBitmap = artBitmap,
+                            accentColor = musicAccent,
+                            discSize = maxArtEdge
+                        )
                         if (state.crossfadeActiveLabel != null) {
                             Surface(
                                 color = Color.Black.copy(alpha = 0.72f),
@@ -420,7 +444,24 @@ fun EnhancedAudioPlayerViewer(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 16.dp))
+                // Bottom-anchored ergonomic thumb-reach zone
+                if (!isVeryShortScreen) {
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Live Audio Spectrum Waveform
+                DancingWaveformVisualizer(
+                    isPlaying = state.isPlaying,
+                    accentColor = musicAccent,
+                    barCount = if (isNarrowWidth) 22 else 30,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 10.dp))
 
                 // Track Info + Favorite Heart + Add to Playlist
                 Row(
@@ -447,12 +488,29 @@ fun EnhancedAudioPlayerViewer(
                             state.currentTags?.album?.takeIf { it.isNotBlank() }?.let { add(it) }
                             state.currentTags?.year?.takeIf { it.isNotBlank() }?.let { add(it) }
                             state.currentTags?.bpm?.takeIf { it > 0 }?.let { add("$it BPM") }
+                            state.currentTags?.discNumber?.takeIf { it.isNotBlank() }?.let { add("Disc $it") }
                         }.joinToString(" • ")
                         if (tagMeta.isNotBlank()) {
                             Text(
                                 text = tagMeta,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
                                 color = ext.badgeAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        val fmtInfo = state.audioFormatInfo.ifBlank {
+                            buildList {
+                                add(current.extension.uppercase(Locale.ROOT).ifBlank { "AUDIO" })
+                                state.currentTags?.sampleRateHz?.takeIf { it > 0 }?.let { add(String.format(Locale.US, "%.1f kHz", it / 1000f)) }
+                                state.currentTags?.bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
+                            }.joinToString(" • ")
+                        }
+                        if (fmtInfo.isNotBlank()) {
+                            Text(
+                                text = "$fmtInfo${if (advancedDsp.replayGainLinear > 1.05f) " • RG ${String.format(Locale.US, "%.1fx", advancedDsp.replayGainLinear)}" else ""}${if (state.gaplessEnabled && preferences.crossfadeSeconds == 0) " • Gapless" else ""}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                color = musicAccent.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -488,6 +546,16 @@ fun EnhancedAudioPlayerViewer(
                         inactiveBg = chipBg,
                         borderColor = chipBorder,
                         onClick = { showLyricsView = !showLyricsView }
+                    )
+                    PlayerActionChip(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = if (dspEnabled) "DSP: ${activeDsp.name.substringBefore(" ")}" else "DSP Off",
+                        active = dspEnabled,
+                        accentColor = musicAccent,
+                        inactiveInk = onBg,
+                        inactiveBg = chipBg,
+                        borderColor = chipBorder,
+                        onClick = { showDspSheet = true }
                     )
                     PlayerActionChip(
                         icon = Icons.Rounded.Equalizer,
@@ -538,6 +606,26 @@ fun EnhancedAudioPlayerViewer(
                         inactiveBg = chipBg,
                         borderColor = chipBorder,
                         onClick = { onEditMetadata(current) }
+                    )
+                    PlayerActionChip(
+                        icon = Icons.Rounded.Waves,
+                        label = if (state.gaplessEnabled) "Gapless" else "Gap Off",
+                        active = state.gaplessEnabled,
+                        accentColor = musicAccent,
+                        inactiveInk = onBg,
+                        inactiveBg = chipBg,
+                        borderColor = chipBorder,
+                        onClick = { AudioPlaybackController.setGapless(!state.gaplessEnabled) }
+                    )
+                    PlayerActionChip(
+                        icon = Icons.Rounded.ContentCut,
+                        label = "Trim/Conv",
+                        active = false,
+                        accentColor = musicAccent,
+                        inactiveInk = onBg,
+                        inactiveBg = chipBg,
+                        borderColor = chipBorder,
+                        onClick = { showTrimConvertSheet = true }
                     )
                     PlayerActionChip(
                         icon = Icons.Rounded.Share,
@@ -663,6 +751,330 @@ fun EnhancedAudioPlayerViewer(
                     IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.testTag("audio_queue_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Up Next queue", tint = onBg)
                     }
+                }
+            }
+        }
+    }
+
+    // Premium DSP Add-ons Sheet (Synced with Video Player & Add-ons Manager)
+    if (showDspSheet) {
+        ModalBottomSheet(onDismissRequest = { showDspSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Premium DSP Add-ons",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            "Applies live across Music Player & Video Player",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = dspEnabled,
+                        onCheckedChange = { enabled ->
+                            AudioDspManager.toggleDsp(enabled)
+                            onSaveEq(enabled, activeDsp.name, activeDsp.preampDb, activeDsp.bandsDb)
+                        },
+                        modifier = Modifier.testTag("audio_dsp_master_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // ReplayGain (up to 400x) & Loudness Normalisation Card
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("ReplayGain Amplifier", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        "${String.format(Locale.US, "%.1fx", advancedDsp.replayGainLinear)} (${TenBandEqAudioProcessor.linearToDbLabel(advancedDsp.replayGainLinear)})",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = advancedDsp.replayGainLinear.coerceIn(1f, 400f),
+                                    onValueChange = { AudioDspManager.setReplayGainMultiplier(it) },
+                                    valueRange = 1f..400f,
+                                    modifier = Modifier.testTag("audio_replaygain_slider")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(1f, 2f, 5f, 10f, 50f, 100f, 200f, 400f).forEach { mult ->
+                                        FilterChip(
+                                            selected = kotlin.math.abs(advancedDsp.replayGainLinear - mult) < 0.4f,
+                                            onClick = { AudioDspManager.setReplayGainMultiplier(mult) },
+                                            label = { Text("${mult.toInt()}x", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Loudness Normalisation", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                        Text("Target ${String.format(Locale.US, "%.0f", advancedDsp.loudnessTargetLufs)} LUFS auto-leveling", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = advancedDsp.loudnessNormEnabled,
+                                        onCheckedChange = { AudioDspManager.updateAdvanced { s -> s.copy(loudnessNormEnabled = it) } }
+                                    )
+                                }
+                                if (advancedDsp.loudnessNormEnabled) {
+                                    Slider(
+                                        value = advancedDsp.loudnessTargetLufs,
+                                        onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(loudnessTargetLufs = it) } },
+                                        valueRange = -24f..-6f
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Advanced DSP Effects Beyond Equalizer
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("DSP Effects Rack", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { AudioDspManager.resetAdvancedEffects() },
+                                        label = { Text("Reset", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                                Text("Sub-Bass Boost: ${(advancedDsp.bassBoost * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.bassBoost, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(bassBoost = it) } })
+                                Text("Stereo Room Reverb: ${(advancedDsp.reverbMix * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.reverbMix, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(reverbMix = it) } })
+                                Text("Dynamic Compressor: ${(advancedDsp.compressorAmount * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.compressorAmount, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(compressorAmount = it) } })
+                                Text("Headphone Crossfeed: ${(advancedDsp.crossfeedAmount * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.crossfeedAmount, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(crossfeedAmount = it) } })
+                                Text("3D Stereo Width: ${(advancedDsp.stereoWidth * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.stereoWidth, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(stereoWidth = it) } }, valueRange = 0.5f..2.0f)
+                                Text("Tube Harmonics: ${(advancedDsp.tubeHarmonics * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                                Slider(value = advancedDsp.tubeHarmonics, onValueChange = { AudioDspManager.updateAdvanced { s -> s.copy(tubeHarmonics = it) } })
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = advancedDsp.monoFold,
+                                        onClick = { AudioDspManager.updateAdvanced { s -> s.copy(monoFold = !s.monoFold) } },
+                                        label = { Text("Mono Downmix") }
+                                    )
+                                    FilterChip(
+                                        selected = advancedDsp.limiterEnabled,
+                                        onClick = { AudioDspManager.updateAdvanced { s -> s.copy(limiterEnabled = !s.limiterEnabled) } },
+                                        label = { Text("Soft Limiter") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    items(AudioDspManager.PRESETS, key = { it.id }) { preset ->
+                        val isSelected = dspEnabled && activeDsp.id == preset.id
+                        val badges = buildList {
+                            if (preset.spatialStereoWidth > 1.01f) add("Spatial ${String.format(Locale.US, "%.0f%%", preset.spatialStereoWidth * 100)}")
+                            if (preset.tubeHarmonics > 0.01f) add("Tube ${String.format(Locale.US, "%.0f%%", preset.tubeHarmonics * 100)}")
+                            if (preset.bassBoost > 0.01f) add("Bass ${(preset.bassBoost * 100).toInt()}%")
+                            if (preset.reverbMix > 0.01f) add("Reverb ${(preset.reverbMix * 100).toInt()}%")
+                            if (preset.compressorAmount > 0.01f) add("Comp ${(preset.compressorAmount * 100).toInt()}%")
+                            if (preset.crossfeedAmount > 0.01f) add("XFeed ${(preset.crossfeedAmount * 100).toInt()}%")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    AudioDspManager.toggleDsp(true)
+                                    AudioDspManager.selectPreset(preset)
+                                    onSaveEq(true, preset.name, preset.preampDb, preset.bandsDb)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        preset.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        preset.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (badges.isNotEmpty()) {
+                                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            badges.forEach { badge ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHighest
+                                                ) {
+                                                    Text(
+                                                        badge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Active DSP preset",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Audio Trimming & Format Conversion Presets Sheet
+    if (showTrimConvertSheet) {
+        ModalBottomSheet(onDismissRequest = { showTrimConvertSheet = false }) {
+            val totalMs = state.durationMs.coerceAtLeast(1000L)
+            var trimRange by remember(current.id, totalMs) { mutableStateOf(0f..totalMs.toFloat()) }
+            var selectedPreset by remember { mutableStateOf(AudioConvertPreset.AAC_192) }
+            var isConverting by remember { mutableStateOf(false) }
+            var progress by remember { mutableFloatStateOf(0f) }
+            var resultMsg by remember { mutableStateOf<String?>(null) }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Audio Trim & Convert Studio", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    "Trim range: ${FileClassifier.formatDuration(trimRange.start.toLong())} → ${FileClassifier.formatDuration(trimRange.endInclusive.toLong())}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = mono),
+                    color = musicAccent
+                )
+                RangeSlider(
+                    value = trimRange,
+                    onValueChange = { trimRange = it },
+                    valueRange = 0f..totalMs.toFloat()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = false, onClick = { trimRange = state.positionMs.toFloat().coerceIn(0f, trimRange.endInclusive)..trimRange.endInclusive }, label = { Text("Set Start = Now") })
+                    FilterChip(selected = false, onClick = { trimRange = trimRange.start..state.positionMs.toFloat().coerceIn(trimRange.start, totalMs.toFloat()) }, label = { Text("Set End = Now") })
+                }
+                Text("Conversion Preset", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                AudioConvertPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = selectedPreset == preset,
+                        onClick = { selectedPreset = preset },
+                        label = { Text("${preset.label} — ${preset.subtitle}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (isConverting) {
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    Text("Exporting ${(progress * 100).toInt()}%…", style = MaterialTheme.typography.labelSmall)
+                }
+                resultMsg?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Button(
+                    onClick = {
+                        val srcUri = when {
+                            current.backend == BackendType.SAF && current.uri != null -> current.uri
+                            else -> Uri.fromFile(File(current.path))
+                        }
+                        val outDir = if (current.backend == BackendType.LOCAL) File(current.path).parentFile ?: context.filesDir else context.filesDir
+                        val outFile = File(outDir, "${current.name.substringBeforeLast('.')}_trim_${selectedPreset.id}.${selectedPreset.extension}")
+                        isConverting = true
+                        progress = 0f
+                        resultMsg = null
+                        scope.launch {
+                            AudioStudioEngine.trimAndConvert(
+                                context = context,
+                                sourceUri = srcUri,
+                                outputFile = outFile,
+                                startMs = trimRange.start.toLong(),
+                                endMs = trimRange.endInclusive.toLong(),
+                                preset = selectedPreset,
+                                onProgress = { progress = it }
+                            ).fold(
+                                onSuccess = { saved -> resultMsg = "Exported: ${saved.name} (${FileClassifier.formatBytes(saved.length())})" },
+                                onFailure = { err -> resultMsg = "Error: ${err.message ?: "Conversion failed"}" }
+                            )
+                            isConverting = false
+                        }
+                    },
+                    enabled = !isConverting,
+                    modifier = Modifier.fillMaxWidth().testTag("audio_trim_convert_btn")
+                ) {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Export Trimmed Audio")
                 }
             }
         }

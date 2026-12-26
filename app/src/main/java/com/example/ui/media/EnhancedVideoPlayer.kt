@@ -36,12 +36,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Edit
@@ -139,7 +142,15 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.audio.AudioDspManager
+import com.example.data.audio.DspPreset
+import com.example.data.audio.TenBandEqAudioProcessor
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
@@ -159,7 +170,26 @@ import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.components.LocalFoldPosture
 import com.example.ui.theme.LocalPaneVaultStyle
 import com.example.ui.theme.contrastingInk
+import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.example.data.media.OnlineSubtitleClient
+import com.example.data.media.SubtitleSearchResult
+import com.example.data.media.SubtitleSource
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -180,6 +210,74 @@ private enum class OrientationPref(val label: String, val androidMode: Int) {
 }
 
 private enum class ActiveDragAxis { NONE, HORIZONTAL, BRIGHTNESS, VOLUME }
+
+private enum class DecoderMode(val label: String, val subtitle: String) {
+    AUTO_FALLBACK("Auto Fallback", "Prefer hardware, fall back to software on error"),
+    HARDWARE_ONLY("Hardware", "Force hardware MediaCodec decoders"),
+    SOFTWARE_ONLY("Software", "Force software decoders (c2.android / OMX.google)")
+}
+
+private data class VideoStreamSnapshot(
+    val videoMime: String = "",
+    val videoCodecs: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val frameRate: Float = 0f,
+    val videoBitrateBps: Int = -1,
+    val hdrLabel: String = "SDR",
+    val isHdr: Boolean = false,
+    val colorSpace: String = "Default",
+    val colorRange: String = "Limited",
+    val videoDecoderName: String = "Detecting…",
+    val audioMime: String = "",
+    val audioCodecs: String = "",
+    val audioSampleRateHz: Int = 0,
+    val audioChannels: Int = 0,
+    val audioBitrateBps: Int = -1,
+    val renderedFrames: Int = 0,
+    val droppedFrames: Int = 0
+)
+
+@OptIn(UnstableApi::class)
+private fun describeHdrAndColor(colorInfo: ColorInfo?): Triple<String, String, String> {
+    val hdr = when (colorInfo?.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> "HDR10 (PQ)"
+        C.COLOR_TRANSFER_HLG -> "HDR (HLG)"
+        C.COLOR_TRANSFER_LINEAR -> "Linear HDR"
+        else -> "SDR"
+    }
+    val space = when (colorInfo?.colorSpace) {
+        C.COLOR_SPACE_BT2020 -> "BT.2020"
+        C.COLOR_SPACE_BT709 -> "BT.709"
+        C.COLOR_SPACE_BT601 -> "BT.601"
+        else -> "Auto"
+    }
+    val range = when (colorInfo?.colorRange) {
+        C.COLOR_RANGE_FULL -> "Full (0–255)"
+        C.COLOR_RANGE_LIMITED -> "Limited (16–235)"
+        else -> "Auto"
+    }
+    return Triple(hdr, space, range)
+}
+
+@OptIn(UnstableApi::class)
+private fun buildDecoderAwareSelector(mode: DecoderMode): MediaCodecSelector = when (mode) {
+    DecoderMode.AUTO_FALLBACK -> MediaCodecSelector.DEFAULT
+    DecoderMode.HARDWARE_ONLY -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+        val hw = all.filter { !it.softwareOnly }
+        hw.ifEmpty { all }
+    }
+    DecoderMode.SOFTWARE_ONLY -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+        val sw = all.filter {
+            it.softwareOnly ||
+                it.name.startsWith("c2.android.", ignoreCase = true) ||
+                it.name.startsWith("OMX.google.", ignoreCase = true)
+        }
+        sw.ifEmpty { all }
+    }
+}
 
 private data class EmbeddedTrackOption(
     val group: Tracks.Group,
@@ -352,11 +450,24 @@ fun EnhancedVideoPlayerViewer(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
+    var showStreamInfoSheet by remember { mutableStateOf(false) }
+    var showSubtitleFinderDialog by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var audioTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
     var textTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
 
-    // Subtitles
+    // Advanced Video Engine State (Decoder mode, stream telemetry, audio sync delay)
+    val coroutineScope = rememberCoroutineScope()
+    var decoderMode by remember { mutableStateOf(DecoderMode.AUTO_FALLBACK) }
+    var pendingRestorePosMs by remember { mutableLongStateOf(0L) }
+    var pendingRestorePlay by remember { mutableStateOf(true) }
+    var decoderFallbackNotice by remember { mutableStateOf<String?>(null) }
+    var audioDelayMs by remember { mutableLongStateOf(0L) }
+    var streamInfo by remember(current.id) { mutableStateOf(VideoStreamSnapshot()) }
+    var detectedFps by remember(current.id) { mutableFloatStateOf(24f) }
+
+    // Subtitles & Timing Shift
+    var rawSubtitleSourceFile by remember(current.id) { mutableStateOf(siblingSubtitles.firstOrNull()) }
     var subtitleUri by remember(current.id) {
         mutableStateOf(siblingSubtitles.firstOrNull()?.let { Uri.fromFile(it) })
     }
@@ -364,6 +475,19 @@ fun EnhancedVideoPlayerViewer(
         mutableStateOf(siblingSubtitles.firstOrNull()?.name ?: "")
     }
     var subtitlesEnabled by remember(current.id) { mutableStateOf(siblingSubtitles.isNotEmpty()) }
+    var subtitleOffsetMs by remember(current.id) { mutableLongStateOf(0L) }
+    var subtitleShiftStatus by remember(current.id) { mutableStateOf<String?>(null) }
+
+    // Online Subtitle Search State (API key kept strictly in memory)
+    var openSubApiKey by remember { mutableStateOf("") }
+    var subtitleSearchQuery by remember(current.id) {
+        mutableStateOf(OnlineSubtitleClient.parseMediaQuery(current.name).title)
+    }
+    var subtitleSearchLang by remember { mutableStateOf("en") }
+    var directSubtitleUrl by remember { mutableStateOf("") }
+    var subtitleSearchResults by remember(current.id) { mutableStateOf<List<SubtitleSearchResult>>(emptyList()) }
+    var isSearchingSubtitles by remember { mutableStateOf(false) }
+    var subtitleSearchMessage by remember(current.id) { mutableStateOf<String?>(null) }
 
     // Clip / Trim Studio state
     var clipStartMs by remember(current.id) { mutableLongStateOf(0L) }
@@ -379,9 +503,29 @@ fun EnhancedVideoPlayerViewer(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let {
-            subtitleUri = it
-            subtitleLabel = it.lastPathSegment?.substringAfterLast('/') ?: "Subtitle"
-            subtitlesEnabled = true
+            val copiedName = it.lastPathSegment?.substringAfterLast('/')?.ifBlank { "picked.srt" } ?: "picked.srt"
+            coroutineScope.launch {
+                val cached = runCatching {
+                    val dest = File(context.cacheDir, "sub_src_${System.currentTimeMillis()}_$copiedName")
+                    context.contentResolver.openInputStream(it)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    dest
+                }.getOrNull()
+                if (cached != null && cached.exists()) {
+                    rawSubtitleSourceFile = cached
+                    subtitleOffsetMs = 0L
+                    subtitleUri = Uri.fromFile(cached)
+                    subtitleLabel = copiedName
+                } else {
+                    rawSubtitleSourceFile = null
+                    subtitleOffsetMs = 0L
+                    subtitleUri = it
+                    subtitleLabel = copiedName
+                }
+                subtitlesEnabled = true
+                subtitleShiftStatus = null
+            }
         }
     }
 
@@ -455,10 +599,107 @@ fun EnhancedVideoPlayerViewer(
         }
     }
 
-    // Single reusable ExoPlayer instance for silky playlist switching
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
+    @OptIn(UnstableApi::class)
+    val eqProcessor = remember { TenBandEqAudioProcessor() }
+    val activeDsp by AudioDspManager.activePreset.collectAsStateWithLifecycle()
+    val dspEnabled by AudioDspManager.dspEnabled.collectAsStateWithLifecycle()
+    val advancedDsp by AudioDspManager.advanced.collectAsStateWithLifecycle()
+    var showDspSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeDsp, dspEnabled, advancedDsp) {
+        if (dspEnabled) {
+            eqProcessor.updateSettings(
+                enabled = true,
+                preampDb = activeDsp.preampDb,
+                gainsDb = activeDsp.bandsDb,
+                stereoWidth = advancedDsp.stereoWidth,
+                tubeHarmonics = advancedDsp.tubeHarmonics,
+                bassBoost = advancedDsp.bassBoost,
+                reverbMix = advancedDsp.reverbMix,
+                compressorAmount = advancedDsp.compressorAmount,
+                crossfeedAmount = advancedDsp.crossfeedAmount,
+                replayGainLinear = advancedDsp.replayGainLinear,
+                loudnessNormEnabled = advancedDsp.loudnessNormEnabled,
+                loudnessTargetLufs = advancedDsp.loudnessTargetLufs,
+                monoFold = advancedDsp.monoFold,
+                limiterEnabled = advancedDsp.limiterEnabled
+            )
+        } else {
+            eqProcessor.updateSettings(false, 0f, emptyList())
+        }
+    }
+
+    LaunchedEffect(audioDelayMs) {
+        eqProcessor.updateAudioDelayMs(audioDelayMs.coerceAtLeast(0L))
+    }
+
+    // Decoder-aware ExoPlayer instance; rebuilds seamlessly at exact position when DecoderMode changes
+    @OptIn(UnstableApi::class)
+    val exoPlayer = remember(decoderMode) {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                ctx: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(ctx)
+                .setAudioProcessors(arrayOf(eqProcessor))
+                .setEnableFloatOutput(enableFloatOutput)
+                .build()
+        }.apply {
+            setEnableDecoderFallback(decoderMode == DecoderMode.AUTO_FALLBACK)
+            setMediaCodecSelector(buildDecoderAwareSelector(decoderMode))
+            setExtensionRendererMode(
+                if (decoderMode == DecoderMode.SOFTWARE_ONLY) {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                }
+            )
+        }
+        ExoPlayer.Builder(context, renderersFactory).build().apply {
+            playWhenReady = pendingRestorePlay
+        }
+    }
+
+    fun switchDecoderMode(target: DecoderMode, notice: String? = null) {
+        if (target == decoderMode) return
+        pendingRestorePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        pendingRestorePlay = exoPlayer.playWhenReady
+        decoderMode = target
+        decoderFallbackNotice = notice
+    }
+
+    fun stepFrame(direction: Int) {
+        val fps = detectedFps.coerceIn(10f, 120f)
+        val frameMs = (1000f / fps).toLong().coerceAtLeast(8L)
+        exoPlayer.pause()
+        exoPlayer.setSeekParameters(SeekParameters.EXACT)
+        val target = (exoPlayer.currentPosition + direction * frameMs).coerceIn(0L, durationMs.coerceAtLeast(1L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+        doubleTapHint = if (direction > 0) "+1f (${frameMs}ms)" else "−1f (${frameMs}ms)"
+        doubleTapToken++
+        bumpHud()
+    }
+
+    fun applySubtitleShift(newOffsetMs: Long) {
+        val clamped = newOffsetMs.coerceIn(-60_000L, 60_000L)
+        subtitleOffsetMs = clamped
+        val src = rawSubtitleSourceFile
+        if (src == null || !src.exists()) {
+            subtitleShiftStatus = "Timing shift requires a local or downloaded .srt/.vtt file"
+            return
+        }
+        coroutineScope.launch {
+            val out = File(context.cacheDir, "sub_shifted_${current.id.hashCode()}_${clamped}.${src.extension.ifBlank { "srt" }}")
+            val res = OnlineSubtitleClient.shiftSubtitleFile(src, out, clamped)
+            res.onSuccess { shiftedFile ->
+                subtitleUri = Uri.fromFile(shiftedFile)
+                subtitlesEnabled = true
+                subtitleShiftStatus = "Subtitle timing: ${if (clamped >= 0) "+" else ""}${clamped} ms"
+            }.onFailure { err ->
+                subtitleShiftStatus = err.message ?: "Failed to shift subtitle timestamps"
+            }
         }
     }
 
@@ -535,9 +776,32 @@ fun EnhancedVideoPlayerViewer(
                 audioTracks = foundAudio
                 textTracks = foundText
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Multi-stage decoder fallback cascade
+                when (decoderMode) {
+                    DecoderMode.HARDWARE_ONLY -> {
+                        switchDecoderMode(
+                            DecoderMode.AUTO_FALLBACK,
+                            "Hardware decoder failed — retrying with Auto Fallback"
+                        )
+                    }
+                    DecoderMode.AUTO_FALLBACK -> {
+                        switchDecoderMode(
+                            DecoderMode.SOFTWARE_ONLY,
+                            "Auto decoder failed — falling back to Software decoder"
+                        )
+                    }
+                    DecoderMode.SOFTWARE_ONLY -> {
+                        errorMsg = "Playback error (${error.errorCodeName}): ${error.message ?: "Unsupported format"}"
+                    }
+                }
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
+            pendingRestorePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            pendingRestorePlay = exoPlayer.playWhenReady
             onSaveResumePosition(current.id, exoPlayer.currentPosition, exoPlayer.duration)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -545,11 +809,16 @@ fun EnhancedVideoPlayerViewer(
     }
 
     // Load MediaItem + optional subtitles + resume timestamp
-    LaunchedEffect(mediaUri, subtitleUri, subtitlesEnabled) {
+    LaunchedEffect(exoPlayer, mediaUri, subtitleUri, subtitlesEnabled) {
         val uri = mediaUri ?: return@LaunchedEffect
         val wasSameTrack = exoPlayer.currentMediaItem?.localConfiguration?.uri == uri
-        val savedPos = if (wasSameTrack) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-        val wasPlaying = if (wasSameTrack) exoPlayer.playWhenReady else true
+        val savedPos = when {
+            wasSameTrack -> exoPlayer.currentPosition.coerceAtLeast(0L)
+            pendingRestorePosMs > 0L -> pendingRestorePosMs
+            else -> 0L
+        }
+        val wasPlaying = if (wasSameTrack) exoPlayer.playWhenReady else pendingRestorePlay
+        pendingRestorePosMs = 0L
 
         val builder = MediaItem.Builder().setUri(uri)
         val subUri = subtitleUri
@@ -634,6 +903,36 @@ fun EnhancedVideoPlayerViewer(
                 exoPlayer.seekTo(abStartMs)
             }
             tick++
+            if (tick % 6 == 0) {
+                val vf = exoPlayer.videoFormat
+                val af = exoPlayer.audioFormat
+                val vc = exoPlayer.videoDecoderCounters
+                val (hdrLbl, spaceLbl, rangeLbl) = describeHdrAndColor(vf?.colorInfo)
+                val dvHint = vf?.codecs?.contains("dv", ignoreCase = true) == true ||
+                    vf?.sampleMimeType?.contains("dolby-vision", ignoreCase = true) == true
+                val finalHdr = if (dvHint) "Dolby Vision" else hdrLbl
+                if (vf != null && vf.frameRate > 0f) detectedFps = vf.frameRate
+                streamInfo = VideoStreamSnapshot(
+                    videoMime = vf?.sampleMimeType ?: "—",
+                    videoCodecs = vf?.codecs ?: "—",
+                    width = vf?.width?.takeIf { it > 0 } ?: videoWidth,
+                    height = vf?.height?.takeIf { it > 0 } ?: videoHeight,
+                    frameRate = vf?.frameRate?.takeIf { it > 0f } ?: detectedFps,
+                    videoBitrateBps = vf?.bitrate ?: -1,
+                    hdrLabel = finalHdr,
+                    isHdr = finalHdr != "SDR",
+                    colorSpace = spaceLbl,
+                    colorRange = rangeLbl,
+                    videoDecoderName = decoderMode.label + if (decoderMode == DecoderMode.SOFTWARE_ONLY) " (SW)" else " (HW/Auto)",
+                    audioMime = af?.sampleMimeType ?: "—",
+                    audioCodecs = af?.codecs ?: "—",
+                    audioSampleRateHz = af?.sampleRate?.takeIf { it > 0 } ?: 0,
+                    audioChannels = af?.channelCount?.takeIf { it > 0 } ?: 0,
+                    audioBitrateBps = af?.bitrate ?: -1,
+                    renderedFrames = vc?.renderedOutputBufferCount ?: 0,
+                    droppedFrames = vc?.droppedBufferCount ?: 0
+                )
+            }
             if (tick % 20 == 0 && dur > 15_000L) {
                 onSaveResumePosition(current.id, positionMs, dur)
             }
@@ -830,6 +1129,18 @@ fun EnhancedVideoPlayerViewer(
                         skipPrev()
                         true
                     }
+                    Key.Comma -> {
+                        stepFrame(-1)
+                        true
+                    }
+                    Key.Period -> {
+                        stepFrame(1)
+                        true
+                    }
+                    Key.I -> {
+                        showStreamInfoSheet = !showStreamInfoSheet
+                        true
+                    }
                     else -> false
                 }
             }
@@ -995,6 +1306,38 @@ fun EnhancedVideoPlayerViewer(
                 CircularProgressIndicator(color = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(44.dp))
             }
 
+            // Decoder fallback banner (when ExoPlayer recovers via fallback strategy)
+            AnimatedVisibility(
+                visible = decoderFallbackNotice != null && !isInPipMode,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.clickable { decoderFallbackNotice = null }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            decoderFallbackNotice.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             // 2.0x Hold Speed Boost Pill
             AnimatedVisibility(
                 visible = boostActive,
@@ -1003,7 +1346,7 @@ fun EnhancedVideoPlayerViewer(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 60.dp)
+                    .padding(top = if (decoderFallbackNotice != null) 98.dp else 60.dp)
             ) {
                 Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(50)) {
                     Row(
@@ -1192,8 +1535,11 @@ fun EnhancedVideoPlayerViewer(
                         )
                         val metaLine = buildString {
                             if (queue.size > 1) append("${currentIndex + 1}/${queue.size} • ")
+                            if (streamInfo.isHdr) append("${streamInfo.hdrLabel} • ")
+                            if (decoderMode != DecoderMode.AUTO_FALLBACK) append("${decoderMode.label} • ")
+                            if (audioDelayMs > 0L) append("A-Delay +${audioDelayMs}ms • ")
                             if (subtitlesEnabled && subtitleLabel.isNotBlank()) append("SUB: $subtitleLabel")
-                            else append("${FileClassifier.formatBytes(current.sizeBytes)} • Media3")
+                            else append("${streamInfo.width}×${streamInfo.height} • ${String.format(Locale.US, "%.0f", streamInfo.frameRate)}fps")
                         }
                         Text(
                             text = metaLine,
@@ -1377,6 +1723,36 @@ fun EnhancedVideoPlayerViewer(
                         }
                     )
                     UtilityOverlayChip(
+                        icon = Icons.Rounded.GraphicEq,
+                        label = if (dspEnabled) "DSP: ${activeDsp.name.substringBefore(" ")}" else "DSP Off",
+                        active = dspEnabled,
+                        accentColor = videoAccent,
+                        onClick = {
+                            showDspSheet = true
+                            bumpHud()
+                        }
+                    )
+                    UtilityOverlayChip(
+                        icon = Icons.Rounded.Info,
+                        label = if (streamInfo.isHdr) "${streamInfo.hdrLabel} • Info" else "Stream Info",
+                        active = streamInfo.isHdr || decoderMode != DecoderMode.AUTO_FALLBACK || audioDelayMs > 0L,
+                        accentColor = videoAccent,
+                        onClick = {
+                            showStreamInfoSheet = true
+                            bumpHud()
+                        }
+                    )
+                    UtilityOverlayChip(
+                        icon = Icons.Rounded.Search,
+                        label = "Find Subs",
+                        active = false,
+                        accentColor = videoAccent,
+                        onClick = {
+                            showSubtitleFinderDialog = true
+                            bumpHud()
+                        }
+                    )
+                    UtilityOverlayChip(
                         icon = Icons.Rounded.ContentCut,
                         label = "Clip",
                         active = showTrimPanel,
@@ -1487,7 +1863,15 @@ fun EnhancedVideoPlayerViewer(
                             ) {
                                 Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Load .srt / .vtt / .ass", maxLines = 1)
+                                Text("Load File", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { showSubtitleFinderDialog = true },
+                                modifier = Modifier.testTag("find_online_subtitle_btn")
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Find Online / Match", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { showTracksSheet = true },
@@ -1551,6 +1935,43 @@ fun EnhancedVideoPlayerViewer(
                                     label = { Text("${scale}x", style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Subtitle Timing (${if (subtitleOffsetMs >= 0) "+" else ""}${subtitleOffsetMs} ms)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                color = videoAccent
+                            )
+                            subtitleShiftStatus?.let { msg ->
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            NudgeChip("-1s") { applySubtitleShift(subtitleOffsetMs - 1000L) }
+                            NudgeChip("-500ms") { applySubtitleShift(subtitleOffsetMs - 500L) }
+                            NudgeChip("-100ms") { applySubtitleShift(subtitleOffsetMs - 100L) }
+                            NudgeChip("Reset", accentColor = videoAccent) { applySubtitleShift(0L) }
+                            NudgeChip("+100ms") { applySubtitleShift(subtitleOffsetMs + 100L) }
+                            NudgeChip("+500ms") { applySubtitleShift(subtitleOffsetMs + 500L) }
+                            NudgeChip("+1s") { applySubtitleShift(subtitleOffsetMs + 1000L) }
                         }
                     }
                 }
@@ -1731,6 +2152,12 @@ fun EnhancedVideoPlayerViewer(
                         }) {
                             Icon(Icons.Rounded.Replay10, contentDescription = stringResource(R.string.cd_rewind), tint = Color.White)
                         }
+                        IconButton(
+                            onClick = { stepFrame(-1) },
+                            modifier = Modifier.testTag("video_step_back_frame_btn")
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = "Previous frame", tint = videoAccent)
+                        }
                         Surface(shape = CircleShape, color = videoAccent) {
                             IconButton(
                                 onClick = {
@@ -1748,6 +2175,12 @@ fun EnhancedVideoPlayerViewer(
                                     modifier = Modifier.size(if (isSmallHud) 26.dp else 30.dp)
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = { stepFrame(1) },
+                            modifier = Modifier.testTag("video_step_next_frame_btn")
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowRight, contentDescription = "Next frame", tint = videoAccent)
                         }
                         IconButton(onClick = {
                             val next = (positionMs + 10_000L).coerceAtMost(safeDuration)
@@ -2121,6 +2554,123 @@ fun EnhancedVideoPlayerViewer(
         }
     }
 
+    if (showDspSheet) {
+        ModalBottomSheet(onDismissRequest = { showDspSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Audio DSP & Cinema Surround",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            "Synced with Music Player & Add-ons",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = dspEnabled,
+                        onCheckedChange = { AudioDspManager.toggleDsp(it) },
+                        modifier = Modifier.testTag("video_dsp_master_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(AudioDspManager.PRESETS, key = { it.id }) { preset ->
+                        val isSelected = dspEnabled && activeDsp.id == preset.id
+                        val badges = buildList {
+                            if (preset.spatialStereoWidth > 1.01f) add("Spatial ${String.format(Locale.US, "%.0f%%", preset.spatialStereoWidth * 100)}")
+                            if (preset.tubeHarmonics > 0.01f) add("Tube ${String.format(Locale.US, "%.0f%%", preset.tubeHarmonics * 100)}")
+                            if (preset.preampDb != 0f) add("Preamp ${String.format(Locale.US, "%+.1fdB", preset.preampDb)}")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    AudioDspManager.toggleDsp(true)
+                                    AudioDspManager.selectPreset(preset)
+                                    showDspSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        preset.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        preset.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (badges.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            badges.forEach { badge ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHighest
+                                                ) {
+                                                    Text(
+                                                        badge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Active DSP preset",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showAddToPlaylistSheet) {
         AddToPlaylistSheet(
             title = "Add Video to Playlist",
@@ -2135,6 +2685,419 @@ fun EnhancedVideoPlayerViewer(
             },
             onDismiss = { showAddToPlaylistSheet = false }
         )
+    }
+
+    // Stream Info, HDR, Decoder Strategy & Audio Sync Delay Inspector
+    if (showStreamInfoSheet) {
+        ModalBottomSheet(onDismissRequest = { showStreamInfoSheet = false }) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Stream Info & Decoder",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (streamInfo.isHdr) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ) {
+                            Text(
+                                streamInfo.hdrLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (streamInfo.isHdr) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Video Stream", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("MIME / Codec: ${streamInfo.videoMime} (${streamInfo.videoCodecs})", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                            Text("Resolution: ${streamInfo.width} × ${streamInfo.height} @ ${String.format(Locale.US, "%.2f", streamInfo.frameRate)} fps", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                            Text(
+                                "Bitrate: ${if (streamInfo.videoBitrateBps > 0) "${streamInfo.videoBitrateBps / 1000} kbps" else "Variable / Unknown"}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono)
+                            )
+                            Text("Color Space / Range: ${streamInfo.colorSpace} • ${streamInfo.colorRange}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                            Text("Frames Rendered / Dropped: ${streamInfo.renderedFrames} / ${streamInfo.droppedFrames}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Audio Stream", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text("MIME / Codec: ${streamInfo.audioMime} (${streamInfo.audioCodecs})", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                            val chLabel = when (streamInfo.audioChannels) {
+                                1 -> "Mono (1.0)"
+                                2 -> "Stereo (2.0)"
+                                6 -> "5.1 Surround"
+                                8 -> "7.1 Surround"
+                                0 -> "—"
+                                else -> "${streamInfo.audioChannels} ch"
+                            }
+                            Text(
+                                "Sample Rate / Channels: ${if (streamInfo.audioSampleRateHz > 0) "${streamInfo.audioSampleRateHz} Hz" else "—"} • $chLabel",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono)
+                            )
+                            Text(
+                                "Bitrate: ${if (streamInfo.audioBitrateBps > 0) "${streamInfo.audioBitrateBps / 1000} kbps" else "Variable / Unknown"}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono)
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Decoder Strategy", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(
+                                "Auto Fallback prefers hardware decoding and switches to software if a codec error occurs.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DecoderMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = decoderMode == mode,
+                                        onClick = { switchDecoderMode(mode, "Switched decoder to ${mode.label}") },
+                                        label = { Text(mode.label) },
+                                        modifier = Modifier.testTag("decoder_mode_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Audio Sync Delay", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(
+                                    "+${audioDelayMs} ms",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = mono, fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            Slider(
+                                value = audioDelayMs.toFloat(),
+                                onValueChange = { audioDelayMs = it.toLong().coerceIn(0L, 2000L) },
+                                valueRange = 0f..2000f,
+                                modifier = Modifier.testTag("audio_delay_slider")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(0L to "Reset", 50L to "+50ms", 100L to "+100ms", 250L to "+250ms", 500L to "+500ms", 1000L to "+1s").forEach { (ms, lbl) ->
+                                    FilterChip(
+                                        selected = audioDelayMs == ms,
+                                        onClick = { audioDelayMs = ms },
+                                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            Text(
+                                "Real-time PCM delay ring-buffer (0–2000 ms). Use Subtitle Timing in Subs drawer for negative audio offsets.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Online Subtitle Search & Local Auto-Matching Dialog
+    if (showSubtitleFinderDialog) {
+        ModalBottomSheet(onDismissRequest = { showSubtitleFinderDialog = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Find & Auto-Match Subtitles",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                )
+                OutlinedTextField(
+                    value = subtitleSearchQuery,
+                    onValueChange = { subtitleSearchQuery = it },
+                    label = { Text("Title / Episode Query") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = subtitleSearchLang,
+                        onValueChange = { subtitleSearchLang = it.take(5) },
+                        label = { Text("Lang") },
+                        singleLine = true,
+                        modifier = Modifier.width(88.dp)
+                    )
+                    OutlinedTextField(
+                        value = openSubApiKey,
+                        onValueChange = { openSubApiKey = it },
+                        label = { Text("OpenSubtitles API Key (in-memory)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            isSearchingSubtitles = true
+                            subtitleSearchMessage = null
+                            coroutineScope.launch {
+                                val localFile = File(current.path)
+                                val matches = if (localFile.exists()) {
+                                    OnlineSubtitleClient.findBestLocalMatches(localFile)
+                                } else emptyList()
+                                subtitleSearchResults = matches
+                                subtitleSearchMessage = if (matches.isEmpty()) {
+                                    "No matching local subtitles found in sibling/Subtitles/Downloads folders."
+                                } else {
+                                    "Found ${matches.size} local match(es), sorted by score."
+                                }
+                                isSearchingSubtitles = false
+                            }
+                        },
+                        enabled = !isSearchingSubtitles,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Auto-Match Local", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            isSearchingSubtitles = true
+                            subtitleSearchMessage = null
+                            coroutineScope.launch {
+                                val res = OnlineSubtitleClient.searchOpenSubtitles(
+                                    query = subtitleSearchQuery,
+                                    language = subtitleSearchLang,
+                                    apiKey = openSubApiKey,
+                                    videoFile = File(current.path).takeIf { it.isFile }
+                                )
+                                res.onSuccess { list ->
+                                    subtitleSearchResults = list
+                                    subtitleSearchMessage = if (list.isEmpty()) "No online matches found." else "Found ${list.size} OpenSubtitles result(s)."
+                                }.onFailure { err ->
+                                    subtitleSearchMessage = err.message ?: "Online search failed."
+                                }
+                                isSearchingSubtitles = false
+                            }
+                        },
+                        enabled = !isSearchingSubtitles,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Search Online", maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = directSubtitleUrl,
+                        onValueChange = { directSubtitleUrl = it },
+                        label = { Text("Direct .srt / .vtt URL") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val url = directSubtitleUrl.trim()
+                            if (url.isNotEmpty()) {
+                                isSearchingSubtitles = true
+                                coroutineScope.launch {
+                                    val ext = url.substringAfterLast('.', "srt").takeWhile { it.isLetterOrDigit() }.ifBlank { "srt" }
+                                    val dst = File(context.cacheDir, "sub_url_${System.currentTimeMillis()}.$ext")
+                                    OnlineSubtitleClient.downloadSubtitleToFile(url, dst)
+                                        .onSuccess { file ->
+                                            rawSubtitleSourceFile = file
+                                            subtitleOffsetMs = 0L
+                                            subtitleUri = Uri.fromFile(file)
+                                            subtitleLabel = url.substringAfterLast('/').ifBlank { file.name }
+                                            subtitlesEnabled = true
+                                            showSubtitleFinderDialog = false
+                                        }
+                                        .onFailure { err ->
+                                            subtitleSearchMessage = err.message ?: "Download failed."
+                                        }
+                                    isSearchingSubtitles = false
+                                }
+                            }
+                        },
+                        enabled = !isSearchingSubtitles && directSubtitleUrl.isNotBlank()
+                    ) {
+                        Text("Load")
+                    }
+                }
+                if (isSearchingSubtitles) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                subtitleSearchMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(subtitleSearchResults, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val local = item.localFile
+                                    if (local != null) {
+                                        rawSubtitleSourceFile = local
+                                        subtitleOffsetMs = 0L
+                                        subtitleUri = Uri.fromFile(local)
+                                        subtitleLabel = local.name
+                                        subtitlesEnabled = true
+                                        showSubtitleFinderDialog = false
+                                    } else if (item.fileId != null) {
+                                        isSearchingSubtitles = true
+                                        coroutineScope.launch {
+                                            val dlUrlRes = OnlineSubtitleClient.requestOpenSubtitlesDownloadUrl(item.fileId, openSubApiKey)
+                                            dlUrlRes.onSuccess { dlUrl ->
+                                                val dst = File(context.cacheDir, "sub_os_${item.fileId}.srt")
+                                                OnlineSubtitleClient.downloadSubtitleToFile(dlUrl, dst)
+                                                    .onSuccess { file ->
+                                                        rawSubtitleSourceFile = file
+                                                        subtitleOffsetMs = 0L
+                                                        subtitleUri = Uri.fromFile(file)
+                                                        subtitleLabel = item.fileName
+                                                        subtitlesEnabled = true
+                                                        showSubtitleFinderDialog = false
+                                                    }
+                                                    .onFailure { subtitleSearchMessage = it.message ?: "Download failed." }
+                                            }.onFailure { subtitleSearchMessage = it.message ?: "Failed to obtain download link." }
+                                            isSearchingSubtitles = false
+                                        }
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.fileName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${item.source.label} • ${item.language} • ${item.format}" +
+                                            if (item.releaseInfo.isNotBlank()) " • ${item.releaseInfo}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (item.matchScore >= 80) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        "${item.matchScore}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono, fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

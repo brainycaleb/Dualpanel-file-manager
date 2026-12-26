@@ -34,7 +34,7 @@ class ThemeRepository(private val context: Context) {
     }
 
     val workspaceThemesDir: File
-        get() = File(context.filesDir, "Themes").apply { mkdirs() }
+        get() = File(context.filesDir, "DPF/Themes").apply { mkdirs() }
 
     private val installedThemesDir: File
         get() = File(context.filesDir, ".installed_themes").apply { mkdirs() }

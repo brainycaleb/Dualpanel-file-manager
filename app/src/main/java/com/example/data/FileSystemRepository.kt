@@ -94,8 +94,11 @@ class FileSystemRepository(
         private const val CHANNEL_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB zero-copy slices
     }
 
+    val dpfDir: File
+        get() = File(context.filesDir, "DPF").apply { mkdirs() }
+
     val workspaceDir: File
-        get() = File(context.filesDir, "Workspace").apply { mkdirs() }
+        get() = File(dpfDir, "Workspace").apply { mkdirs() }
 
     val mediaDir: File
         get() = File(context.filesDir, "Media").apply { mkdirs() }
@@ -107,13 +110,64 @@ class FileSystemRepository(
         get() = File(context.filesDir, "Archives").apply { mkdirs() }
 
     val addonsDir: File
-        get() = File(context.filesDir, "Addons").apply { mkdirs() }
+        get() = File(dpfDir, "Add-ons").apply { mkdirs() }
 
     val themesDir: File
-        get() = File(context.filesDir, "Themes").apply { mkdirs() }
+        get() = File(dpfDir, "Themes").apply { mkdirs() }
 
     val fontsDir: File
-        get() = File(context.filesDir, "Fonts").apply { mkdirs() }
+        get() = File(dpfDir, "Fonts").apply { mkdirs() }
+
+    /**
+     * Migrates legacy top-level Workspace/Addons/Themes/Fonts directories into DPF/
+     * and deletes empty unnecessary folders so the home workspace stays clean.
+     */
+    private fun migrateAndSanitizeWorkspace() {
+        val migrations = listOf(
+            "Workspace" to File(dpfDir, "Workspace"),
+            "Addons" to File(dpfDir, "Add-ons"),
+            "Themes" to File(dpfDir, "Themes"),
+            "Fonts" to File(dpfDir, "Fonts")
+        )
+        for ((legacyName, targetDir) in migrations) {
+            val legacyDir = File(context.filesDir, legacyName)
+            if (legacyDir.exists() && legacyDir.isDirectory && legacyDir.canonicalPath != targetDir.canonicalPath) {
+                targetDir.mkdirs()
+                legacyDir.listFiles()?.forEach { child ->
+                    val dest = File(targetDir, child.name)
+                    if (!dest.exists()) {
+                        val moved = child.renameTo(dest)
+                        if (!moved) {
+                            runCatching {
+                                child.copyRecursively(dest, overwrite = false)
+                                child.deleteRecursively()
+                            }
+                        }
+                    }
+                }
+                if (legacyDir.listFiles().isNullOrEmpty()) {
+                    legacyDir.delete()
+                }
+            }
+        }
+        // Remove duplicate ADDONS_README.md copy in Documents/ if present inside DPF/Add-ons
+        val dupReadme = File(context.filesDir, "Documents/ADDONS_README.md")
+        if (dupReadme.exists() && File(addonsDir, "ADDONS_README.md").exists()) {
+            runCatching { dupReadme.delete() }
+        }
+        // Prune empty non-essential folders created by optional features
+        listOf("DuplicateQuarantine", "OfflineMusic", "Playlists", "Media/Clips", "Media/Artwork").forEach { rel ->
+            val dir = File(context.filesDir, rel)
+            if (dir.isDirectory && dir.listFiles().isNullOrEmpty()) {
+                runCatching { dir.delete() }
+            }
+        }
+        // Ensure the 4 DPF subfolders always exist cleanly inside DPF/
+        workspaceDir
+        fontsDir
+        addonsDir
+        themesDir
+    }
 
     /**
      * Seeds real local starter files inside app storage on first launch so users can immediately
@@ -121,6 +175,7 @@ class FileSystemRepository(
      * without requesting prohibited broad storage permissions.
      */
     suspend fun ensureStarterWorkspace() = withContext(Dispatchers.IO) {
+        migrateAndSanitizeWorkspace()
         val marker = File(context.filesDir, ".panevault_seeded_v1")
         if (marker.exists()) return@withContext
 
@@ -299,6 +354,7 @@ class FileSystemRepository(
         val extStat = runCatching { StatFs(extRoot.absolutePath) }.getOrNull()
         val allFilesOk = isAllFilesAccessGranted()
 
+        // 1. Internal Storage & any mounted external storage medium (SD / USB OTG)
         list.add(
             StorageLocation(
                 id = "internal_shared",
@@ -310,38 +366,9 @@ class FileSystemRepository(
                 freeBytes = extStat?.availableBytes ?: free
             )
         )
-        val androidDataPath = "${extRoot.absolutePath}/Android/data"
-        list.add(
-            StorageLocation(
-                id = "android_data",
-                label = "Android/data",
-                subtitle = if (rootGranted) "Root (SU) access enabled" else "Restricted • Root or SAF",
-                path = androidDataPath,
-                backend = if (rootGranted) BackendType.ROOT else BackendType.LOCAL
-            )
-        )
-        list.add(
-            StorageLocation(
-                id = "app_workspace",
-                label = "Workspace",
-                subtitle = "App private files • R/W",
-                path = workspaceDir.absolutePath,
-                backend = BackendType.LOCAL,
-                totalBytes = total,
-                freeBytes = free
-            )
-        )
-        list.add(
-            StorageLocation(
-                id = "app_media",
-                label = "Media",
-                subtitle = "Photos, Audio & Clips",
-                path = mediaDir.absolutePath,
-                backend = BackendType.LOCAL,
-                totalBytes = total,
-                freeBytes = free
-            )
-        )
+        list.addAll(storageMonitor.enumerateExternalStorageLocations())
+
+        // 2. Documents
         list.add(
             StorageLocation(
                 id = "app_docs",
@@ -353,84 +380,58 @@ class FileSystemRepository(
                 freeBytes = free
             )
         )
+
+        // 3. Media files
+        list.add(
+            StorageLocation(
+                id = "app_media",
+                label = "Media Files",
+                subtitle = "Photos, Audio & Videos",
+                path = mediaDir.absolutePath,
+                backend = BackendType.LOCAL,
+                totalBytes = total,
+                freeBytes = free
+            )
+        )
+
+        // 4. Archives
         list.add(
             StorageLocation(
                 id = "app_archives",
                 label = "Archives",
-                subtitle = "ZIP & Packages",
+                subtitle = "ZIP, 7Z, TAR & Packages",
                 path = archivesDir.absolutePath,
                 backend = BackendType.LOCAL,
                 totalBytes = total,
                 freeBytes = free
             )
         )
+
+        // Single sanitized DPF folder grouping Workspace, Fonts, Add-ons & Themes
         list.add(
             StorageLocation(
-                id = "app_addons",
-                label = "Add-ons",
-                subtitle = ".pvaddon packages & guide",
-                path = addonsDir.absolutePath,
+                id = "dpf_root",
+                label = "DPF",
+                subtitle = "Workspace • Fonts • Add-ons • Themes",
+                path = dpfDir.absolutePath,
                 backend = BackendType.LOCAL,
                 totalBytes = total,
                 freeBytes = free
-            )
-        )
-        list.add(
-            StorageLocation(
-                id = "app_themes",
-                label = "Themes",
-                subtitle = "Custom .pvtheme files",
-                path = themesDir.absolutePath,
-                backend = BackendType.LOCAL,
-                totalBytes = total,
-                freeBytes = free
-            )
-        )
-        list.add(
-            StorageLocation(
-                id = "app_fonts",
-                label = "Fonts",
-                subtitle = "Installable .ttf / .otf fonts",
-                path = fontsDir.absolutePath,
-                backend = BackendType.LOCAL,
-                totalBytes = total,
-                freeBytes = free
-            )
-        )
-        context.getExternalFilesDir(null)?.let { extDir ->
-            val appExtStat = runCatching { StatFs(extDir.absolutePath) }.getOrNull()
-            list.add(
-                StorageLocation(
-                    id = "ext_app",
-                    label = "App External",
-                    subtitle = extDir.absolutePath,
-                    path = extDir.absolutePath,
-                    backend = BackendType.LOCAL,
-                    totalBytes = appExtStat?.totalBytes ?: 0L,
-                    freeBytes = appExtStat?.availableBytes ?: 0L
-                )
-            )
-        }
-        list.add(
-            StorageLocation(
-                id = "system_root",
-                label = if (rootGranted) "Root / (SU)" else "System / (RO)",
-                subtitle = if (rootGranted) "Elevated superuser access" else "Read-only OS partition",
-                path = "/",
-                backend = if (rootGranted) BackendType.ROOT else BackendType.LOCAL
-            )
-        )
-        list.add(
-            StorageLocation(
-                id = "system_etc",
-                label = "/system/etc",
-                subtitle = "System configuration",
-                path = "/system/etc",
-                backend = if (rootGranted) BackendType.ROOT else BackendType.LOCAL
             )
         )
 
-        list.addAll(storageMonitor.enumerateExternalStorageLocations())
+        // 5. System (ONLY show if root access has been granted)
+        if (rootGranted) {
+            list.add(
+                StorageLocation(
+                    id = "system_root",
+                    label = "System / (SU Root)",
+                    subtitle = "Elevated superuser access",
+                    path = "/",
+                    backend = BackendType.ROOT
+                )
+            )
+        }
 
         safBookmarks.forEach { (uriStr, label) ->
             val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@forEach
