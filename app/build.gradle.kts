@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
-    versionCode = 5
-    versionName = "5.0"
+    versionCode = 7
+    versionName = "7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

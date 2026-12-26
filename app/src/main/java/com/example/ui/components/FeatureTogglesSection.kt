@@ -41,41 +41,37 @@ private data class FeatureToggleSpec(
 )
 
 private val ALL_FEATURE_SPECS = listOf(
-    // Workspace & Navigation
-    FeatureToggleSpec("dual_pane", "Workspace & Navigation", "Dual-Pane Split View", "Allow side-by-side and stacked split layouts (off forces single pane)") { it.featureDualPaneEnabled },
-    FeatureToggleSpec("folder_tabs", "Workspace & Navigation", "Browser-Style Folder Tabs", "Show tab strip to open, switch, and close multiple folders per pane") { it.featureFolderTabsEnabled },
-    FeatureToggleSpec("bookmarks", "Workspace & Navigation", "Pinned Folder Bookmarks", "Allow pinning and jumping to favorite folders") { it.featureBookmarksEnabled },
-    FeatureToggleSpec("recycle_bin", "Workspace & Navigation", "Recycle Bin / Trash", "Offer recoverable soft-delete to Trash instead of permanent removal") { it.featureRecycleBinEnabled },
-    FeatureToggleSpec("drag_drop", "Workspace & Navigation", "Drag & Drop Transfers", "Allow dragging items across panes or dropping external URIs") { it.featureDragAndDropEnabled },
-    FeatureToggleSpec("desktop_shortcuts", "Workspace & Navigation", "Desktop Keyboard Shortcuts", "Enable F1–F11 and Ctrl/Alt keyboard shortcuts") { it.featureDesktopShortcutsEnabled },
-    FeatureToggleSpec("command_palette", "Workspace & Navigation", "Command Palette (Ctrl+Shift+P)", "Enable quick-launch searchable command palette") { it.featureCommandPaletteEnabled },
-    FeatureToggleSpec("inline_telemetry", "Workspace & Navigation", "Inline High-Density Info", "Toggle point before storage, folders & files to slide down size, date, permissions, type & hashes") { it.featureInlineTelemetryEnabled },
+    // Everyday Mode
+    FeatureToggleSpec("dual_pane", "Everyday Mode Features", "Dual-Pane Split View", "Allow side-by-side and stacked split layouts") { it.featureDualPaneEnabled },
+    FeatureToggleSpec("folder_tabs", "Everyday Mode Features", "Browser-Style Folder Tabs", "Show tab strip to open, switch, and close folders per pane") { it.featureFolderTabsEnabled },
+    FeatureToggleSpec("bookmarks", "Everyday Mode Features", "Pinned Folder Bookmarks", "Allow pinning and jumping to favorite folders") { it.featureBookmarksEnabled },
+    FeatureToggleSpec("recycle_bin", "Everyday Mode Features", "Recycle Bin / Trash", "Offer recoverable soft-delete to Trash") { it.featureRecycleBinEnabled },
+    FeatureToggleSpec("text_editor", "Everyday Mode Features", "Text & Code Editor", "Built-in multi-tab text, script, and config editor") { it.featureTextEditorEnabled },
+    FeatureToggleSpec("music_library", "Everyday Mode Features", "Music Library & Player", "Browse indexed music, playlists, and background playback") { it.featureMusicLibraryEnabled },
+    FeatureToggleSpec("video_library", "Everyday Mode Features", "Video Library & Player", "Browse and play local videos with gestures and subtitles") { it.featureVideoLibraryEnabled },
+    FeatureToggleSpec("image_gallery", "Everyday Mode Features", "Image Gallery Viewer", "Full-screen image viewer and gallery swiping") { it.featureImageGalleryEnabled },
+    FeatureToggleSpec("pdf_viewer", "Everyday Mode Features", "PDF Document Viewer", "Built-in PDF page renderer") { it.featurePdfViewerEnabled },
+    FeatureToggleSpec("theme_studio", "Everyday Mode Features", "Theme Studio & Fonts", "Create, edit, import, and export custom themes and fonts") { it.featureThemeStudioEnabled },
 
-    // Archives, Inspection & Editors
-    FeatureToggleSpec("inline_archive", "Archives & Editors", "Inline Archive Tree Browsing", "Expand and browse ZIP, 7Z, TAR, ISO & IMG directly inside panes") { it.featureInlineArchiveBrowseEnabled },
-    FeatureToggleSpec("archive_studio", "Archives & Editors", "Archive Studio", "Create, convert, verify integrity, and repair archives") { it.featureArchiveStudioEnabled },
-    FeatureToggleSpec("disk_map", "Archives & Editors", "Disk Map Analyzer", "Visual storage breakdown and large-folder drill-down") { it.featureDiskMapEnabled },
-    FeatureToggleSpec("adv_search", "Archives & Editors", "Advanced Search", "Multi-criteria search by size, date, extension, and text") { it.featureAdvancedSearchEnabled },
-    FeatureToggleSpec("dup_finder", "Archives & Editors", "Duplicate Finder & Fixer", "Hash-based duplicate scanning and cleanup") { it.featureDuplicateFinderEnabled },
-    FeatureToggleSpec("hex_editor", "Archives & Editors", "Hex Binary Editor", "Inspect and edit binary bytes including paged random-access reads") { it.featureHexEditorEnabled },
-    FeatureToggleSpec("text_editor", "Archives & Editors", "Text & Code Editor", "Built-in multi-tab text, script, and config editor") { it.featureTextEditorEnabled },
-    FeatureToggleSpec("pdf_viewer", "Archives & Editors", "PDF Document Viewer", "Built-in PDF page renderer") { it.featurePdfViewerEnabled },
-    FeatureToggleSpec("properties_hashes", "Archives & Editors", "Properties & Checksums", "Detailed file info with MD5, SHA-1, SHA-256, and CRC32") { it.featurePropertiesHashesEnabled },
+    // Power-User Mode
+    FeatureToggleSpec("remote_storage", "Power-User Mode Features", "Remote Storage (WebDAV / FTP)", "Connect, browse, upload, and download from remote servers") { it.featureRemoteStorageEnabled },
+    FeatureToggleSpec("archive_studio", "Power-User Mode Features", "Archive Studio & ZIP", "Create, convert, verify integrity, and repair archives") { it.featureArchiveStudioEnabled },
+    FeatureToggleSpec("inline_archive", "Power-User Mode Features", "Inline Archive Tree Browsing", "Expand and browse ZIP, 7Z, TAR, ISO & IMG directly inside panes") { it.featureInlineArchiveBrowseEnabled },
+    FeatureToggleSpec("dup_finder", "Power-User Mode Features", "Duplicate Finder & Fixer", "Hash-based duplicate scanning and cleanup") { it.featureDuplicateFinderEnabled },
+    FeatureToggleSpec("app_manager", "Power-User Mode Features", "App & Package Manager", "Inspect installed apps, export APKs, and check APK/APKM/XAPK") { it.featureAppManagerEnabled },
+    FeatureToggleSpec("bg_ops_service", "Power-User Mode Features", "Background Operations Service", "Keep active transfers alive with a foreground progress notification") { it.featureBackgroundOpsServiceEnabled },
+    FeatureToggleSpec("op_queue", "Power-User Mode Features", "Operation Queue & Diagnostics", "Track multi-job queue history and error/event diagnostic logs") { it.featureOperationQueueEnabled },
+    FeatureToggleSpec("drag_drop", "Power-User Mode Features", "Drag & Drop Transfers", "Allow dragging items across panes or dropping external URIs") { it.featureDragAndDropEnabled },
+    FeatureToggleSpec("desktop_shortcuts", "Power-User Mode Features", "Desktop Keyboard Shortcuts", "Enable F1–F11 and Ctrl/Alt keyboard shortcuts") { it.featureDesktopShortcutsEnabled },
+    FeatureToggleSpec("command_palette", "Power-User Mode Features", "Command Palette (Ctrl+Shift+P)", "Enable quick-launch searchable command palette") { it.featureCommandPaletteEnabled },
 
-    // Media, Apps & Extensions
-    FeatureToggleSpec("music_library", "Media, Apps & Extensions", "Music Library & Audio Player", "Browse indexed music, playlists, lyrics, and background playback") { it.featureMusicLibraryEnabled },
-    FeatureToggleSpec("video_library", "Media, Apps & Extensions", "Video Library & Player", "Browse and play local videos with gestures and subtitles") { it.featureVideoLibraryEnabled },
-    FeatureToggleSpec("image_gallery", "Media, Apps & Extensions", "Image Gallery Viewer", "Full-screen image viewer and gallery swiping") { it.featureImageGalleryEnabled },
-    FeatureToggleSpec("app_manager", "Media, Apps & Extensions", "App & Package Manager", "Inspect installed apps, export APKs, and check APK/APKM/XAPK") { it.featureAppManagerEnabled },
-    FeatureToggleSpec("addons", "Media, Apps & Extensions", "Add-ons & Extensions", "Run and manage PaneVault custom actions & add-on packages") { it.featureAddonsEnabled },
-
-    // Network & Background Services
-    FeatureToggleSpec("remote_storage", "Network & Background", "Remote Storage (WebDAV / FTP)", "Connect, browse, upload, and download from remote servers") { it.featureRemoteStorageEnabled },
-    FeatureToggleSpec("bg_ops_service", "Network & Background", "Background Operations Service", "Keep active transfers alive with a foreground progress notification") { it.featureBackgroundOpsServiceEnabled },
-    FeatureToggleSpec("op_queue", "Network & Background", "Operation Queue & Diagnostics", "Track multi-job queue history and error/event diagnostic logs") { it.featureOperationQueueEnabled },
-
-    // Theme & Appearance
-    FeatureToggleSpec("theme_studio", "Theme & Appearance", "Theme Studio & Custom Fonts", "Create, edit, import, and export custom themes and fonts") { it.featureThemeStudioEnabled }
+    // Workstation Mode
+    FeatureToggleSpec("hex_editor", "Workstation Mode Features", "Hex & Firmware Editor", "Inspect and edit binary bytes and partition images") { it.featureHexEditorEnabled },
+    FeatureToggleSpec("adv_search", "Workstation Mode Features", "Advanced Search", "Multi-criteria search by size, date, extension, and text") { it.featureAdvancedSearchEnabled },
+    FeatureToggleSpec("disk_map", "Workstation Mode Features", "Disk Map Analyzer", "Visual storage breakdown and large-folder drill-down") { it.featureDiskMapEnabled },
+    FeatureToggleSpec("properties_hashes", "Workstation Mode Features", "Properties & Checksums", "Detailed file info with MD5, SHA-1, SHA-256, and CRC32") { it.featurePropertiesHashesEnabled },
+    FeatureToggleSpec("inline_telemetry", "Workstation Mode Features", "Inline High-Density Info", "Toggle point before storage, folders & files to slide down size, date & hashes") { it.featureInlineTelemetryEnabled },
+    FeatureToggleSpec("addons", "Workstation Mode Features", "Add-ons & Extensions", "Run and manage PaneVault custom actions & add-on packages") { it.featureAddonsEnabled }
 )
 
 @Composable
@@ -115,7 +111,7 @@ fun FeatureTogglesContent(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = "Disable any function to hide its entry points and block shortcuts/triggers.",
+                text = "Categorized by Everyday, Power-User, and Workstation mode profiles.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -160,7 +156,7 @@ fun FeatureTogglesContent(
                         tag = "feat_toggle_${spec.key}"
                     )
                 }
-                if (groupName == "Media, Apps & Extensions" &&
+                if (groupName == "Everyday Mode Features" &&
                     (query.isBlank() || "equalizer".contains(query.trim().lowercase()) || "eq".contains(query.trim().lowercase()))
                 ) {
                     FeatureToggleRow(
