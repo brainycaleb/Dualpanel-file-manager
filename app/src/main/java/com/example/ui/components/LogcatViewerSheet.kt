@@ -81,6 +81,12 @@ fun LogcatViewerSheet(
         entries.groupingBy { it.severity }.eachCount()
     }
 
+    val regexError = remember(searchQuery, useRegex) {
+        if (useRegex && searchQuery.isNotBlank()) {
+            runCatching { Regex(searchQuery, RegexOption.IGNORE_CASE) }.exceptionOrNull()?.message
+        } else null
+    }
+
     val filteredEntries = remember(entries, searchQuery, selectedSeverity, useRegex) {
         val regex = if (useRegex && searchQuery.isNotBlank()) {
             runCatching { Regex(searchQuery, RegexOption.IGNORE_CASE) }.getOrNull()
@@ -91,10 +97,20 @@ fun LogcatViewerSheet(
                 entry.severity == selectedSeverity
             val matchesSearch = when {
                 searchQuery.isBlank() -> true
+                useRegex && regex == null -> false
                 regex != null -> regex.containsMatchIn(entry.tag) || regex.containsMatchIn(entry.message)
                 else -> entry.tag.contains(searchQuery, true) || entry.message.contains(searchQuery, true)
             }
             if (matchesSev && matchesSearch) idx to entry else null
+        }
+    }
+
+    LaunchedEffect(activeTab, highlightedIndex, filteredEntries.size) {
+        if (activeTab == 0 && highlightedIndex >= 0) {
+            val targetPos = filteredEntries.indexOfFirst { it.first == highlightedIndex }
+            if (targetPos >= 0) {
+                listState.animateScrollToItem(targetPos)
+            }
         }
     }
 
@@ -195,7 +211,7 @@ fun LogcatViewerSheet(
                                 "W" to "Warn (${severityCounts["W"] ?: 0})",
                                 "I" to "Info (${severityCounts["I"] ?: 0})",
                                 "D" to "Debug (${severityCounts["D"] ?: 0})",
-                                "V" to "Verbose"
+                                "V" to "Verbose (${severityCounts["V"] ?: 0})"
                             )
                             chips.forEach { (key, label) ->
                                 FilterChip(
@@ -210,6 +226,13 @@ fun LogcatViewerSheet(
                             }
                         }
 
+                        if (regexError != null) {
+                            Text(
+                                "Invalid regex: $regexError",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         statusBanner?.let {
                             Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -302,9 +325,6 @@ fun LogcatViewerSheet(
                                                 searchQuery = ""
                                                 highlightedIndex = issue.entryIndex
                                                 activeTab = 0
-                                                scope.launch {
-                                                    listState.animateScrollToItem(issue.entryIndex.coerceAtLeast(0))
-                                                }
                                             }
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

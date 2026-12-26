@@ -2670,7 +2670,22 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onClearFinishedJobs = viewModel::clearFinishedQueueJobs,
             onClearLogs = viewModel::clearOperationLogs,
             onNotify = { viewModel.notifyMessage(it) },
-            onClose = viewModel::closeOperationCenter
+            onClose = viewModel::closeOperationCenter,
+            onSetLoggingEnabled = viewModel::setLoggingEnabled,
+            onSetLoggingPersistToFile = viewModel::setLoggingPersistToFile,
+            onSetLoggingMinLevel = viewModel::setLoggingMinLevel,
+            onSetLoggingMaxFileSizeKb = viewModel::setLoggingMaxFileSizeKb,
+            onSetLoggingCaptureStackTraces = viewModel::setLoggingCaptureStackTraces,
+            onSetLoggingCaptureCrashes = viewModel::setLoggingCaptureCrashes,
+            onToggleLoggingPaused = viewModel::toggleLoggingPaused,
+            onAddLogMarker = viewModel::addLogMarker,
+            onRotateSessionLog = viewModel::rotateSessionLog,
+            onExportActivityLog = { minLvl, cat, q ->
+                viewModel.exportActivityLogToText(filter = minLvl, categoryFilter = cat, searchQuery = q)
+            },
+            onExportMergedLogs = { viewModel.exportMergedLogsToText() },
+            onDeleteLogFile = { file, done -> viewModel.deleteActivityLogFile(file, done) },
+            onDeleteAllLogFiles = { done -> viewModel.deleteAllActivityLogs(done) }
         )
     }
 
@@ -3087,6 +3102,17 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         workstationInitialTab = WorkstationStudioTab.FIRMWARE
                         showWorkstationStudio = true
                     }
+                },
+                onOpenValhallaHall = {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                    val intent = Intent(context, com.example.valhalla.ValhallaHallActivity::class.java)
+                    if (sel != null && !sel.isDirectory) {
+                        val lower = sel.name.lowercase()
+                        if (lower.endsWith(".tar") || lower.endsWith(".tar.md5") || lower.endsWith(".pit") || lower.endsWith(".md5")) {
+                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                        }
+                    }
+                    context.startActivity(intent)
                 },
                 onOpenCommandPalette = { viewModel.openCommandPalette() },
                 onOpenModeSelector = { showModeSelector = true },

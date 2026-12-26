@@ -1,5 +1,6 @@
 package com.example.data.dev
 
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.Git
@@ -91,7 +92,8 @@ object GitClientEngine {
     private fun safeResolve(repoRoot: File, relativePath: String): File {
         val rootCanonical = repoRoot.canonicalFile
         val target = File(rootCanonical, relativePath).canonicalFile
-        require(target.path.startsWith(rootCanonical.path)) {
+        val inside = target.path == rootCanonical.path || target.path.startsWith(rootCanonical.path + File.separator)
+        require(inside) {
             "Path escapes repository root: $relativePath"
         }
         return target
@@ -101,7 +103,10 @@ object GitClientEngine {
         runCatching {
             if (!directory.exists()) directory.mkdirs()
             Git.init().setDirectory(directory).call().use { }
+            OperationLog.action("Git", "Initialized repository", target = directory.name)
             directory
+        }.onFailure { err ->
+            OperationLog.error("Git", "Init failed in ${directory.name}", err)
         }
     }
 
@@ -128,7 +133,10 @@ object GitClientEngine {
                 )
             }
             cmd.call().use { }
+            OperationLog.action("Git", "Cloned repository", target = targetDir.name, detail = "url=$trimmedUrl")
             targetDir
+        }.onFailure { err ->
+            OperationLog.error("Git", "Clone failed: $remoteUrl", err)
         }
     }
 
@@ -300,9 +308,13 @@ object GitClientEngine {
                         .setAuthor(person)
                         .setCommitter(person)
                         .call()
-                    commit.name.take(7)
+                    val hash = commit.name.take(7)
+                    OperationLog.action("Git", "Committed $hash", target = repoRoot.name, detail = message.trim().take(120))
+                    hash
                 }
             }
+        }.onFailure { err ->
+            OperationLog.error("Git", "Commit failed in ${repoRoot.name}", err)
         }
     }
 
@@ -401,28 +413,30 @@ object GitClientEngine {
         withContext(Dispatchers.IO) {
             runCatching {
                 openRepo(repoRoot).use { repo ->
-                    val revWalk = RevWalk(repo)
-                    val commitId: ObjectId = repo.resolve(commitHash)
-                        ?: throw IllegalArgumentException("Commit not found: $commitHash")
-                    val commit: RevCommit = revWalk.parseCommit(commitId)
-                    val out = ByteArrayOutputStream()
-                    DiffFormatter(out).use { df ->
-                        df.setRepository(repo)
-                        val newTree = CanonicalTreeParser().apply {
-                            repo.newObjectReader().use { r -> reset(r, commit.tree.id) }
-                        }
-                        val oldTree = CanonicalTreeParser().apply {
-                            if (commit.parentCount > 0) {
-                                val parent = revWalk.parseCommit(commit.getParent(0).id)
-                                repo.newObjectReader().use { r -> reset(r, parent.tree.id) }
+                    RevWalk(repo).use { revWalk ->
+                        val commitId: ObjectId = repo.resolve(commitHash)
+                            ?: throw IllegalArgumentException("Commit not found: $commitHash")
+                        val commit: RevCommit = revWalk.parseCommit(commitId)
+                        val out = ByteArrayOutputStream()
+                        DiffFormatter(out).use { df ->
+                            df.setRepository(repo)
+                            val newTree = CanonicalTreeParser().apply {
+                                repo.newObjectReader().use { r -> reset(r, commit.tree.id) }
                             }
+                            val oldTree = CanonicalTreeParser().apply {
+                                if (commit.parentCount > 0) {
+                                    val parent = revWalk.parseCommit(commit.getParent(0).id)
+                                    repo.newObjectReader().use { r -> reset(r, parent.tree.id) }
+                                }
+                            }
+                            val entries = df.scan(oldTree, newTree)
+                            entries.take(30).forEach { df.format(it) }
                         }
-                        val entries = df.scan(oldTree, newTree)
-                        entries.take(30).forEach { df.format(it) }
+                        out.toString(Charsets.UTF_8.name()).ifBlank { "(Empty commit diff)" }
                     }
-                    revWalk.dispose()
-                    out.toString(Charsets.UTF_8.name()).ifBlank { "(Empty commit diff)" }
                 }
+            }.onFailure { err ->
+                OperationLog.error("Git", "Commit diff failed: $commitHash", err)
             }
         }
 
@@ -458,10 +472,14 @@ object GitClientEngine {
                         )
                     }
                     val res = cmd.call()
-                    if (res.isSuccessful) "Pull complete (${res.mergeResult?.mergeStatus ?: "up to date"})"
+                    val msg = if (res.isSuccessful) "Pull complete (${res.mergeResult?.mergeStatus ?: "up to date"})"
                     else "Pull finished with status: ${res.mergeResult?.mergeStatus ?: "unknown"}"
+                    OperationLog.action("Git", msg, target = "$remote (${repoRoot.name})")
+                    msg
                 }
             }
+        }.onFailure { err ->
+            OperationLog.error("Git", "Pull failed from $remote", err)
         }
     }
 
@@ -483,9 +501,13 @@ object GitClientEngine {
                     val results = cmd.call().toList()
                     val summary = results.flatMap { it.remoteUpdates }
                         .joinToString(", ") { "${it.remoteName}: ${it.status}" }
-                    if (summary.isBlank()) "Push completed" else "Push: $summary"
+                    val msg = if (summary.isBlank()) "Push completed" else "Push: $summary"
+                    OperationLog.action("Git", msg, target = "$remote (${repoRoot.name})")
+                    msg
                 }
             }
+        }.onFailure { err ->
+            OperationLog.error("Git", "Push failed to $remote", err)
         }
     }
 }

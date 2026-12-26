@@ -14,8 +14,10 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
-import kotlinx.coroutines.delay
+import com.example.data.ops.OperationLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 
@@ -48,10 +50,21 @@ object AudioStudioEngine {
         endMs: Long,
         preset: AudioConvertPreset,
         onProgress: (Float) -> Unit = {}
-    ): Result<File> {
-        return try {
-            outputFile.parentFile?.mkdirs()
-            if (outputFile.exists()) outputFile.delete()
+    ): Result<File> = withContext(Dispatchers.Main.immediate) {
+        val startedAt = System.currentTimeMillis()
+        var tempFile: File? = null
+        try {
+            val parent = outputFile.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            val candidateTmp = File(parent ?: context.cacheDir, ".${outputFile.name}.${startedAt}.tmp")
+            if (candidateTmp.exists()) candidateTmp.delete()
+            tempFile = candidateTmp
+
+            OperationLog.action(
+                "AUDIO_STUDIO",
+                "Trim/convert started: ${outputFile.name}",
+                "preset=${preset.id} range=${startMs}ms..${endMs}ms"
+            )
 
             val itemBuilder = MediaItem.Builder().setUri(sourceUri)
             if (endMs > startMs + 100L) {
@@ -67,16 +80,54 @@ object AudioStudioEngine {
                 .build()
 
             var completed = false
-            val transformer = Transformer.Builder(context)
+            val transformer = Transformer.Builder(context.applicationContext)
                 .setAudioMimeType(preset.mimeType)
                 .build()
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val holder = ProgressHolder()
+            lateinit var tick: Runnable
 
             val res = suspendCancellableCoroutine<Result<File>> { cont ->
+                tick = object : Runnable {
+                    override fun run() {
+                        if (completed || !cont.isActive) return
+                        if (runCatching { transformer.getProgress(holder) }.getOrDefault(Transformer.PROGRESS_STATE_UNAVAILABLE) ==
+                            Transformer.PROGRESS_STATE_AVAILABLE
+                        ) {
+                            onProgress((holder.progress / 100f).coerceIn(0f, 1f))
+                        }
+                        handler.postDelayed(this, 180L)
+                    }
+                }
+
                 transformer.addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         completed = true
-                        onProgress(1f)
-                        if (cont.isActive) cont.resume(Result.success(outputFile))
+                        handler.removeCallbacks(tick)
+                        val finalizeResult = runCatching {
+                            if (outputFile.exists() && !candidateTmp.renameTo(outputFile)) {
+                                outputFile.delete()
+                                if (!candidateTmp.renameTo(outputFile)) {
+                                    candidateTmp.copyTo(outputFile, overwrite = true)
+                                    candidateTmp.delete()
+                                }
+                            } else if (!outputFile.exists() && !candidateTmp.renameTo(outputFile)) {
+                                candidateTmp.copyTo(outputFile, overwrite = true)
+                                candidateTmp.delete()
+                            }
+                            outputFile
+                        }
+                        finalizeResult.onSuccess {
+                            onProgress(1f)
+                            OperationLog.info(
+                                "AUDIO_STUDIO",
+                                "Trim/convert completed: ${it.name}",
+                                "size=${it.length()}B elapsed=${System.currentTimeMillis() - startedAt}ms"
+                            )
+                        }.onFailure { err ->
+                            OperationLog.error("AUDIO_STUDIO", "Failed to finalize ${outputFile.name}", throwable = err, detail = err.message)
+                        }
+                        if (cont.isActive) cont.resume(finalizeResult)
                     }
 
                     override fun onError(
@@ -85,31 +136,31 @@ object AudioStudioEngine {
                         exportException: ExportException
                     ) {
                         completed = true
+                        handler.removeCallbacks(tick)
+                        runCatching { candidateTmp.delete() }
+                        OperationLog.error(
+                            "AUDIO_STUDIO",
+                            "Trim/convert failed: ${outputFile.name}",
+                            throwable = exportException,
+                            detail = "errorCode=${exportException.errorCodeName}"
+                        )
                         if (cont.isActive) cont.resume(Result.failure(exportException))
                     }
                 })
                 cont.invokeOnCancellation {
                     completed = true
+                    handler.removeCallbacks(tick)
                     runCatching { transformer.cancel() }
+                    runCatching { candidateTmp.delete() }
+                    OperationLog.warn("AUDIO_STUDIO", "Trim/convert cancelled: ${outputFile.name}")
                 }
-                transformer.start(editedItem, outputFile.absolutePath)
-
-                // Lightweight progress monitor on the main looper
-                val holder = ProgressHolder()
-                val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                val tick = object : Runnable {
-                    override fun run() {
-                        if (completed || !cont.isActive) return
-                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                            onProgress((holder.progress / 100f).coerceIn(0f, 1f))
-                        }
-                        handler.postDelayed(this, 180L)
-                    }
-                }
+                transformer.start(editedItem, candidateTmp.absolutePath)
                 handler.postDelayed(tick, 180L)
             }
             res
         } catch (e: Exception) {
+            runCatching { tempFile?.delete() }
+            OperationLog.error("AUDIO_STUDIO", "Trim/convert exception: ${outputFile.name}", throwable = e, detail = e.message)
             Result.failure(e)
         }
     }

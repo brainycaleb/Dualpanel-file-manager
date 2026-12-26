@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import com.example.data.ops.OperationLog
 import java.io.File
 
 data class DatabaseColumnInfo(
@@ -190,8 +191,9 @@ object SqliteDatabaseTools {
         if (trimmed.isEmpty()) {
             return DatabaseQueryResult(emptyList(), emptyList(), isError = true, message = "Enter a SQL statement.")
         }
-        val firstWord = trimmed.substringBefore(' ').substringBefore('\n').uppercase()
-        val isRead = firstWord in setOf("SELECT", "PRAGMA", "EXPLAIN", "WITH")
+        val stripped = trimmed.replaceFirst(Regex("""^(--[^\n]*\n|/\*[\s\S]*?\*/|\s+)+"""), "")
+        val firstWord = stripped.substringBefore(' ').substringBefore('\n').substringBefore('\t').uppercase()
+        val isRead = firstWord in setOf("SELECT", "PRAGMA", "EXPLAIN", "WITH", "VALUES")
 
         return try {
             val flags = if (isRead || !allowWrite) SQLiteDatabase.OPEN_READONLY else SQLiteDatabase.OPEN_READWRITE
@@ -231,6 +233,7 @@ object SqliteDatabaseTools {
                 }
             }
         } catch (e: Exception) {
+            OperationLog.error("SQLite", "Query failed on ${file.name}", e, detail = trimmed.take(180))
             DatabaseQueryResult(
                 columns = listOf("Error"),
                 rows = listOf(listOf(e.message ?: "Query failed")),
@@ -252,9 +255,12 @@ object SqliteDatabaseTools {
             val values = ContentValues()
             if (newValue == null) values.putNull(columnName)
             else values.put(columnName, newValue)
-            val updated = db.update(tableName, values, "rowid = ?", arrayOf(rowId.toString()))
+            val updated = db.update(quoteIdent(tableName), values, "rowid = ?", arrayOf(rowId.toString()))
             require(updated > 0) { "Row #$rowId not found or table is read-only." }
         }
+        OperationLog.action("SQLite", "Updated cell", target = "${file.name}:$tableName.$columnName", detail = "rowid=$rowId")
+    }.onFailure { err ->
+        OperationLog.error("SQLite", "Update cell failed on ${file.name}:$tableName", err)
     }
 
     fun insertRow(
@@ -262,7 +268,7 @@ object SqliteDatabaseTools {
         tableName: String,
         columnValues: Map<String, String?>
     ): Result<Long> = runCatching {
-        SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+        val id = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             val values = ContentValues()
             columnValues.forEach { (col, v) ->
                 when {
@@ -270,16 +276,22 @@ object SqliteDatabaseTools {
                     else -> values.put(col, v)
                 }
             }
-            val id = db.insertOrThrow(tableName, null, values)
-            id
+            db.insertOrThrow(quoteIdent(tableName), null, values)
         }
+        OperationLog.action("SQLite", "Inserted row #$id", target = "${file.name}:$tableName")
+        id
+    }.onFailure { err ->
+        OperationLog.error("SQLite", "Insert row failed on ${file.name}:$tableName", err)
     }
 
     fun deleteRow(file: File, tableName: String, rowId: Long): Result<Unit> = runCatching {
         SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-            val count = db.delete(tableName, "rowid = ?", arrayOf(rowId.toString()))
+            val count = db.delete(quoteIdent(tableName), "rowid = ?", arrayOf(rowId.toString()))
             require(count > 0) { "Row #$rowId could not be deleted." }
         }
+        OperationLog.action("SQLite", "Deleted row #$rowId", target = "${file.name}:$tableName")
+    }.onFailure { err ->
+        OperationLog.error("SQLite", "Delete row failed on ${file.name}:$tableName", err)
     }
 
     fun exportTableToCsv(file: File, tableName: String, outputFile: File): Result<Int> = runCatching {
@@ -290,13 +302,17 @@ object SqliteDatabaseTools {
                 "\"" + cell.replace("\"", "\"\"") + "\""
             } else cell
         }
-        outputFile.bufferedWriter().use { writer ->
+        outputFile.parentFile?.mkdirs()
+        outputFile.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.appendLine(data.columns.joinToString(",", transform = esc))
             data.rows.forEach { row ->
                 writer.appendLine(row.joinToString(",", transform = esc))
             }
         }
+        OperationLog.action("SQLite", "Exported ${data.rows.size} row(s) to CSV", target = outputFile.name, detail = "table=$tableName")
         data.rows.size
+    }.onFailure { err ->
+        OperationLog.error("SQLite", "CSV export failed for $tableName", err)
     }
 
     fun compareDatabases(fileA: File, fileB: File): DatabaseComparisonResult {

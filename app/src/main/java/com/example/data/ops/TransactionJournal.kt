@@ -472,11 +472,15 @@ class TransactionJournalRepository(private val filesDir: File) {
                 out.write(arr.toString(2).toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            if (journalFile.exists()) journalFile.delete()
             if (!tmp.renameTo(journalFile)) {
-                tmp.copyTo(journalFile, overwrite = true)
-                tmp.delete()
+                if (journalFile.exists()) journalFile.delete()
+                if (!tmp.renameTo(journalFile)) {
+                    tmp.copyTo(journalFile, overwrite = true)
+                    tmp.delete()
+                }
             }
+        }.onFailure { err ->
+            OperationLog.error("Journal", "Failed to persist transaction journal to disk", err)
         }
     }
 

@@ -72,6 +72,12 @@ class PreferencesRepository(private val context: Context) {
         val FEAT_OP_QUEUE = booleanPreferencesKey("feat_op_queue")
         val FEAT_THEME_STUDIO = booleanPreferencesKey("feat_theme_studio")
         val FEAT_INLINE_TELEMETRY = booleanPreferencesKey("feat_inline_telemetry")
+        val LOGGING_ENABLED = booleanPreferencesKey("logging_enabled")
+        val LOGGING_PERSIST = booleanPreferencesKey("logging_persist_to_file")
+        val LOGGING_MIN_LEVEL = stringPreferencesKey("logging_min_level")
+        val LOGGING_MAX_SIZE_KB = intPreferencesKey("logging_max_file_size_kb")
+        val LOGGING_STACK_TRACES = booleanPreferencesKey("logging_capture_stack_traces")
+        val LOGGING_CRASHES = booleanPreferencesKey("logging_capture_crashes")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.paneVaultDataStore.data.map { prefs ->
@@ -143,7 +149,13 @@ class PreferencesRepository(private val context: Context) {
             featureBackgroundOpsServiceEnabled = prefs[Keys.FEAT_BG_OPS_SERVICE] ?: true,
             featureOperationQueueEnabled = prefs[Keys.FEAT_OP_QUEUE] ?: true,
             featureThemeStudioEnabled = prefs[Keys.FEAT_THEME_STUDIO] ?: true,
-            featureInlineTelemetryEnabled = prefs[Keys.FEAT_INLINE_TELEMETRY] ?: true
+            featureInlineTelemetryEnabled = prefs[Keys.FEAT_INLINE_TELEMETRY] ?: true,
+            loggingEnabled = prefs[Keys.LOGGING_ENABLED] ?: true,
+            loggingPersistToFile = prefs[Keys.LOGGING_PERSIST] ?: true,
+            loggingMinLevel = prefs[Keys.LOGGING_MIN_LEVEL] ?: "DEBUG",
+            loggingMaxFileSizeKb = (prefs[Keys.LOGGING_MAX_SIZE_KB] ?: 2048).coerceIn(128, 16_384),
+            loggingCaptureStackTraces = prefs[Keys.LOGGING_STACK_TRACES] ?: true,
+            loggingCaptureCrashes = prefs[Keys.LOGGING_CRASHES] ?: true
         )
     }
 
@@ -256,6 +268,30 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setConfirmDelete(confirm: Boolean) {
         context.paneVaultDataStore.edit { it[Keys.CONFIRM_DELETE] = confirm }
+    }
+
+    suspend fun setLoggingEnabled(enabled: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_ENABLED] = enabled }
+    }
+
+    suspend fun setLoggingPersistToFile(persist: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_PERSIST] = persist }
+    }
+
+    suspend fun setLoggingMinLevel(level: String) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_MIN_LEVEL] = level }
+    }
+
+    suspend fun setLoggingMaxFileSizeKb(kb: Int) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_MAX_SIZE_KB] = kb.coerceIn(128, 16_384) }
+    }
+
+    suspend fun setLoggingCaptureStackTraces(capture: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_STACK_TRACES] = capture }
+    }
+
+    suspend fun setLoggingCaptureCrashes(capture: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.LOGGING_CRASHES] = capture }
     }
 
     suspend fun setFeatureEnabled(key: String, enabled: Boolean) {

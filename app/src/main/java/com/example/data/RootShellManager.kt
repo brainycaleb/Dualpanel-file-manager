@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -59,9 +60,14 @@ class RootShellManager {
             }
         }
         return runCatching {
-            val process = ProcessBuilder("which", "su").start()
-            val out = BufferedReader(InputStreamReader(process.inputStream)).readLine()?.trim()
-            process.waitFor(2, TimeUnit.SECONDS)
+            val process = ProcessBuilder("which", "su").redirectErrorStream(true).start()
+            val out = try {
+                BufferedReader(InputStreamReader(process.inputStream)).use { it.readLine()?.trim() }
+            } finally {
+                if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                }
+            }
             if (!out.isNullOrBlank() && File(out).exists()) {
                 cachedSuBinary = out
                 out
@@ -96,6 +102,7 @@ class RootShellManager {
         )
         val result = execRoot("id", timeoutSeconds = 8)
         if (result.isSuccess && result.stdout.contains("uid=0")) {
+            OperationLog.info("Root", "Root access granted", detail = "su=$su, id=${result.stdout.trim()}")
             RootStatus(
                 availability = RootAvailability.GRANTED,
                 suPath = su,
@@ -104,6 +111,7 @@ class RootShellManager {
             )
         } else {
             val err = result.stderr.ifBlank { result.stdout }.trim().ifBlank { "Permission denied by superuser manager" }
+            OperationLog.warn("Root", "Root access denied", detail = err)
             RootStatus(
                 availability = RootAvailability.DENIED,
                 suPath = su,
@@ -134,7 +142,7 @@ class RootShellManager {
                             stdoutBuilder.appendLine(line)
                         }
                     }
-                }
+                }.apply { isDaemon = true }
                 val errReader = Thread {
                     BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
                         var line: String?
@@ -142,19 +150,25 @@ class RootShellManager {
                             stderrBuilder.appendLine(line)
                         }
                     }
-                }
+                }.apply { isDaemon = true }
                 outReader.start()
                 errReader.start()
 
                 val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
                 if (!finished) {
                     process.destroyForcibly()
+                    OperationLog.warn("Root", "Root command timed out after ${timeoutSeconds}s", detail = command.take(120))
                     return@withContext ShellResult(124, stdoutBuilder.toString(), "Command timed out")
                 }
                 outReader.join(1000)
                 errReader.join(1000)
-                ShellResult(process.exitValue(), stdoutBuilder.toString(), stderrBuilder.toString())
+                val code = process.exitValue()
+                if (code != 0) {
+                    OperationLog.debug("Root", "Root cmd exited $code", detail = "${command.take(100)}\n${stderrBuilder.toString().take(200)}")
+                }
+                ShellResult(code, stdoutBuilder.toString(), stderrBuilder.toString())
             }.getOrElse { e ->
+                OperationLog.error("Root", "Root execution error", e, detail = command.take(120))
                 ShellResult(1, "", e.message ?: "Root execution error")
             }
         }

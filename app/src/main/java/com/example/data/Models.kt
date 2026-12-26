@@ -366,5 +366,12 @@ data class AppPreferences(
     val featureBackgroundOpsServiceEnabled: Boolean = true,
     val featureOperationQueueEnabled: Boolean = true,
     val featureThemeStudioEnabled: Boolean = true,
-    val featureInlineTelemetryEnabled: Boolean = true
+    val featureInlineTelemetryEnabled: Boolean = true,
+    // User-operable plain-text logging preferences
+    val loggingEnabled: Boolean = true,
+    val loggingPersistToFile: Boolean = true,
+    val loggingMinLevel: String = "DEBUG",
+    val loggingMaxFileSizeKb: Int = 2048,
+    val loggingCaptureStackTraces: Boolean = true,
+    val loggingCaptureCrashes: Boolean = true
 )

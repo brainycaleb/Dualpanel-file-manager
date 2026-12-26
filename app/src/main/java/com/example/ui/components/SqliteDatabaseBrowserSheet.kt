@@ -227,7 +227,7 @@ fun SqliteDatabaseBrowserSheet(
                                                         modifier = Modifier
                                                             .width(128.dp)
                                                             .clickable(enabled = rowId != null && currentTableInfo?.objectType == "table") {
-                                                                editCellState = Triple(rowId!!, colName, cell)
+                                                                rowId?.let { id -> editCellState = Triple(id, colName, cell) }
                                                             }
                                                             .padding(vertical = 6.dp)
                                                     )

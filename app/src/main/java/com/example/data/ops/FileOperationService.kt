@@ -63,11 +63,16 @@ class FileOperationService : Service() {
             return START_NOT_STICKY
         }
 
-        val started = runCatching { startForegroundCompat(buildNotification(active)) }.isSuccess
+        val started = runCatching { startForegroundCompat(buildNotification(active)) }
+            .onFailure { err ->
+                OperationLog.error("OpsService", "Failed to start foreground notification service", err)
+            }
+            .isSuccess
         if (!started) {
             stopSelf()
             return START_NOT_STICKY
         }
+        OperationLog.debug("OpsService", "Foreground service active", detail = "job=${active.kind}:${active.title}")
         startObservingQueue()
         return START_NOT_STICKY
     }
@@ -210,6 +215,8 @@ class FileOperationService : Service() {
                 } else {
                     appCtx.stopService(intent)
                 }
+            }.onFailure { err ->
+                OperationLog.warn("OpsService", "syncWithQueue failed", err.message)
             }
         }
     }

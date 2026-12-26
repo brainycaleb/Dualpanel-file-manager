@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -26,6 +27,8 @@ import com.example.data.FileNode
 import com.example.data.audio.AdvancedDspState
 import com.example.data.audio.AudioDspManager
 import com.example.data.audio.TenBandEqAudioProcessor
+import com.example.data.ops.OperationLog
+import java.util.ArrayDeque
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,17 +109,26 @@ object AudioPlaybackController {
     @Volatile
     var metadataReader: (suspend (FileNode) -> MediaTagData)? = null
 
-    private var pendingCommand: (PaneVaultAudioService.() -> Unit)? = null
+    private val commandLock = Any()
+    private val pendingCommands = ArrayDeque<PaneVaultAudioService.() -> Unit>()
 
     internal fun attachService(service: PaneVaultAudioService) {
-        activeService = service
-        val cmd = pendingCommand
-        pendingCommand = null
-        cmd?.invoke(service)
+        val toRun: List<PaneVaultAudioService.() -> Unit>
+        synchronized(commandLock) {
+            activeService = service
+            toRun = pendingCommands.toList()
+            pendingCommands.clear()
+        }
+        toRun.forEach { cmd ->
+            runCatching { cmd.invoke(service) }
+                .onFailure { OperationLog.error("AUDIO", "Failed running queued audio command", throwable = it, detail = it.message) }
+        }
     }
 
     internal fun detachService(service: PaneVaultAudioService) {
-        if (activeService === service) activeService = null
+        synchronized(commandLock) {
+            if (activeService === service) activeService = null
+        }
     }
 
     internal fun publish(transform: (AudioPlaybackState) -> AudioPlaybackState) {
@@ -124,13 +136,23 @@ object AudioPlaybackController {
     }
 
     private fun dispatch(context: Context, action: PaneVaultAudioService.() -> Unit) {
-        val svc = activeService
+        val svc = synchronized(commandLock) {
+            val current = activeService
+            if (current == null) {
+                pendingCommands.addLast(action)
+                while (pendingCommands.size > 16) pendingCommands.removeFirst()
+            }
+            current
+        }
         if (svc != null) {
             svc.action()
         } else {
-            pendingCommand = action
             val intent = Intent(context.applicationContext, PaneVaultAudioService::class.java)
-            ContextCompat.startForegroundService(context.applicationContext, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context.applicationContext, intent)
+            }.onFailure { err ->
+                OperationLog.error("AUDIO", "Failed to start PaneVaultAudioService", throwable = err, detail = err.message)
+            }
         }
     }
 
@@ -251,8 +273,28 @@ class PaneVaultAudioService : Service() {
                 }
             }
 
+            override fun onPlayerError(error: PlaybackException) {
+                val trackName = AudioPlaybackController.state.value.currentTrack?.name ?: "unknown"
+                OperationLog.error(
+                    "AUDIO",
+                    "Playback error on $trackName",
+                    throwable = error,
+                    detail = "code=${error.errorCodeName} msg=${error.message.orEmpty()}"
+                )
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                if (isUsingGaplessQueue && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    if (sleepEndOfTrack) {
+                        sleepEndOfTrack = false
+                        pauseAll()
+                        AudioPlaybackController.publish {
+                            it.copy(sleepEndOfTrack = false, sleepRemainingLabel = null, isPlaying = false)
+                        }
+                        return
+                    }
+                    AudioPlaybackController.publish { it.copy(positionMs = 0L) }
+                } else if (isUsingGaplessQueue && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     if (sleepEndOfTrack) {
                         sleepEndOfTrack = false
                         pauseAll()
@@ -313,6 +355,8 @@ class PaneVaultAudioService : Service() {
                 startForeground(SystemMediaBridge.NOTIFICATION_ID, notification)
             }
             isForegroundStarted = true
+        }.onFailure { err ->
+            OperationLog.error("AUDIO", "startForeground failed in audio service", throwable = err, detail = err.message)
         }
     }
 
@@ -429,6 +473,11 @@ class PaneVaultAudioService : Service() {
                 durationMs = 0L
             )
         }
+        OperationLog.action(
+            "AUDIO",
+            "Started audio queue: $playlistLabel",
+            "tracks=${arranged.size} startIndex=$startIndex shuffle=$startShuffled"
+        )
         loadAndPlayCurrent()
     }
 
@@ -556,24 +605,28 @@ class PaneVaultAudioService : Service() {
     }
 
     fun moveQueueItem(from: Int, to: Int) {
-        AudioPlaybackController.publish { snap ->
-            if (from !in snap.queue.indices || to !in snap.queue.indices || from == to) return@publish snap
-            val mutable = snap.queue.toMutableList()
-            val moved = mutable.removeAt(from)
-            mutable.add(to, moved)
-            val nextIdx = when (snap.trackIndex) {
-                from -> to
-                in (from + 1)..to -> snap.trackIndex - 1
-                in to until from -> snap.trackIndex + 1
-                else -> snap.trackIndex
-            }
-            snap.copy(queue = mutable, trackIndex = nextIdx)
+        val prev = AudioPlaybackController.state.value
+        if (from !in prev.queue.indices || to !in prev.queue.indices || from == to) return
+        val mutable = prev.queue.toMutableList()
+        val moved = mutable.removeAt(from)
+        mutable.add(to, moved)
+        val nextIdx = when (prev.trackIndex) {
+            from -> to
+            in (from + 1)..to -> prev.trackIndex - 1
+            in to until from -> prev.trackIndex + 1
+            else -> prev.trackIndex
+        }
+        AudioPlaybackController.publish { it.copy(queue = mutable, trackIndex = nextIdx) }
+        if (isUsingGaplessQueue) {
+            runCatching { activePlayer().moveMediaItem(from, to) }
+                .onFailure { OperationLog.warn("AUDIO", "Gapless moveMediaItem fallback: ${it.message}") }
         }
     }
 
     fun removeQueueItem(index: Int) {
         val snap = AudioPlaybackController.state.value
         if (snap.queue.size <= 1 || index !in snap.queue.indices) return
+        val removedCurrent = index == snap.trackIndex
         val mutable = snap.queue.toMutableList()
         mutable.removeAt(index)
         val nextIdx = when {
@@ -582,31 +635,67 @@ class PaneVaultAudioService : Service() {
             else -> snap.trackIndex
         }
         AudioPlaybackController.publish { it.copy(queue = mutable, trackIndex = nextIdx) }
+        if (isUsingGaplessQueue && !removedCurrent) {
+            runCatching { activePlayer().removeMediaItem(index) }
+                .onFailure { OperationLog.warn("AUDIO", "Gapless removeMediaItem fallback: ${it.message}") }
+        } else if (removedCurrent) {
+            loadAndPlayCurrent()
+        }
     }
 
     fun toggleShuffle() {
-        AudioPlaybackController.publish { snap ->
-            if (snap.queue.size <= 1) return@publish snap.copy(shuffleEnabled = !snap.shuffleEnabled)
-            val current = snap.currentTrack ?: return@publish snap
-            if (!snap.shuffleEnabled) {
-                val rest = snap.queue.filterIndexed { i, _ -> i != snap.trackIndex }.shuffled()
-                snap.copy(queue = listOf(current) + rest, trackIndex = 0, shuffleEnabled = true)
-            } else {
-                snap.copy(shuffleEnabled = false)
+        val snap = AudioPlaybackController.state.value
+        if (snap.queue.size <= 1) {
+            AudioPlaybackController.publish { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+            return
+        }
+        val current = snap.currentTrack ?: return
+        val nextShuffled = !snap.shuffleEnabled
+        val newQueue = if (nextShuffled) {
+            val rest = snap.queue.filterIndexed { i, _ -> i != snap.trackIndex }.shuffled()
+            listOf(current) + rest
+        } else {
+            snap.queue
+        }
+        val newIdx = if (nextShuffled) 0 else snap.trackIndex
+        AudioPlaybackController.publish { it.copy(queue = newQueue, trackIndex = newIdx, shuffleEnabled = nextShuffled) }
+        if (isUsingGaplessQueue && nextShuffled) {
+            syncActiveGaplessOrder(newQueue, newIdx)
+        }
+    }
+
+    private fun syncActiveGaplessOrder(queue: List<FileNode>, currentIndex: Int) {
+        val active = activePlayer()
+        val pos = active.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = active.playWhenReady
+        val mediaItems = queue.mapNotNull { resolveAudioUri(it)?.let { u -> MediaItem.fromUri(u) } }
+        if (mediaItems.size == queue.size) {
+            runCatching {
+                active.setMediaItems(mediaItems, currentIndex.coerceIn(0, mediaItems.lastIndex), pos)
+                active.prepare()
+                active.playWhenReady = wasPlaying
+            }.onFailure {
+                OperationLog.warn("AUDIO", "Failed syncing gapless queue after shuffle: ${it.message}")
             }
+        } else {
+            isUsingGaplessQueue = false
         }
     }
 
     fun cycleRepeat() {
-        AudioPlaybackController.publish { snap ->
-            val next = when (snap.repeatMode) {
-                RepeatCycle.OFF -> RepeatCycle.ALL
-                RepeatCycle.ALL -> RepeatCycle.ONE
-                RepeatCycle.ONE -> RepeatCycle.OFF
-            }
-            activePlayer().repeatMode = if (next == RepeatCycle.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            snap.copy(repeatMode = next)
+        val currentMode = AudioPlaybackController.state.value.repeatMode
+        val next = when (currentMode) {
+            RepeatCycle.OFF -> RepeatCycle.ALL
+            RepeatCycle.ALL -> RepeatCycle.ONE
+            RepeatCycle.ONE -> RepeatCycle.OFF
         }
+        activePlayer().repeatMode = when (next) {
+            RepeatCycle.ONE -> Player.REPEAT_MODE_ONE
+            RepeatCycle.ALL -> if (isUsingGaplessQueue) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+            RepeatCycle.OFF -> Player.REPEAT_MODE_OFF
+        }
+        AudioPlaybackController.publish { it.copy(repeatMode = next) }
+        OperationLog.info("AUDIO", "Repeat mode set to ${next.name}")
     }
 
     fun setSpeed(speed: Float) {
@@ -700,6 +789,8 @@ class PaneVaultAudioService : Service() {
                         val nextIdx = (snap.trackIndex + 1) % snap.queue.size
                         AudioPlaybackController.publish { it.copy(trackIndex = nextIdx, crossfadeActiveLabel = null) }
                         reloadCurrentTrackTags()
+                        reloadCurrentArtwork()
+                        publishAudioFormat(activePlayer())
                     }
                 }
 

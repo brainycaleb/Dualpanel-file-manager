@@ -1,10 +1,13 @@
 package com.example.data
 
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 
 data class LogEntry(
     val timestamp: String,
@@ -131,10 +134,27 @@ object LogAnalysisEngine {
     fun parseLogFile(file: File): List<LogEntry> {
         if (!file.exists() || !file.canRead()) return emptyList()
         return runCatching {
-            val content = if (file.length() > 4_000_000L) {
-                file.bufferedReader().use { it.readText().takeLast(2_000_000) }
-            } else file.readText()
+            val maxBytes = 2_000_000L
+            val len = file.length()
+            val content = if (len > maxBytes) {
+                val readLen = maxBytes.toInt()
+                val buf = ByteArray(readLen)
+                RandomAccessFile(file, "r").use { raf ->
+                    raf.seek((len - maxBytes).coerceAtLeast(0L))
+                    var total = 0
+                    while (total < readLen) {
+                        val r = raf.read(buf, total, readLen - total)
+                        if (r <= 0) break
+                        total += r
+                    }
+                    String(buf, 0, total, Charsets.UTF_8)
+                }
+            } else {
+                file.readText(Charsets.UTF_8)
+            }
             parseLogcat(content)
+        }.onFailure { err ->
+            OperationLog.error("LogAnalysis", "Failed to parse log file: ${file.name}", err)
         }.getOrDefault(emptyList())
     }
 
@@ -146,26 +166,36 @@ object LogAnalysisEngine {
         useRoot: Boolean = false
     ): Result<List<LogEntry>> = withContext(Dispatchers.IO) {
         runCatching {
+            val safeMax = maxLines.coerceIn(50, 5000)
             val cmd = if (useRoot) {
-                listOf("su", "-c", "logcat -d -v threadtime -t $maxLines")
+                listOf("su", "-c", "logcat -d -v threadtime -t $safeMax")
             } else {
-                listOf("logcat", "-d", "-v", "threadtime", "-t", maxLines.toString())
+                listOf("logcat", "-d", "-v", "threadtime", "-t", safeMax.toString())
             }
             val process = ProcessBuilder(cmd)
                 .redirectErrorStream(true)
                 .start()
-            val output = BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
-                val sb = StringBuilder()
-                var count = 0
-                while (count < maxLines + 100) {
-                    val line = reader.readLine() ?: break
-                    sb.appendLine(line)
-                    count++
+            val output = try {
+                BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                    val sb = StringBuilder()
+                    var count = 0
+                    while (count < safeMax + 100) {
+                        val line = reader.readLine() ?: break
+                        sb.appendLine(line)
+                        count++
+                    }
+                    sb.toString()
                 }
-                sb.toString()
+            } finally {
+                if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                }
             }
-            process.waitFor()
-            parseLogcat(output)
+            val parsed = parseLogcat(output)
+            OperationLog.debug("LogAnalysis", "Captured ${parsed.size} live logcat entries", detail = "useRoot=$useRoot")
+            parsed
+        }.onFailure { err ->
+            OperationLog.error("LogAnalysis", "Live logcat capture failed", err, detail = "useRoot=$useRoot")
         }
     }
 
@@ -173,8 +203,19 @@ object LogAnalysisEngine {
         withContext(Dispatchers.IO) {
             runCatching {
                 val cmd = if (useRoot) listOf("su", "-c", "logcat -c") else listOf("logcat", "-c")
-                ProcessBuilder(cmd).start().waitFor()
+                val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                try {
+                    runCatching { process.inputStream.bufferedReader().use { it.readText() } }
+                    if (!process.waitFor(4, TimeUnit.SECONDS)) {
+                        process.destroyForcibly()
+                    }
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+                OperationLog.action("LogAnalysis", "Cleared logcat buffer", detail = "useRoot=$useRoot")
                 Unit
+            }.onFailure { err ->
+                OperationLog.error("LogAnalysis", "Failed to clear logcat buffer", err)
             }
         }
 
@@ -234,11 +275,15 @@ object LogAnalysisEngine {
     }
 
     fun exportLogs(entries: List<LogEntry>, outputFile: File): Result<Int> = runCatching {
-        outputFile.bufferedWriter().use { writer ->
+        outputFile.parentFile?.mkdirs()
+        outputFile.bufferedWriter(Charsets.UTF_8).use { writer ->
             entries.forEach { e ->
                 writer.appendLine("${e.timestamp} ${e.processId} ${e.threadId} ${e.severity} ${e.tag}: ${e.message}")
             }
         }
+        OperationLog.action("LogAnalysis", "Exported ${entries.size} logcat lines", target = outputFile.name)
         entries.size
+    }.onFailure { err ->
+        OperationLog.error("LogAnalysis", "Failed to export logcat to ${outputFile.name}", err)
     }
 }

@@ -62,6 +62,7 @@ import com.example.data.dev.ApkSignResult
 import com.example.data.dev.ApkSignerEngine
 import com.example.data.dev.ApkVerificationReport
 import com.example.data.dev.KeystoreAliasInfo
+import com.example.data.ops.OperationLog
 import com.example.ui.theme.LocalPaneVaultStyle
 import kotlinx.coroutines.launch
 import java.io.File
@@ -116,12 +117,18 @@ fun ApkSignerSheet(
     var verifyReport by remember { mutableStateOf<ApkVerificationReport?>(null) }
 
     fun copyUriToTemp(uri: Uri, fallbackName: String): File? = runCatching {
+        val safeName = fallbackName.replace("/", "_").replace("\\", "_").ifBlank { "import_${System.currentTimeMillis()}" }
         val dir = File(context.cacheDir, "apk_signer_imports").apply { mkdirs() }
-        val dst = File(dir, fallbackName)
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dst).use { out -> input.copyTo(out) }
+        val dst = File(dir, safeName)
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Could not open selected document.")
+        input.use { stream ->
+            FileOutputStream(dst).use { out -> stream.copyTo(out) }
         }
         dst
+    }.onFailure { err ->
+        OperationLog.error("APK_SIGNER", "Failed importing URI $fallbackName", throwable = err, detail = err.message)
+        statusMsg = "Could not import file: ${err.message ?: "unknown error"}" to true
     }.getOrNull()
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -147,9 +154,10 @@ fun ApkSignerSheet(
     }
 
     LaunchedEffect(activeTab, apkFile) {
-        if (activeTab == 2 && apkFile != null && verifyReport == null) {
+        val target = apkFile
+        if (activeTab == 2 && target != null && verifyReport == null) {
             isBusy = true
-            ApkSignerEngine.verifyApk(apkFile!!).fold(
+            ApkSignerEngine.verifyApk(target).fold(
                 onSuccess = { verifyReport = it },
                 onFailure = { statusMsg = (it.message ?: "Verify failed") to true }
             )
@@ -371,8 +379,10 @@ fun ApkSignerSheet(
                                         onClick = {
                                             val inApk = apkFile ?: return@Button
                                             val ks = keystoreFile ?: return@Button
-                                            val targetDir = (if (inApk.parentFile?.canWrite() == true && !inApk.parentFile!!.absolutePath.startsWith(context.cacheDir.absolutePath)) inApk.parentFile else defaultDir) ?: defaultDir
-                                            val outApk = File(targetDir, outputFileName.trim().ifBlank { "${inApk.nameWithoutExtension}_signed.apk" })
+                                            val inParent = inApk.parentFile
+                                            val targetDir = if (inParent != null && inParent.canWrite() && !inParent.absolutePath.startsWith(context.cacheDir.absolutePath)) inParent else defaultDir
+                                            val safeOutName = outputFileName.trim().replace("/", "_").replace("\\", "_").ifBlank { "${inApk.nameWithoutExtension}_signed.apk" }
+                                            val outApk = File(targetDir, safeOutName)
                                             isBusy = true
                                             scope.launch {
                                                 ApkSignerEngine.signApk(
@@ -463,7 +473,8 @@ fun ApkSignerSheet(
                                     )
                                     Button(
                                         onClick = {
-                                            val outFile = File(defaultDir, genFileName.trim().ifBlank { "signing_key.p12" })
+                                            val safeGenName = genFileName.trim().replace("/", "_").replace("\\", "_").ifBlank { "signing_key.p12" }
+                                            val outFile = File(defaultDir, safeGenName)
                                             isBusy = true
                                             scope.launch {
                                                 ApkSignerEngine.generateKeystore(

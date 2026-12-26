@@ -243,10 +243,32 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
             val delaySamples = ((currentSampleRate * audioDelayMs) / 1000L).toInt().coerceIn(0, (delayBufL.size - 1).coerceAtLeast(0))
             val channels = currentChannels
             val sampleCount = remaining / 2
+            val trailingByte = (remaining % 2 != 0)
             val targetRms = 10.0.pow((loudnessTargetLufs + 3.0) / 20.0).coerceIn(0.02, 0.7)
             val compThresh = 0.65 - (compressorAmount * 0.45)
             val compRatio = 1.0 + compressorAmount * 5.0
             val revFeedback = (0.35 + reverbMix * 0.42).coerceIn(0.0, 0.80)
+
+            fun sanitizeOrReset(v: Double): Double {
+                if (v.isFinite()) return v
+                for (chIdx in z1.indices) {
+                    z1[chIdx].fill(0.0)
+                    z2[chIdx].fill(0.0)
+                }
+                bassZ1.fill(0.0)
+                bassZ2.fill(0.0)
+                compEnv = 0.0
+                rmsSqAvg = 0.02
+                autoGainSmoothed = 1.0
+                return 0.0
+            }
+
+            fun applyTubeWarmth(x: Double, amount: Float): Double {
+                val clamped = x.coerceIn(-1.5, 1.5)
+                val drive = 1.0 + amount * 0.85
+                val norm = tanh(drive)
+                return if (norm > 1e-6) tanh(clamped * drive) / norm else clamped
+            }
 
             if (channels == 2) {
                 val stereoPairs = sampleCount / 2
@@ -300,10 +322,10 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
                             xR = yR
                         }
 
-                        // Analog tube harmonic saturation
+                        // DC-free analog tube harmonic saturation
                         if (tubeHarmonics > 0f) {
-                            xL += tubeHarmonics * 0.14 * xL * xL
-                            xR += tubeHarmonics * 0.14 * xR * xR
+                            xL = applyTubeWarmth(xL, tubeHarmonics)
+                            xR = applyTubeWarmth(xR, tubeHarmonics)
                         }
 
                         // Binaural headphone crossfeed
@@ -336,8 +358,8 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
                         if (reverbMix > 0.005f) {
                             val wetL = revBufL[revIdxL].toDouble()
                             val wetR = revBufR[revIdxR].toDouble()
-                            revBufL[revIdxL] = (xL + wetR * revFeedback).toFloat().coerceIn(-2f, 2f)
-                            revBufR[revIdxR] = (xR + wetL * revFeedback).toFloat().coerceIn(-2f, 2f)
+                            revBufL[revIdxL] = sanitizeOrReset(xL + wetR * revFeedback).toFloat().coerceIn(-2f, 2f)
+                            revBufR[revIdxR] = sanitizeOrReset(xR + wetL * revFeedback).toFloat().coerceIn(-2f, 2f)
                             revIdxL++
                             if (revIdxL >= revBufL.size) revIdxL = 0
                             revIdxR++
@@ -382,16 +404,34 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
                         xR *= rgGain
                     }
 
+                    xL = sanitizeOrReset(xL)
+                    xR = sanitizeOrReset(xR)
+
                     // Protective soft-knee brickwall limiter
                     val outL = if (limiterEnabled || rgGain > 1.2 || abs(xL) > 0.98) tanh(xL) else xL.coerceIn(-1.0, 1.0)
                     val outR = if (limiterEnabled || rgGain > 1.2 || abs(xR) > 0.98) tanh(xR) else xR.coerceIn(-1.0, 1.0)
                     outputBuffer.putShort((outL * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
                     outputBuffer.putShort((outR * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
                 }
+                if (sampleCount % 2 != 0 && inputCopy.remaining() >= 2) {
+                    outputBuffer.putShort(inputCopy.short)
+                }
             } else {
                 var ch = 0
+                val monoDelaySamples = delaySamples
                 for (s in 0 until sampleCount) {
-                    var x = (inputCopy.short.toDouble() / 32768.0) * preampLin
+                    var x = inputCopy.short.toDouble() / 32768.0
+                    if (monoDelaySamples > 0 && delayBufL.isNotEmpty() && ch == 0) {
+                        val size = delayBufL.size
+                        var readPos = delayWritePos - monoDelaySamples
+                        if (readPos < 0) readPos += size
+                        val delayed = delayBufL[readPos].toDouble()
+                        delayBufL[delayWritePos] = x.toFloat()
+                        delayWritePos++
+                        if (delayWritePos >= size) delayWritePos = 0
+                        x = delayed
+                    }
+                    x *= preampLin
                     if (enabled) {
                         for (band in 0 until 10) {
                             if (bandGainsDb[band] == 0f) continue
@@ -401,7 +441,7 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
                             x = y
                         }
                         if (tubeHarmonics > 0f) {
-                            x += tubeHarmonics * 0.14 * x * x
+                            x = applyTubeWarmth(x, tubeHarmonics)
                         }
                     }
                     if (loudnessNormEnabled) {
@@ -412,11 +452,15 @@ class TenBandEqAudioProcessor : BaseAudioProcessor() {
                         x *= autoGainSmoothed
                     }
                     x *= rgGain
+                    x = sanitizeOrReset(x)
                     val limited = if (limiterEnabled || rgGain > 1.2 || abs(x) > 0.98) tanh(x) else x.coerceIn(-1.0, 1.0)
                     outputBuffer.putShort((limited * 32767.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
                     ch++
                     if (ch >= channels) ch = 0
                 }
+            }
+            if (trailingByte && inputCopy.hasRemaining()) {
+                outputBuffer.put(inputCopy.get())
             }
         }
 

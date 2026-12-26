@@ -1,5 +1,6 @@
 package com.example.data.media
 
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -207,7 +208,9 @@ object OnlineSubtitleClient {
             }
         }
 
-        candidates.sortedByDescending { it.matchScore }.take(20)
+        val sorted = candidates.sortedByDescending { it.matchScore }.take(20)
+        OperationLog.info("SUBTITLES", "Local auto-match complete for ${videoFile.name}", "matches=${sorted.size}")
+        sorted
     }
 
     /**
@@ -268,6 +271,10 @@ object OnlineSubtitleClient {
             } finally {
                 conn.disconnect()
             }
+        }.onSuccess { results ->
+            OperationLog.info("SUBTITLES", "OpenSubtitles search finished: \"${parsed.title}\"", "lang=$langParam results=${results.size}")
+        }.onFailure { err ->
+            OperationLog.error("SUBTITLES", "OpenSubtitles search failed: \"${parsed.title}\"", throwable = err, detail = err.message)
         }
     }
 
@@ -319,6 +326,8 @@ object OnlineSubtitleClient {
                 throw IllegalArgumentException("Only HTTP/HTTPS subtitle URLs are supported.")
             }
             destFile.parentFile?.mkdirs()
+            val tempFile = File(destFile.parentFile ?: destFile.absoluteFile.parentFile, ".${destFile.name}.download.tmp")
+            if (tempFile.exists()) tempFile.delete()
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = true
@@ -332,7 +341,7 @@ object OnlineSubtitleClient {
                     throw IllegalStateException("Subtitle download failed (HTTP $code).")
                 }
                 BufferedInputStream(conn.inputStream).use { input ->
-                    destFile.outputStream().use { output ->
+                    tempFile.outputStream().use { output ->
                         val buffer = ByteArray(8192)
                         var total = 0L
                         val maxBytes = 8L * 1024L * 1024L
@@ -347,10 +356,24 @@ object OnlineSubtitleClient {
                         }
                     }
                 }
+                if (destFile.exists() && !tempFile.renameTo(destFile)) {
+                    destFile.delete()
+                }
+                if (!destFile.exists() && !tempFile.renameTo(destFile)) {
+                    tempFile.copyTo(destFile, overwrite = true)
+                    tempFile.delete()
+                }
                 destFile
+            } catch (e: Exception) {
+                runCatching { tempFile.delete() }
+                throw e
             } finally {
                 conn.disconnect()
             }
+        }.onSuccess { file ->
+            OperationLog.action("SUBTITLES", "Subtitle downloaded: ${file.name}", "size=${file.length()}B")
+        }.onFailure { err ->
+            OperationLog.error("SUBTITLES", "Subtitle download failed: ${destFile.name}", throwable = err, detail = err.message)
         }
     }
 
@@ -420,6 +443,10 @@ object OnlineSubtitleClient {
             dstFile.parentFile?.mkdirs()
             dstFile.writeText(shifted, Charsets.UTF_8)
             dstFile
+        }.onSuccess {
+            OperationLog.action("SUBTITLES", "Shifted subtitle timing: ${srcFile.name}", "offset=${offsetMs}ms")
+        }.onFailure { err ->
+            OperationLog.error("SUBTITLES", "Failed to shift subtitle: ${srcFile.name}", throwable = err, detail = err.message)
         }
     }
 

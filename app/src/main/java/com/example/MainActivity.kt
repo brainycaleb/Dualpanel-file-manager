@@ -21,6 +21,7 @@ import coil.disk.DiskCache
 import coil.imageLoader
 import coil.memory.MemoryCache
 import com.example.data.ThemeMode
+import com.example.data.ops.OperationLog
 import com.example.ui.MainScreen
 import com.example.ui.theme.PaneVaultTheme
 import com.example.viewmodel.FileManagerViewModel
@@ -38,6 +39,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "9.0" }
+        OperationLog.init(this, versionName)
+        OperationLog.action("Lifecycle", "MainActivity onCreate", detail = "hasSavedState=${savedInstanceState != null}")
         ensureLowRamCoilConfigured()
         enableEdgeToEdge()
         handleIncomingIntent(intent)
@@ -92,8 +98,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        OperationLog.debug("Lifecycle", "MainActivity onResume")
+    }
+
+    override fun onPause() {
+        OperationLog.debug("Lifecycle", "MainActivity onPause")
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        OperationLog.info("Lifecycle", "MainActivity onDestroy", detail = "isFinishing=$isFinishing")
+        OperationLog.flushSync(400L)
+        super.onDestroy()
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        OperationLog.warn("Memory", "onTrimMemory", detail = "level=$level")
         viewModel.trimMemory(level)
         applicationContext.imageLoader.memoryCache?.trimMemory(level)
     }
@@ -136,10 +159,12 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         _inPipMode.value = isInPictureInPictureMode
+        OperationLog.action("Video", "PiP mode changed", target = if (isInPictureInPictureMode) "ENTER" else "EXIT")
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
+            OperationLog.action("Intent", "Incoming VIEW intent", target = intent.type ?: "unknown", detail = intent.data?.toString())
             viewModel.handleExternalMediaIntent(intent)
         }
     }
@@ -161,6 +186,8 @@ class MainActivity : ComponentActivity() {
                     .setAspectRatio(rational)
                     .build()
             )
+        }.onFailure { err ->
+            OperationLog.error("Video", "Failed to enter PiP mode", err, detail = "aspect=${safeW}x$safeH")
         }
     }
 }

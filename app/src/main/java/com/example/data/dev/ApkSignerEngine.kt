@@ -2,9 +2,11 @@ package com.example.data.dev
 
 import com.android.apksig.ApkSigner
 import com.android.apksig.ApkVerifier
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.X500NameBuilder
+import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -82,6 +84,8 @@ object ApkSignerEngine {
         val ext = keystoreFile.extension.lowercase()
         val order = if (ext == "p12" || ext == "pfx") {
             listOf("PKCS12", "JKS", "BKS")
+        } else if (ext == "jks" || ext == "keystore") {
+            listOf("JKS", "PKCS12", "BKS")
         } else {
             listOf("PKCS12", "JKS", "BKS")
         }
@@ -160,12 +164,17 @@ object ApkSignerEngine {
             val cn = commonName.trim().ifBlank { "PaneVault Developer" }
             val org = organization.trim().ifBlank { "Independent" }
             val c = country.trim().uppercase().take(2).ifBlank { "US" }
-            val dn = X500Name("CN=$cn, O=$org, C=$c")
+            val dn = X500NameBuilder(BCStyle.INSTANCE)
+                .addRDN(BCStyle.CN, cn)
+                .addRDN(BCStyle.O, org)
+                .addRDN(BCStyle.C, c)
+                .build()
 
             val now = System.currentTimeMillis()
             val notBefore = Date(now - 60_000L)
             val notAfter = Date(now + years.toLong() * 365L * 24L * 3600L * 1000L)
-            val serial = BigInteger(128, SecureRandom()).abs()
+            val rawSerial = BigInteger(128, SecureRandom()).abs()
+            val serial = if (rawSerial.signum() <= 0) BigInteger.ONE else rawSerial
 
             val builder = JcaX509v3CertificateBuilder(
                 dn,
@@ -197,6 +206,7 @@ object ApkSignerEngine {
                 keyPwdChars.fill('\u0000')
             }
 
+            OperationLog.action("ApkSigner", "Generated PKCS12 keystore", target = outputFile.name, detail = "alias=$cleanAlias, rsa=$validSize, years=$years")
             KeystoreAliasInfo(
                 alias = cleanAlias,
                 subjectDn = cert.subjectX500Principal.name,
@@ -204,6 +214,8 @@ object ApkSignerEngine {
                 validUntil = cert.notAfter,
                 sha256Fingerprint = fingerprint(cert, "SHA-256")
             )
+        }.onFailure { err ->
+            OperationLog.error("ApkSigner", "Keystore generation failed: ${outputFile.name}", err)
         }
     }
 
@@ -242,8 +254,9 @@ object ApkSignerEngine {
                 require(chain.isNotEmpty()) { "No X.509 certificate found for alias \"$targetAlias\"." }
 
                 val signerConfig = ApkSigner.SignerConfig.Builder(targetAlias, privateKey, chain).build()
-                outputApk.parentFile?.mkdirs()
-                val tmpOut = File(outputApk.parentFile, ".pv_sign_${System.currentTimeMillis()}.apk")
+                val outParent = outputApk.absoluteFile.parentFile ?: error("Invalid output path")
+                outParent.mkdirs()
+                val tmpOut = File(outParent, ".pv_sign_${System.currentTimeMillis()}.apk")
                 try {
                     ApkSigner.Builder(listOf(signerConfig))
                         .setInputApk(inputApk)
@@ -254,16 +267,24 @@ object ApkSignerEngine {
                         .setCreatedBy("PaneVault APK Signer")
                         .build()
                         .sign()
-                    if (outputApk.exists()) outputApk.delete()
                     if (!tmpOut.renameTo(outputApk)) {
-                        tmpOut.copyTo(outputApk, overwrite = true)
-                        tmpOut.delete()
+                        if (outputApk.exists()) outputApk.delete()
+                        if (!tmpOut.renameTo(outputApk)) {
+                            tmpOut.copyTo(outputApk, overwrite = true)
+                            tmpOut.delete()
+                        }
                     }
                 } finally {
                     if (tmpOut.exists()) tmpOut.delete()
                 }
 
                 val leaf = chain.first()
+                OperationLog.action(
+                    "ApkSigner",
+                    "Signed APK",
+                    target = outputApk.name,
+                    detail = "input=${inputApk.name}, v1=$enableV1, v2=$enableV2, v3=$enableV3, alias=$targetAlias"
+                )
                 ApkSignResult(
                     outputFile = outputApk,
                     v1Signed = enableV1,
@@ -276,6 +297,8 @@ object ApkSignerEngine {
                 storePwdChars.fill('\u0000')
                 keyPwdChars.fill('\u0000')
             }
+        }.onFailure { err ->
+            OperationLog.error("ApkSigner", "APK signing failed: ${inputApk.name}", err)
         }
     }
 
@@ -298,6 +321,12 @@ object ApkSignerEngine {
             }
             val errors = result.errors.map { it.toString() }
             val warnings = result.warnings.map { it.toString() }
+            OperationLog.action(
+                "ApkSigner",
+                "Verified APK signature",
+                target = apkFile.name,
+                detail = "verified=${result.isVerified}, v1=${result.isVerifiedUsingV1Scheme}, v2=${result.isVerifiedUsingV2Scheme}, v3=${result.isVerifiedUsingV3Scheme}, errors=${errors.size}"
+            )
             ApkVerificationReport(
                 fileName = apkFile.name,
                 isVerified = result.isVerified,
@@ -309,6 +338,8 @@ object ApkSignerEngine {
                 errors = errors,
                 warnings = warnings
             )
+        }.onFailure { err ->
+            OperationLog.error("ApkSigner", "APK verification failed: ${apkFile.name}", err)
         }
     }
 

@@ -336,9 +336,11 @@ object RemoteStorageClient {
         writeBody: ((OutputStream) -> Unit)? = null,
         handleResponse: (HttpResponseHead, InputStream) -> T
     ): T {
-        var host = profile.host.trim()
+        val originalHost = profile.host.trim()
+        val originalTls = profile.useTls
+        var host = originalHost
         var port = profile.port
-        var useTls = profile.useTls
+        var useTls = originalTls
         var encodedPath = encodeWebDavPath(remotePath, trailingSlash)
         var redirects = 0
 
@@ -346,6 +348,7 @@ object RemoteStorageClient {
             var redirected = false
             var result: T? = null
             var hasResult = false
+            val allowAuthHeader = host.equals(originalHost, ignoreCase = true) && (!originalTls || useTls)
             openRawHttpSocket(host, port, useTls).use { sock ->
                 val out = BufferedOutputStream(sock.getOutputStream())
                 val headerBytes = buildRequestHeaders(
@@ -354,8 +357,8 @@ object RemoteStorageClient {
                     port = port,
                     useTls = useTls,
                     encodedPath = encodedPath,
-                    username = profile.username,
-                    password = password,
+                    username = if (allowAuthHeader) profile.username else "",
+                    password = if (allowAuthHeader) password else "",
                     contentLength = bodyLength,
                     extraHeaders = extraHeaders
                 )
@@ -376,6 +379,13 @@ object RemoteStorageClient {
                         host = target.host
                         port = if (target.port > 0) target.port else if (useTls) 443 else 80
                         encodedPath = target.rawPath.ifBlank { "/" }
+                        if (!target.host.equals(originalHost, ignoreCase = true) || (originalTls && !useTls)) {
+                            OperationLog.warn(
+                                "Remote",
+                                "WebDAV redirect changed origin/TLS; stripping credentials",
+                                "to=${target.host} tls=$useTls"
+                            )
+                        }
                         redirects++
                         redirected = true
                         return@use
@@ -568,8 +578,14 @@ object RemoteStorageClient {
             val match = Regex("\\((\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)\\)").find(reply.second)
                 ?: error("Could not parse FTP PASV response")
             val g = match.groupValues
-            val ip = "${g[1]}.${g[2]}.${g[3]}.${g[4]}"
-            val port = g[5].toInt() * 256 + g[6].toInt()
+            val octets = (1..4).map { g[it].toIntOrNull() ?: -1 }
+            if (octets.any { it !in 0..255 }) error("Invalid FTP PASV IP address octets")
+            val p1 = g[5].toIntOrNull() ?: -1
+            val p2 = g[6].toIntOrNull() ?: -1
+            if (p1 !in 0..255 || p2 !in 0..255) error("Invalid FTP PASV port bytes")
+            val ip = octets.joinToString(".")
+            val port = p1 * 256 + p2
+            if (port !in 1..65535) error("Invalid FTP PASV port: $port")
             return Socket().apply {
                 connect(InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS)
                 soTimeout = READ_TIMEOUT_MS

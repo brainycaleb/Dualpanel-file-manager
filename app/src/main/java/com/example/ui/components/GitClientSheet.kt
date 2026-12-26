@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -212,8 +213,9 @@ fun GitClientSheet(
                         )
                         AssistChip(
                             onClick = {
+                                val root = repoRoot ?: return@AssistChip
                                 scope.launch {
-                                    GitClientEngine.stashSave(repoRoot!!).fold(
+                                    GitClientEngine.stashSave(root).fold(
                                         onSuccess = { statusBanner = "Changes stashed" to false; reload() },
                                         onFailure = { statusBanner = (it.message ?: "Stash failed") to true }
                                     )
@@ -224,8 +226,9 @@ fun GitClientSheet(
                         if ((snap?.stashCount ?: 0) > 0) {
                             AssistChip(
                                 onClick = {
+                                    val root = repoRoot ?: return@AssistChip
                                     scope.launch {
-                                        GitClientEngine.stashPop(repoRoot!!).fold(
+                                        GitClientEngine.stashPop(root).fold(
                                             onSuccess = { statusBanner = "Stash popped" to false; reload() },
                                             onFailure = { statusBanner = (it.message ?: "Pop failed") to true }
                                         )
@@ -273,8 +276,9 @@ fun GitClientSheet(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(
                                             onClick = {
+                                                val root = repoRoot ?: return@OutlinedButton
                                                 scope.launch {
-                                                    GitClientEngine.stageAll(repoRoot!!).fold(
+                                                    GitClientEngine.stageAll(root).fold(
                                                         onSuccess = { reload() },
                                                         onFailure = { statusBanner = (it.message ?: "Stage all failed") to true }
                                                     )
@@ -288,7 +292,7 @@ fun GitClientSheet(
                                         ) { Text("Commit Staged") }
                                     }
                                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(changes, key = { "${it.staged}_${it.path}" }) { item ->
+                                        itemsIndexed(changes, key = { idx, it -> "${idx}_${it.staged}_${it.kind}_${it.path}" }) { _, item ->
                                             val badgeColor = when (item.kind) {
                                                 GitFileChangeKind.ADDED -> Color(0xFF16A34A)
                                                 GitFileChangeKind.DELETED, GitFileChangeKind.MISSING -> MaterialTheme.colorScheme.error
@@ -302,8 +306,9 @@ fun GitClientSheet(
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .clickable {
+                                                        val root = repoRoot ?: return@clickable
                                                         scope.launch {
-                                                            GitClientEngine.getFileDiff(repoRoot!!, item.path, item.staged).fold(
+                                                            GitClientEngine.getFileDiff(root, item.path, item.staged).fold(
                                                                 onSuccess = { diff -> diffModal = item.path to diff },
                                                                 onFailure = { statusBanner = (it.message ?: "Diff failed") to true }
                                                             )
@@ -318,11 +323,12 @@ fun GitClientSheet(
                                                     Checkbox(
                                                         checked = item.staged,
                                                         onCheckedChange = { shouldStage ->
+                                                            val root = repoRoot ?: return@Checkbox
                                                             scope.launch {
                                                                 val res = if (shouldStage) {
-                                                                    GitClientEngine.stageFile(repoRoot!!, item.path)
+                                                                    GitClientEngine.stageFile(root, item.path)
                                                                 } else {
-                                                                    GitClientEngine.unstageFile(repoRoot!!, item.path)
+                                                                    GitClientEngine.unstageFile(root, item.path)
                                                                 }
                                                                 res.onFailure { statusBanner = (it.message ?: "Failed") to true }
                                                                 reload()
@@ -344,8 +350,9 @@ fun GitClientSheet(
                                                     if (!item.staged) {
                                                         IconButton(
                                                             onClick = {
+                                                                val root = repoRoot ?: return@IconButton
                                                                 scope.launch {
-                                                                    GitClientEngine.discardFileChanges(repoRoot!!, item.path)
+                                                                    GitClientEngine.discardFileChanges(root, item.path)
                                                                     reload()
                                                                     onRefreshFiles()
                                                                 }
@@ -376,8 +383,9 @@ fun GitClientSheet(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
+                                                val root = repoRoot ?: return@clickable
                                                 scope.launch {
-                                                    GitClientEngine.getCommitDiff(repoRoot!!, c.hash).fold(
+                                                    GitClientEngine.getCommitDiff(root, c.hash).fold(
                                                         onSuccess = { diff -> diffModal = "${c.shortHash} — ${c.message}" to diff },
                                                         onFailure = { statusBanner = (it.message ?: "Diff failed") to true }
                                                     )
@@ -418,8 +426,9 @@ fun GitClientSheet(
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .clickable(enabled = !br.isCurrent && !br.isRemote) {
+                                                    val root = repoRoot ?: return@clickable
                                                     scope.launch {
-                                                        GitClientEngine.checkoutBranch(repoRoot!!, br.shortName).fold(
+                                                        GitClientEngine.checkoutBranch(root, br.shortName).fold(
                                                             onSuccess = { statusBanner = "Switched to ${br.shortName}" to false; reload(); onRefreshFiles() },
                                                             onFailure = { statusBanner = (it.message ?: "Checkout failed") to true }
                                                         )
@@ -443,8 +452,9 @@ fun GitClientSheet(
                                                 } else if (!br.isRemote) {
                                                     IconButton(
                                                         onClick = {
+                                                            val root = repoRoot ?: return@IconButton
                                                             scope.launch {
-                                                                GitClientEngine.deleteBranch(repoRoot!!, br.shortName).fold(
+                                                                GitClientEngine.deleteBranch(root, br.shortName).fold(
                                                                     onSuccess = { reload() },
                                                                     onFailure = { statusBanner = (it.message ?: "Delete failed") to true }
                                                                 )
@@ -506,10 +516,14 @@ fun GitClientSheet(
             },
             confirmButton = {
                 Button(
+                    enabled = message.isNotBlank() && repoRoot != null,
                     onClick = {
+                        val root = repoRoot ?: return@Button
+                        val cleanMsg = message.trim()
+                        if (cleanMsg.isEmpty()) return@Button
                         showCommitDialog = false
                         scope.launch {
-                            GitClientEngine.commit(repoRoot!!, message, author, email).fold(
+                            GitClientEngine.commit(root, cleanMsg, author.trim().ifBlank { "PaneVault Developer" }, email.trim().ifBlank { "dev@panevault.local" }).fold(
                                 onSuccess = { hash -> statusBanner = "Committed $hash" to false; reload() },
                                 onFailure = { statusBanner = (it.message ?: "Commit failed") to true }
                             )
@@ -528,15 +542,21 @@ fun GitClientSheet(
             title = { Text("Create & Switch Branch") },
             text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Branch name") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
             confirmButton = {
-                Button(onClick = {
-                    showBranchDialog = false
-                    scope.launch {
-                        GitClientEngine.createBranch(repoRoot!!, name, checkout = true).fold(
-                            onSuccess = { statusBanner = "Created branch $name" to false; reload() },
-                            onFailure = { statusBanner = (it.message ?: "Failed") to true }
-                        )
+                Button(
+                    enabled = name.isNotBlank() && repoRoot != null,
+                    onClick = {
+                        val root = repoRoot ?: return@Button
+                        val cleanName = name.trim()
+                        if (cleanName.isEmpty()) return@Button
+                        showBranchDialog = false
+                        scope.launch {
+                            GitClientEngine.createBranch(root, cleanName, checkout = true).fold(
+                                onSuccess = { statusBanner = "Created branch $cleanName" to false; reload() },
+                                onFailure = { statusBanner = (it.message ?: "Failed") to true }
+                            )
+                        }
                     }
-                }) { Text("Create") }
+                ) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showBranchDialog = false }) { Text("Cancel") } }
         )
@@ -555,15 +575,21 @@ fun GitClientSheet(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showRemoteDialog = false
-                    scope.launch {
-                        GitClientEngine.addRemote(repoRoot!!, rName, rUrl).fold(
-                            onSuccess = { statusBanner = "Added remote $rName" to false; reload() },
-                            onFailure = { statusBanner = (it.message ?: "Failed") to true }
-                        )
+                Button(
+                    enabled = rName.isNotBlank() && rUrl.isNotBlank() && repoRoot != null,
+                    onClick = {
+                        val root = repoRoot ?: return@Button
+                        val cleanName = rName.trim()
+                        val cleanUrl = rUrl.trim()
+                        showRemoteDialog = false
+                        scope.launch {
+                            GitClientEngine.addRemote(root, cleanName, cleanUrl).fold(
+                                onSuccess = { statusBanner = "Added remote $cleanName" to false; reload() },
+                                onFailure = { statusBanner = (it.message ?: "Failed") to true }
+                            )
+                        }
                     }
-                }) { Text("Add") }
+                ) { Text("Add") }
             },
             dismissButton = { TextButton(onClick = { showRemoteDialog = false }) { Text("Cancel") } }
         )
@@ -586,18 +612,22 @@ fun GitClientSheet(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showCloneDialog = false
-                    val dest = File(directory, folderName.trim().ifBlank { "repo" })
-                    isLoading = true
-                    scope.launch {
-                        GitClientEngine.cloneRepo(url, dest, user, token).fold(
-                            onSuccess = { repoRoot = it; statusBanner = "Cloned ${dest.name}" to false; onRefreshFiles() },
-                            onFailure = { statusBanner = (it.message ?: "Clone failed") to true }
-                        )
-                        isLoading = false
+                Button(
+                    enabled = url.isNotBlank(),
+                    onClick = {
+                        val safeFolder = folderName.trim().replace("/", "_").replace("\\", "_").ifBlank { "repo" }
+                        showCloneDialog = false
+                        val dest = File(directory, safeFolder)
+                        isLoading = true
+                        scope.launch {
+                            GitClientEngine.cloneRepo(url.trim(), dest, user, token).fold(
+                                onSuccess = { repoRoot = it; statusBanner = "Cloned ${dest.name}" to false; onRefreshFiles() },
+                                onFailure = { statusBanner = (it.message ?: "Clone failed") to true }
+                            )
+                            isLoading = false
+                        }
                     }
-                }) { Text("Clone") }
+                ) { Text("Clone") }
             },
             dismissButton = { TextButton(onClick = { showCloneDialog = false }) { Text("Cancel") } }
         )
@@ -617,19 +647,23 @@ fun GitClientSheet(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    syncAuthDialog = null
-                    isLoading = true
-                    scope.launch {
-                        val res = if (mode == "pull") GitClientEngine.pull(repoRoot!!, username = user, tokenOrPassword = token)
-                        else GitClientEngine.push(repoRoot!!, username = user, tokenOrPassword = token)
-                        res.fold(
-                            onSuccess = { msg -> statusBanner = msg to false; reload(); onRefreshFiles() },
-                            onFailure = { statusBanner = (it.message ?: "$mode failed") to true }
-                        )
-                        isLoading = false
+                Button(
+                    enabled = repoRoot != null,
+                    onClick = {
+                        val root = repoRoot ?: return@Button
+                        syncAuthDialog = null
+                        isLoading = true
+                        scope.launch {
+                            val res = if (mode == "pull") GitClientEngine.pull(root, username = user, tokenOrPassword = token)
+                            else GitClientEngine.push(root, username = user, tokenOrPassword = token)
+                            res.fold(
+                                onSuccess = { msg -> statusBanner = msg to false; reload(); onRefreshFiles() },
+                                onFailure = { statusBanner = (it.message ?: "$mode failed") to true }
+                            )
+                            isLoading = false
+                        }
                     }
-                }) { Text(if (mode == "pull") "Pull" else "Push") }
+                ) { Text(if (mode == "pull") "Pull" else "Push") }
             },
             dismissButton = { TextButton(onClick = { syncAuthDialog = null }) { Text("Cancel") } }
         )

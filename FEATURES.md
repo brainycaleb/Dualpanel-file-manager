@@ -1,13 +1,13 @@
 # PaneVault (`com.aistudio.panevault.xktqrm`) — Functions & Capabilities
 
-**PaneVault** (v4.0) is a dual-pane Android file manager, archive workstation, multimedia suite, remote storage client, developer utility, and firmware/database IDE built with Kotlin and Jetpack Compose (Material Design 3). It is optimized for small screens, standard phones, foldables, flips, tablets, ChromeOS, and Android Desktop (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).
+**PaneVault** (v9.0) is a dual-pane Android file manager, archive workstation, multimedia suite, remote storage client, developer utility, database IDE, and hardware flashing workstation (**Valhalla Hall**) built with Kotlin and Jetpack Compose (Material Design 3). It is optimized for small screens, standard phones, foldables, flips, tablets, ChromeOS, and Android Desktop (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).
 
 ---
 
 ## 1. Operating Modes
 - **Everyday Mode:** Fast, clean, intuitive file management focused on daily folders, media, and quick operations.
-- **Power-User Mode:** Root explorer, archives, networking, selection baskets, and advanced batch operations.
-- **Workstation Mode:** Full IDE with syntax highlighting across 18+ languages, firmware/partition inspection, SQLite database explorer & comparison, APK engineering suite, and log analysis tools.
+- **Power-User Mode:** Root explorer, archives, networking, selection baskets, floating notifications, and advanced batch operations.
+- **Workstation Mode:** Full IDE with syntax highlighting across 18+ languages, **Valhalla Hall (Samsung Odin3 USB OTG Flasher & Partition Backup/Restore)**, SQLite database explorer & comparison, APK engineering suite, Git client, Logcat viewer, and operational logging tools.
 
 ---
 
@@ -22,67 +22,53 @@
   - **Grid View** (card grid with thumbnails and quick badges)
 - **Browser-Style Folder Tabs:**
   - Independent tab strips inside both panes (`+` to open a tab, tap to switch, close button per tab)
-- **Pinned Bookmarks:**
+- **Pinned Bookmarks & Sanitized Workspace Location:**
   - One-tap pin/unpin for active folders with atomic JSON persistence
+  - Sanitized workspace location showing Internal Storage, SAF storage volumes, Documents, Media files, Archives, and System (when root is granted)
+- **Selection Basket & Floating Notification:**
+  - Collect files across directories into a selection basket with a persistent aesthetic floating notification list showing selected items in real-time without affecting background processes
 - **Multi-Backend Storage Access:**
   - **Local / Internal Storage** (`MANAGE_EXTERNAL_STORAGE` + workspace sandbox)
-  - **Storage Access Framework (SAF)** with folder mounting, USB/external drive detection (`StorageVolumeMonitor`)
+  - **Storage Access Framework (SAF)** with folder mounting and USB/external drive detection (`StorageVolumeMonitor`)
   - **Root Mode (`su`)** with automatic root binary detection (`RootShellManager`) and elevated read/write/shell execution
-- **Navigation, Highlighting & Inline High-Density Info:**
-  - Clickable breadcrumb path segments and back-stack history
-  - **Right-to-Left Swipe Back:** Swipe from right to left anywhere inside view areas to revert cleanly to the previous folder
-  - **Inline High-Density Information Toggle:** Precision micro-toggle before every storage drive, folder, and file that slides down a compact monospace strip directly underneath displaying size, modification date, permissions, file type, `SHA-256`, and `MD5` checksums
-- **Selection Basket:**
-  - Collect files from different directories into a temporary selection basket and perform batch copy, move, delete, zip, rename, or comparison operations on the entire collection
 
 ---
 
-## 3. Reliability, Exceptionally Robust Operations & Conflict Resolution
-- **Crash & Interruption Recovery:**
-  - Detects abrupt storage disconnection, app termination, or device reboots during transfers, presenting an interactive recovery menu on next launch to resume or recover damaged files
-- **Intelligent Conflict Resolution:**
-  - When copying or moving folders with numerous conflicts, offers batch decisions: Replace all, Skip all, Keep both (with auto-generated safe filenames like `file (1).ext`), Compare, and Show only conflicts
-- **Copy Verification & Smart Transfer:**
-  - Smart copy detects identical source & destination files to avoid redundant I/O; smart move uses atomic rename where possible; optional SHA-256 copy verification guarantees data integrity
+## 3. Valhalla Hall — Samsung Odin3 USB OTG Flasher & Partition Backup/Restore
+- **Exact Odin3 v3.14.4 Replica UI & Protocol:**
+  - Iconic status banner (`PASS!`, `FAIL!`, `RESET!`, `FLASH!`, `SETUP!`, `GET PIT`, `MD5`), 8-slot `ID:COM` port bar supporting live USB OTG device detection and permission requests
+- **Firmware & `.tar`/`.tar.md5` Streaming Analysis:**
+  - Apache Commons Compress TAR parsing, auto-slot classification (`BL`, `AP`, `CP`, `CSC`/`HOME_CSC`, `USERDATA`), trailer MD5 verification, and LZ4 native stream support
+- **Partition Backup & Restore Tool (PIT-Driven):**
+  - Read live PIT table from connected Samsung devices or load local `.pit` files
+  - **Backup Tool:** Dump partition contents (`boot`, `recovery`, `super`, `userdata`, `param`, etc.) over USB OTG to disk (`DPF/Backups/`) with live progress, speed (MB/s), and automatic **Device Documentation Manifest** generation (`_manifest.txt` recording make, model, USB path, VID/PID, partition ID, block count, file size, and timestamps)
+  - **Restore Tool:** Flash/restore partition backup images directly back to the connected device with explicit **Unlocked Bootloader Safety Warnings**
+- **Startup Safety Notice:**
+  - Interactive startup warning advising users to ensure sufficient battery charge (or connect to a charger) and use high-quality certified USB cables before commencing critical operations
 
 ---
 
-## 4. Workstation IDE & Advanced Code Editing
+## 4. Multimedia Suite & DSP Simulation
+- **Immersive Music Player:**
+  - Bottom-anchored reachability controls, live audio visualizer, gapless playback, ReplayGain (up to 400x) and loudness normalization, advanced tag editing (disc number, composer, album artist), artwork replacement, and audio trimming/conversion presets
+  - **High-End DSP Add-ons:** Simulate professional and premium audio DSPs (tube amplifier, spatial widening, multi-band limiter, bass boost)
+- **Enhanced Video Player:**
+  - Frame-by-frame navigation, audio delay adjustment, subtitle timing adjustment, online subtitle search & automatic matching, multi-decoder fallback strategies, codec & HDR information inspector, and hardware/software decoder selection
+
+---
+
+## 5. Workstation IDE & Engineering Tools
 - **Multi-Language IDE & Syntax Highlighting:**
-  - Full syntax highlighting, auto-indentation, bracket matching, code folding, minimap, undo history, line numbers, and multi-tab editing across **Java, Kotlin, JavaScript, TypeScript, Python, C/C++, Rust, Go, HTML/CSS, XML, JSON, YAML, TOML, Shell/Bash, PHP, SQL, Smali, and Assembly**
-- **Find & Replace:** Regex and multi-file search capabilities
-- **Diff Viewer:** Compare code revisions and merge changes side-by-side
+  - Full syntax highlighting, auto-indentation, bracket matching, code folding, minimap, undo history, line numbers with correct numbering irrespective of font/size, and multi-tab editing across **Java, Kotlin, JavaScript, TypeScript, Python, C/C++, Rust, Go, HTML/CSS, XML, JSON, YAML, TOML, Shell/Bash, PHP, SQL, Smali, and Assembly**
+- **Git Client, SQLite Browser, Logcat Viewer & DEX/Smali Studio:**
+  - Git repository client (branches, commits, diff, sync)
+  - SQLite database explorer, table editor, and SQL query runner
+  - Logcat analyzer with error highlighting and issue finder
+  - DEX decompiler/recompiler and fine-tuned Smali editor
+  - APK signer (v1/v2/v3 signing, custom keys, and verification)
 
 ---
 
-## 5. Firmware, Partition & File Signature Analysis
-- **File Signature Database (Magic Bytes):**
-  - Identifies file types and correct extensions for files with missing or incorrect extensions (`ZIP`, `ELF`, `PNG`, `JPEG`, `PDF`, `GZIP`, `7Z`, `RAR`, `OGG`, `MP3`, `SQLite`, `DEX`, etc.)
-- **Partition Image Inspector:**
-  - Inspects raw disk and partition images without mounting or modifying them, parsing MBR partition tables, Android boot image headers (`ANDROID!`), and Android sparse images (`0xED26FF3A`), alongside MD5 and SHA-256 checksum calculation
-
----
-
-## 6. Database & Structured Data Tools
-- **SQLite Database Explorer:**
-  - Browse SQLite databases, inspect table schemas and row counts, execute custom SQL queries, and view results in a scrollable table grid
-- **Database Comparison:**
-  - Compares two SQLite database files, identifying added, removed, and modified tables, records, and schemas
-- **Structured Data Viewers:**
-  - JSON, XML, YAML, CSV, and TOML validation, pretty-printing, and search/filtering
-
----
-
-## 7. Log Analysis & Debugging Tools
-- **Logcat & Crash Log Viewer:**
-  - Inspect system logs, logcat captures, crash dumps, and ANR reports
-- **Filtering & Search:**
-  - Filter logs by severity (`V`, `D`, `I`, `W`, `E`), process ID, tag, or regex keyword search
-
----
-
-## 8. Low-RAM Optimization & System Polish
-- **Memory-Pressure Engineering:**
-  - RGB_565 bitmap decoding, bounded memory caches, and responsive `onTrimMemory` cache pruning
-- **Theme Studio:**
-  - Custom color palettes, glass opacity, and dynamic typography tokens
+## 6. Comprehensive Logging Mechanism
+- **User-Operable Logging System (`DPF/Logs/`):**
+  - Plain-text persistent logging of every action performed across the app, enabling problem tracking, debugging, and error handling with exportable `.txt` log reports

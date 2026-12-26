@@ -15,6 +15,7 @@ import com.android.tools.smali.smali.SmaliOptions
 import com.android.tools.smali.smali.smaliFlexLexer
 import com.android.tools.smali.smali.smaliParser
 import com.android.tools.smali.smali.smaliTreeWalker
+import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.antlr.runtime.CommonTokenStream
@@ -174,10 +175,16 @@ object DexSmaliEngine {
             }
             val sw = StringWriter()
             val bw = BaksmaliWriter(sw)
-            val classDef = ClassDefinition(opts, target)
-            classDef.writeTo(bw)
-            bw.close()
+            try {
+                val classDef = ClassDefinition(opts, target)
+                classDef.writeTo(bw)
+            } finally {
+                runCatching { bw.close() }
+            }
+            OperationLog.debug("DexSmali", "Decompiled class $classDescriptor", detail = "dex=$dexEntryName, api=$apiLevel")
             sw.toString()
+        }.onFailure { err ->
+            OperationLog.error("DexSmali", "Decompile failed: $classDescriptor", err)
         }
     }
 
@@ -346,36 +353,61 @@ object DexSmaliEngine {
         runCatching {
             require(sourceApk.exists() && newDexFile.exists()) { "Source APK or DEX file missing." }
             require(sourceApk.canonicalPath != outputApk.canonicalPath) { "Output APK must be a separate file." }
-            ZipFile(sourceApk).use { zf ->
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(outputApk))).use { zos ->
-                    var replaced = false
-                    val entries = zf.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        if (entry.name == dexEntryName) {
+            val outParent = outputApk.absoluteFile.parentFile ?: error("Invalid output path")
+            outParent.mkdirs()
+            val tmpApk = File(outParent, ".pv_rebuild_${System.currentTimeMillis()}.apk")
+            try {
+                ZipFile(sourceApk).use { zf ->
+                    ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpApk))).use { zos ->
+                        var replaced = false
+                        val entries = zf.entries()
+                        while (entries.hasMoreElements()) {
+                            val entry = entries.nextElement()
+                            if (entry.name == dexEntryName) {
+                                val newEntry = ZipEntry(dexEntryName)
+                                zos.putNextEntry(newEntry)
+                                BufferedInputStream(FileInputStream(newDexFile)).use { it.copyTo(zos) }
+                                zos.closeEntry()
+                                replaced = true
+                            } else {
+                                val copy = ZipEntry(entry.name).apply {
+                                    if (entry.time > 0L) time = entry.time
+                                    if (!entry.isDirectory && entry.method == ZipEntry.STORED && entry.size >= 0L && entry.crc >= 0L) {
+                                        method = ZipEntry.STORED
+                                        size = entry.size
+                                        compressedSize = entry.size
+                                        crc = entry.crc
+                                    }
+                                }
+                                zos.putNextEntry(copy)
+                                if (!entry.isDirectory) {
+                                    zf.getInputStream(entry).use { it.copyTo(zos) }
+                                }
+                                zos.closeEntry()
+                            }
+                        }
+                        if (!replaced) {
                             val newEntry = ZipEntry(dexEntryName)
                             zos.putNextEntry(newEntry)
                             BufferedInputStream(FileInputStream(newDexFile)).use { it.copyTo(zos) }
                             zos.closeEntry()
-                            replaced = true
-                        } else {
-                            val copy = ZipEntry(entry.name)
-                            zos.putNextEntry(copy)
-                            if (!entry.isDirectory) {
-                                zf.getInputStream(entry).use { it.copyTo(zos) }
-                            }
-                            zos.closeEntry()
                         }
                     }
-                    if (!replaced) {
-                        val newEntry = ZipEntry(dexEntryName)
-                        zos.putNextEntry(newEntry)
-                        BufferedInputStream(FileInputStream(newDexFile)).use { it.copyTo(zos) }
-                        zos.closeEntry()
+                }
+                if (!tmpApk.renameTo(outputApk)) {
+                    if (outputApk.exists()) outputApk.delete()
+                    if (!tmpApk.renameTo(outputApk)) {
+                        tmpApk.copyTo(outputApk, overwrite = true)
+                        tmpApk.delete()
                     }
                 }
+            } finally {
+                if (tmpApk.exists()) runCatching { tmpApk.delete() }
             }
+            OperationLog.action("DexSmali", "Rebuilt APK copy", target = outputApk.name, detail = "replaced=$dexEntryName")
             outputApk
+        }.onFailure { err ->
+            OperationLog.error("DexSmali", "APK rebuild failed: ${sourceApk.name}", err)
         }
     }
 

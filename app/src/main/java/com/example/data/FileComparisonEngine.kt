@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.ops.OperationLog
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.max
@@ -116,8 +117,18 @@ object FileComparisonEngine {
     }
 
     fun compareTextFiles(fileA: File, fileB: File, ignoreWhitespace: Boolean, caseSensitive: Boolean): List<TextDiffLine> {
-        val linesA = try { fileA.readLines() } catch (e: Exception) { emptyList() }
-        val linesB = try { fileB.readLines() } catch (e: Exception) { emptyList() }
+        val linesA = try {
+            fileA.readLines()
+        } catch (e: Exception) {
+            OperationLog.error("Compare", "Failed to read text file A: ${fileA.name}", e)
+            emptyList()
+        }
+        val linesB = try {
+            fileB.readLines()
+        } catch (e: Exception) {
+            OperationLog.error("Compare", "Failed to read text file B: ${fileB.name}", e)
+            emptyList()
+        }
         return compareTextLines(linesA, linesB, ignoreWhitespace, caseSensitive)
     }
 
@@ -197,15 +208,21 @@ object FileComparisonEngine {
         return result
     }
 
-    fun compareBinaryFiles(fileA: File, fileB: File, chunkSize: Int = 16): List<BinaryDiffBlock> {
+    fun compareBinaryFiles(
+        fileA: File,
+        fileB: File,
+        chunkSize: Int = 16,
+        maxBlocks: Int = 16_384
+    ): List<BinaryDiffBlock> {
         val blocks = mutableListOf<BinaryDiffBlock>()
         try {
+            val safeChunk = chunkSize.coerceIn(4, 1024)
             fileA.inputStream().use { streamA ->
                 fileB.inputStream().use { streamB ->
                     var offset = 0L
-                    val bufA = ByteArray(chunkSize)
-                    val bufB = ByteArray(chunkSize)
-                    while (true) {
+                    val bufA = ByteArray(safeChunk)
+                    val bufB = ByteArray(safeChunk)
+                    while (blocks.size < maxBlocks) {
                         val readA = streamA.read(bufA)
                         val readB = streamB.read(bufB)
                         if (readA <= 0 && readB <= 0) break
@@ -215,13 +232,13 @@ object FileComparisonEngine {
                         val diff = !actualA.contentEquals(actualB)
 
                         blocks.add(BinaryDiffBlock(offset, actualA, actualB, diff))
-                        offset += max(readA, 0)
-                        if (readA < 0 || readB < 0) break
+                        offset += max(max(readA, 0), max(readB, 0))
                     }
                 }
             }
+            OperationLog.debug("Compare", "Binary compare finished", detail = "${fileA.name} vs ${fileB.name}: ${blocks.size} block(s)")
         } catch (e: Exception) {
-            // error fallback
+            OperationLog.error("Compare", "Binary compare failed: ${fileA.name} vs ${fileB.name}", e)
         }
         return blocks
     }

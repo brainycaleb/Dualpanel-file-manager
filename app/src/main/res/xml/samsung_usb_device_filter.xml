@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Samsung Electronics VID = 0x04E8 (1256) -->
+    <!-- Galaxy Download Mode / Loke (CDC ACM / Odin protocol) -->
+    <usb-device vendor-id="1256" product-id="26717" /> <!-- 0x685D -->
+    <usb-device vendor-id="1256" product-id="26819" /> <!-- 0x68C3 -->
+    <usb-device vendor-id="1256" product-id="26113" /> <!-- 0x6601 -->
+    <usb-device vendor-id="1256" product-id="26809" /> <!-- 0x68B9 -->
+    <usb-device vendor-id="1256" product-id="26720" /> <!-- 0x6860 -->
+    <usb-device vendor-id="1256" product-id="26721" /> <!-- 0x6861 -->
+    <usb-device vendor-id="1256" product-id="26726" /> <!-- 0x6866 -->
+</resources>

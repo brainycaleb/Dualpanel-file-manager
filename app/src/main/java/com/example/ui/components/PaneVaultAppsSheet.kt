@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -134,6 +135,7 @@ data class AppHubCallbacks(
     val onOpenSqlite: () -> Unit,
     val onOpenLogcat: () -> Unit,
     val onOpenHexEditor: () -> Unit,
+    val onOpenValhallaHall: () -> Unit = {},
     val onOpenCommandPalette: () -> Unit,
     val onOpenModeSelector: () -> Unit,
     val onOpenShortcuts: () -> Unit,
@@ -503,6 +505,18 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
+            add(
+                AppHubItem(
+                    id = "ws_valhalla",
+                    title = "Valhalla Hall",
+                    subtitle = "Samsung Odin3 USB OTG flasher",
+                    category = AppHubCategory.WORKSTATION,
+                    icon = Icons.Rounded.Usb,
+                    accent = Color(0xFF0284C7),
+                    badge = "OTG",
+                    onClick = callbacks.onOpenValhallaHall
+                )
+            )
 
             // System & Preferences
             if (preferences.featureCommandPaletteEnabled) {

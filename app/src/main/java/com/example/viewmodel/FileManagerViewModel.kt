@@ -50,6 +50,7 @@ import com.example.data.audio.DspPreset
 import com.example.data.ops.FileOperationService
 import com.example.data.ops.OperationJobItem
 import com.example.data.ops.OperationJobStatus
+import com.example.data.ops.LogLevel
 import com.example.data.ops.OperationLog
 import com.example.data.ops.OperationLogEntry
 import com.example.data.ops.OperationQueueManager
@@ -417,8 +418,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val status = rootShell.checkAvailability()
             _rootStatus.value = status
             val currentPrefs = prefsRepo.preferencesFlow.first()
+            syncLoggerConfigFromPrefs(currentPrefs)
             if (currentPrefs.rootModeEnabled && status.availability != RootAvailability.AVAILABLE) {
                 prefsRepo.setRootModeEnabled(false)
+                OperationLog.warn("Root", "Root unavailable at startup; disabled Root Mode preference")
             }
 
             // Pane A opens with sanitized DPF folder expanded (Workspace, Fonts, Add-ons, Themes); Pane B opens with Media!
@@ -590,6 +593,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setFeatureEnabled(key: String, enabled: Boolean) {
+        OperationLog.action("Settings", "Feature toggle", target = "$key=$enabled")
         viewModelScope.launch {
             prefsRepo.setFeatureEnabled(key, enabled)
             if (key == "dual_pane" && !enabled) {
@@ -631,6 +635,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setShowHiddenFiles(show: Boolean) {
+        OperationLog.action("Settings", "Show hidden files", target = show.toString())
         viewModelScope.launch {
             prefsRepo.setShowHiddenFiles(show)
             val locs = currentLocations()
@@ -642,6 +647,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun toggleRootMode(enable: Boolean) {
+        OperationLog.action("Root", if (enable) "Enable Root Mode requested" else "Disable Root Mode requested")
         viewModelScope.launch {
             if (!enable) {
                 prefsRepo.setRootModeEnabled(false)
@@ -655,10 +661,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             _rootStatus.value = result
             if (result.availability == RootAvailability.GRANTED) {
                 prefsRepo.setRootModeEnabled(true)
+                OperationLog.info("Root", "Root access granted", detail = result.identityOutput)
                 _events.tryEmit(UiEvent.Snackbar("Root privileges granted (${result.identityOutput})"))
                 refreshBoth()
             } else {
                 prefsRepo.setRootModeEnabled(false)
+                OperationLog.warn("Root", "Root access denied/unavailable", detail = result.message)
                 _events.tryEmit(UiEvent.Snackbar(result.message, isError = true))
             }
         }
@@ -1399,6 +1407,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun navigateToLocation(paneId: PaneId, location: StorageLocation) {
+        OperationLog.action("Navigate", "Open location (${paneId.name})", target = location.label, detail = "backend=${location.backend} path=${location.path}")
         _activePaneId.value = paneId
         val flow = paneFlow(paneId)
         if (flow.value.viewMode == PaneViewMode.TREE) {
@@ -2344,6 +2353,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun createFolder(name: String) {
         val pane = getActivePane()
+        OperationLog.action("FileOp", "Create folder", target = name, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createFolder(pane, name, effectiveRootEnabled()).fold(
                 onSuccess = {
@@ -2351,13 +2361,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Created folder \"$name\" in ${pane.currentLabel}"))
                 },
-                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create folder", isError = true)) }
+                onFailure = {
+                    OperationLog.error("FileOp", "Create folder failed: $name", it)
+                    _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create folder", isError = true))
+                }
             )
         }
     }
 
     fun createFile(name: String) {
         val pane = getActivePane()
+        OperationLog.action("FileOp", "Create file", target = name, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createTextFile(pane, name, effectiveRootEnabled()).fold(
                 onSuccess = {
@@ -2365,13 +2379,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Created file \"$name\" in ${pane.currentLabel}"))
                 },
-                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create file", isError = true)) }
+                onFailure = {
+                    OperationLog.error("FileOp", "Create file failed: $name", it)
+                    _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create file", isError = true))
+                }
             )
         }
     }
 
     fun createNewArchive(archiveName: String, format: ArchiveFormat) {
         val pane = getActivePane()
+        OperationLog.action("Archive", "Create archive (${format.name})", target = archiveName, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createNewArchive(pane, archiveName, format, effectiveRootEnabled()).fold(
                 onSuccess = { createdName ->
@@ -2379,7 +2397,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Created archive \"$createdName\" in ${pane.currentLabel}"))
                 },
-                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create archive", isError = true)) }
+                onFailure = {
+                    OperationLog.error("Archive", "Create archive failed: $archiveName", it)
+                    _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to create archive", isError = true))
+                }
             )
         }
     }
@@ -2387,6 +2408,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun renameSelected(newName: String) {
         val pane = getActivePane()
         val node = selectedNodes(pane.id).firstOrNull() ?: return
+        OperationLog.action("FileOp", "Rename", target = "${node.name} -> $newName")
         viewModelScope.launch {
             repository.renameNode(node, newName, effectiveRootEnabled()).fold(
                 onSuccess = {
@@ -2395,7 +2417,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     refreshBoth()
                     _events.tryEmit(UiEvent.Snackbar("Renamed to \"$newName\""))
                 },
-                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Rename failed", isError = true)) }
+                onFailure = {
+                    OperationLog.error("FileOp", "Rename failed: ${node.name} -> $newName", it)
+                    _events.tryEmit(UiEvent.Snackbar(it.message ?: "Rename failed", isError = true))
+                }
             )
         }
     }
@@ -2404,6 +2429,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val pane = getActivePane()
         val items = selectedNodes(pane.id)
         if (items.isEmpty()) return
+        OperationLog.action(if (moveToTrash) "Trash" else "Delete", "Start batch", target = "${items.size} item(s)")
         transferJob?.cancel()
         transferJob = viewModelScope.launch {
             val tracker = TransferTracker(
@@ -2865,6 +2891,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openNodeViewer(pane: PaneState, node: FileNode) {
+        OperationLog.action("Open", "Open item", target = node.name, detail = "cat=${node.category} size=${node.sizeBytes}B path=${node.path}")
         viewModelScope.launch {
             if (node.isVirtualArchiveEntry && !node.isDirectory) {
                 if (node.category == FileCategory.TEXT_CODE) {
@@ -4461,6 +4488,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val destPane = getPane(destPaneId)
         val items = clip.nodes
         val move = clip.isCut
+        OperationLog.action("Transfer", if (move) "Paste (Move)" else "Paste (Copy)", target = "${items.size} item(s) -> ${destPane.currentLabel}")
         transferJob?.cancel()
         transferJob = viewModelScope.launch {
             val tracker = TransferTracker(
@@ -5153,14 +5181,144 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openOperationCenter() {
-        if (!guardFeature(preferences.value.featureOperationQueueEnabled, "Operation Queue & Diagnostics")) return
+        OperationLog.action("Logger", "Opened Queue & Diagnostics Center")
         _showOperationCenter.value = true
     }
     fun closeOperationCenter() { _showOperationCenter.value = false }
-    fun toggleQueueJobPause(jobId: String) { OperationQueueManager.togglePause(jobId) }
-    fun cancelQueueJob(jobId: String) { OperationQueueManager.cancelJob(jobId) }
-    fun clearFinishedQueueJobs() { OperationQueueManager.clearFinished() }
+    fun toggleQueueJobPause(jobId: String) {
+        OperationLog.action("Queue", "Toggle pause job", target = jobId)
+        OperationQueueManager.togglePause(jobId)
+    }
+    fun cancelQueueJob(jobId: String) {
+        OperationLog.action("Queue", "Cancel job", target = jobId)
+        OperationQueueManager.cancelJob(jobId)
+    }
+    fun clearFinishedQueueJobs() {
+        OperationLog.action("Queue", "Clear finished jobs")
+        OperationQueueManager.clearFinished()
+    }
     fun clearOperationLogs() { OperationLog.clear() }
+
+    private fun parseLogLevelPref(name: String): LogLevel =
+        LogLevel.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: LogLevel.DEBUG
+
+    private fun syncLoggerConfigFromPrefs(prefs: AppPreferences) {
+        OperationLog.updateConfig {
+            it.copy(
+                enabled = prefs.loggingEnabled,
+                persistToFile = prefs.loggingPersistToFile,
+                minLevel = parseLogLevelPref(prefs.loggingMinLevel),
+                maxFileSizeKb = prefs.loggingMaxFileSizeKb,
+                captureStackTraces = prefs.loggingCaptureStackTraces,
+                captureCrashes = prefs.loggingCaptureCrashes
+            )
+        }
+    }
+
+    fun setLoggingEnabled(enabled: Boolean) {
+        OperationLog.setEnabled(enabled)
+        viewModelScope.launch { prefsRepo.setLoggingEnabled(enabled) }
+    }
+
+    fun setLoggingPersistToFile(persist: Boolean) {
+        OperationLog.setPersistToFile(persist)
+        viewModelScope.launch { prefsRepo.setLoggingPersistToFile(persist) }
+    }
+
+    fun setLoggingMinLevel(level: LogLevel) {
+        OperationLog.setMinLevel(level)
+        viewModelScope.launch { prefsRepo.setLoggingMinLevel(level.name) }
+    }
+
+    fun setLoggingMaxFileSizeKb(kb: Int) {
+        OperationLog.setMaxFileSizeKb(kb)
+        viewModelScope.launch { prefsRepo.setLoggingMaxFileSizeKb(kb) }
+    }
+
+    fun setLoggingCaptureStackTraces(capture: Boolean) {
+        OperationLog.setCaptureStackTraces(capture)
+        viewModelScope.launch { prefsRepo.setLoggingCaptureStackTraces(capture) }
+    }
+
+    fun setLoggingCaptureCrashes(capture: Boolean) {
+        OperationLog.setCaptureCrashes(capture)
+        viewModelScope.launch { prefsRepo.setLoggingCaptureCrashes(capture) }
+    }
+
+    fun toggleLoggingPaused() {
+        val next = !OperationLog.config.value.isPaused
+        OperationLog.setPaused(next)
+        notifyMessage(if (next) "Live logging paused" else "Live logging resumed")
+    }
+
+    fun addLogMarker(label: String = "User Checkpoint") {
+        OperationLog.recordMarker(label)
+        notifyMessage("Added checkpoint marker to plain-text log")
+    }
+
+    fun rotateSessionLog() {
+        OperationLog.rotateSessionFile()
+        notifyMessage("Started a new plain-text session log file")
+    }
+
+    fun exportActivityLogToText(
+        filter: LogLevel? = null,
+        categoryFilter: String? = null,
+        searchQuery: String = "",
+        onDone: ((Result<File>) -> Unit)? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = OperationLog.exportCurrentLogToTextFile(
+                filter = filter,
+                categoryFilter = categoryFilter,
+                searchQuery = searchQuery
+            )
+            withContext(Dispatchers.Main) {
+                result.onSuccess { f ->
+                    notifyMessage("Saved plain-text log: DPF/Logs/${f.name}")
+                }.onFailure { err ->
+                    notifyMessage("Export failed: ${err.message}", isError = true)
+                }
+                onDone?.invoke(result)
+            }
+        }
+    }
+
+    fun exportMergedLogsToText(onDone: ((Result<File>) -> Unit)? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = OperationLog.exportAllSessionFilesMergedToText()
+            withContext(Dispatchers.Main) {
+                result.onSuccess { f ->
+                    notifyMessage("Merged all logs to DPF/Logs/${f.name}")
+                }.onFailure { err ->
+                    notifyMessage("Merge failed: ${err.message}", isError = true)
+                }
+                onDone?.invoke(result)
+            }
+        }
+    }
+
+    fun deleteActivityLogFile(file: File, onDone: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = OperationLog.deleteLogFile(file)
+            withContext(Dispatchers.Main) {
+                result.onSuccess { notifyMessage("Deleted ${file.name}") }
+                    .onFailure { notifyMessage("Delete failed: ${it.message}", isError = true) }
+                onDone()
+            }
+        }
+    }
+
+    fun deleteAllActivityLogs(onDone: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = OperationLog.deleteAllLogFiles()
+            withContext(Dispatchers.Main) {
+                result.onSuccess { count -> notifyMessage("Deleted $count log file(s)") }
+                    .onFailure { notifyMessage("Delete failed: ${it.message}", isError = true) }
+                onDone()
+            }
+        }
+    }
 
     fun toggleCommandPalette() {
         if (!guardFeature(preferences.value.featureCommandPaletteEnabled, "Command Palette")) return
@@ -5174,17 +5332,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openRemoteSheet() {
         if (!guardFeature(preferences.value.featureRemoteStorageEnabled, "Remote Storage")) return
+        OperationLog.action("Remote", "Opened Remote Storage Manager")
         _showRemoteSheet.value = true
     }
     fun closeRemoteSheet() { _showRemoteSheet.value = false }
 
     fun saveRemoteProfile(profile: RemoteProfile, sessionPassword: String) {
+        OperationLog.action("Remote", "Saved remote profile", target = "${profile.label} (${profile.protocol})")
         viewModelScope.launch {
             _remoteProfiles.value = remoteConnectionsRepository.saveProfile(profile, sessionPassword)
         }
     }
 
     fun deleteRemoteProfile(profileId: String) {
+        OperationLog.action("Remote", "Deleted remote profile", target = profileId)
         viewModelScope.launch {
             _remoteProfiles.value = remoteConnectionsRepository.deleteProfile(profileId)
         }
@@ -5194,6 +5355,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         remoteConnectionsRepository.getSessionPassword(profileId)
 
     fun notifyMessage(message: String, isError: Boolean = false) {
+        if (isError) {
+            OperationLog.warn("UI", "User alert: $message")
+        } else {
+            OperationLog.debug("UI", "Notice: $message")
+        }
         _events.tryEmit(UiEvent.Snackbar(message, isError = isError))
     }
 
