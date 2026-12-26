@@ -1,12 +1,19 @@
 package com.example.data
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
 import java.io.RandomAccessFile
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class LogEntry(
@@ -158,6 +165,58 @@ object LogAnalysisEngine {
         }.getOrDefault(emptyList())
     }
 
+    fun resolveUriDisplayName(context: Context, uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "imported_logcat.log" } ?: "imported_logcat.log"
+    }
+
+    suspend fun importLogFromUri(
+        context: Context,
+        uri: Uri,
+        maxBytes: Int = 3_000_000
+    ): Result<Pair<String, List<LogEntry>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val displayName = resolveUriDisplayName(context, uri)
+            val content = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val baos = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (total < maxBytes) {
+                    val want = minOf(buf.size, maxBytes - total)
+                    val read = stream.read(buf, 0, want)
+                    if (read <= 0) break
+                    baos.write(buf, 0, read)
+                    total += read
+                }
+                baos.toString(Charsets.UTF_8.name())
+            } ?: error("Cannot open selected logcat file")
+            val entries = parseLogcat(content)
+            OperationLog.action("LogAnalysis", "Imported logcat file", target = displayName, detail = "entries=${entries.size}")
+            displayName to entries
+        }.onFailure { err ->
+            OperationLog.error("LogAnalysis", "Failed to import logcat URI", throwable = err, detail = err.message)
+        }
+    }
+
+    fun listSavedLogsInAppDir(context: Context): List<File> {
+        val dir = File(context.filesDir, "DPF/Logs")
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && (it.extension.equals("log", true) || it.extension.equals("txt", true)) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+    }
+
     /**
      * Captures live Android logcat output for this app process (or full buffer if root is enabled).
      */
@@ -274,16 +333,82 @@ object LogAnalysisEngine {
         )
     }
 
-    fun exportLogs(entries: List<LogEntry>, outputFile: File): Result<Int> = runCatching {
-        outputFile.parentFile?.mkdirs()
-        outputFile.bufferedWriter(Charsets.UTF_8).use { writer ->
-            entries.forEach { e ->
-                writer.appendLine("${e.timestamp} ${e.processId} ${e.threadId} ${e.severity} ${e.tag}: ${e.message}")
-            }
+    fun formatEntryLine(entry: LogEntry): String {
+        val ts = entry.timestamp.trim()
+        val pid = entry.processId.trim()
+        val tid = entry.threadId.trim()
+        return when {
+            ts.isNotBlank() && ts != "--:--:--" && pid.isNotBlank() && tid.isNotBlank() ->
+                "$ts ${pid.padStart(5)} ${tid.padStart(5)} ${entry.severity} ${entry.tag}: ${entry.message}"
+            entry.tag.isNotBlank() && entry.tag != "Output" ->
+                "${entry.severity}/${entry.tag}(${pid.ifBlank { "0" }}): ${entry.message}"
+            else -> entry.message
         }
+    }
+
+    fun buildExportText(
+        entries: List<LogEntry>,
+        issues: List<LogIssueFinding> = emptyList(),
+        includeIssuesHeader: Boolean = false,
+        sourceLabel: String = "Logcat Capture"
+    ): String = buildString {
+        if (includeIssuesHeader) {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            appendLine("========================================================================")
+            appendLine("PaneVault Logcat & Issue Analysis Report")
+            appendLine("Source    : $sourceLabel")
+            appendLine("Exported  : $stamp")
+            appendLine("Entries   : ${entries.size} | Detected Issues: ${issues.size}")
+            appendLine("========================================================================")
+            if (issues.isNotEmpty()) {
+                appendLine("[DETECTED ISSUES]")
+                issues.forEachIndexed { i, issue ->
+                    appendLine("${i + 1}. [${issue.severity}] ${issue.title} (x${issue.occurrences}) [${issue.tag}]")
+                    appendLine("   Detail: ${issue.detail}")
+                    appendLine("   Hint  : ${issue.hint}")
+                }
+                appendLine("========================================================================")
+            }
+            appendLine("[LOG STREAM]")
+        }
+        entries.forEach { e ->
+            appendLine(formatEntryLine(e))
+        }
+    }
+
+    suspend fun exportLogsToUri(
+        context: Context,
+        uri: Uri,
+        entries: List<LogEntry>,
+        issues: List<LogIssueFinding> = emptyList(),
+        includeIssuesHeader: Boolean = false,
+        sourceLabel: String = "Logcat"
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val text = buildExportText(entries, issues, includeIssuesHeader, sourceLabel)
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write(text)
+            } ?: error("Unable to open destination file for writing")
+            OperationLog.action("LogAnalysis", "Exported ${entries.size} logcat lines to URI", target = uri.lastPathSegment)
+            entries.size
+        }.onFailure { err ->
+            OperationLog.error("LogAnalysis", "Failed exporting logcat to URI", throwable = err, detail = err.message)
+        }
+    }
+
+    fun exportLogs(
+        entries: List<LogEntry>,
+        outputFile: File,
+        issues: List<LogIssueFinding> = emptyList(),
+        includeIssuesHeader: Boolean = false,
+        sourceLabel: String = "Logcat"
+    ): Result<Int> = runCatching {
+        outputFile.parentFile?.mkdirs()
+        val text = buildExportText(entries, issues, includeIssuesHeader, sourceLabel)
+        outputFile.writeText(text, Charsets.UTF_8)
         OperationLog.action("LogAnalysis", "Exported ${entries.size} logcat lines", target = outputFile.name)
         entries.size
     }.onFailure { err ->
-        OperationLog.error("LogAnalysis", "Failed to export logcat to ${outputFile.name}", err)
+        OperationLog.error("LogAnalysis", "Failed to export logcat to ${outputFile.name}", throwable = err, detail = err.message)
     }
 }

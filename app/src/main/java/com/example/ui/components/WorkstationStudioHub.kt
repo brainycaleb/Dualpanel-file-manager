@@ -273,6 +273,7 @@ fun WorkstationStudioHub(
                             file = candidate?.takeIf { it.extension.equals("log", true) || it.extension.equals("txt", true) },
                             useRoot = rootEnabled,
                             embedded = true,
+                            onRefreshFiles = onRefreshFiles,
                             onDismiss = onDismiss
                         )
                     }

@@ -1,6 +1,9 @@
 package com.example.ui.media
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,16 +40,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.WrapText
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
@@ -129,9 +137,26 @@ fun TextCodeEditorViewer(
     onToggleWordWrap: (String) -> Unit = {},
     onSave: (FileNode, String) -> Unit,
     onShare: (FileNode) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    workspaceFiles: List<FileNode> = emptyList(),
+    onOpenFileNode: ((FileNode) -> Unit)? = null,
+    onOpenUri: ((Uri) -> Unit)? = null,
+    onCreateNewLanguageFile: ((SupportedCodeLanguage, String) -> Unit)? = null,
+    onSwitchToHex: ((FileNode) -> Unit)? = null
 ) {
     BackHandler(onBack = onClose)
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onOpenUri?.invoke(uri)
+        }
+    }
+    var languageOverrides by remember { mutableStateOf<Map<String, SupportedCodeLanguage>>(emptyMap()) }
+    var showLanguagePickerDialog by remember { mutableStateOf(false) }
+    var languageDialogCreatesNewFile by remember { mutableStateOf(false) }
+    var showOpenFileDialog by remember { mutableStateOf(false) }
 
     val effectiveTabs = remember(tabs, node.id, initialContent, isReadOnly) {
         tabs.ifEmpty {
@@ -222,9 +247,11 @@ fun TextCodeEditorViewer(
     val (cursorLine, cursorCol) = remember(text, fieldValue.selection) {
         computeLineAndColumn(text, fieldValue.selection.start)
     }
-    val languageLabel = remember(currentTab.node.extension) {
-        detectLanguageLabel(currentTab.node.extension)
+    val activeLanguage = remember(currentTab.id, currentTab.node.extension, languageOverrides) {
+        languageOverrides[currentTab.id] ?: findLanguageForExtension(currentTab.node.extension)
     }
+    val languageLabel = activeLanguage.label
+    val activeSyntaxExt = activeLanguage.defaultExt
 
     fun pushEdit(nextText: String, selection: TextRange = TextRange(nextText.length)) {
         if (nextText != fieldValue.text) {
@@ -469,6 +496,53 @@ fun TextCodeEditorViewer(
                     },
                     label = { Text(if (isEditing) "Edit" else "Syntax", style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier.testTag("editor_mode_toggle")
+                )
+            }
+            FilterChip(
+                selected = languageOverrides.containsKey(currentTab.id),
+                onClick = {
+                    languageDialogCreatesNewFile = false
+                    showLanguagePickerDialog = true
+                },
+                leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                trailingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(languageLabel, style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("editor_language_chip")
+            )
+            if (onOpenUri != null || (onOpenFileNode != null && workspaceFiles.isNotEmpty())) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        if (onOpenFileNode != null && workspaceFiles.isNotEmpty()) {
+                            showOpenFileDialog = true
+                        } else {
+                            openDocumentLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Open", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("editor_open_file_btn")
+                )
+            }
+            if (onCreateNewLanguageFile != null) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        languageDialogCreatesNewFile = true
+                        showLanguagePickerDialog = true
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("New", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("editor_new_file_btn")
+                )
+            }
+            if (onSwitchToHex != null) {
+                FilterChip(
+                    selected = false,
+                    onClick = { onSwitchToHex(currentTab.node) },
+                    leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Hex", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("editor_switch_hex_btn")
                 )
             }
             FilterChip(
@@ -758,8 +832,8 @@ fun TextCodeEditorViewer(
                         .padding(horizontal = 8.dp, vertical = 10.dp)
                 ) {
                     itemsIndexed(lines) { idx, line ->
-                        val annotated = remember(line, currentTab.node.extension, palette, findQuery, matchCase) {
-                            val base = highlightSyntax(line, currentTab.node.extension, palette)
+                        val annotated = remember(line, activeSyntaxExt, palette, findQuery, matchCase) {
+                            val base = highlightSyntax(line, activeSyntaxExt, palette)
                             if (findQuery.isBlank() || useRegex) {
                                 base
                             } else {
@@ -891,6 +965,182 @@ fun TextCodeEditorViewer(
             },
             dismissButton = {
                 TextButton(onClick = { showGoToLineDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showLanguagePickerDialog) {
+        var langQuery by remember { mutableStateOf("") }
+        var customFileName by remember { mutableStateOf("") }
+        val filteredLanguages = remember(langQuery) {
+            val q = langQuery.trim()
+            if (q.isEmpty()) SUPPORTED_CODE_LANGUAGES
+            else SUPPORTED_CODE_LANGUAGES.filter {
+                it.label.contains(q, ignoreCase = true) ||
+                    it.category.contains(q, ignoreCase = true) ||
+                    it.extensions.any { ext -> ext.contains(q, ignoreCase = true) }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showLanguagePickerDialog = false },
+            title = {
+                Text(
+                    if (languageDialogCreatesNewFile) "New File & Language (${SUPPORTED_CODE_LANGUAGES.size} supported)"
+                    else "Select Syntax Language (${SUPPORTED_CODE_LANGUAGES.size})"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = langQuery,
+                        onValueChange = { langQuery = it },
+                        label = { Text("Filter languages (Kotlin, Python, Smali, SQL…)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (languageDialogCreatesNewFile) {
+                        OutlinedTextField(
+                            value = customFileName,
+                            onValueChange = { customFileName = it },
+                            label = { Text("Optional filename (e.g. main)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(filteredLanguages, key = { _, lang -> lang.id }) { _, lang ->
+                            val isSelected = !languageDialogCreatesNewFile && lang.id == activeLanguage.id
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        showLanguagePickerDialog = false
+                                        if (languageDialogCreatesNewFile) {
+                                            onCreateNewLanguageFile?.invoke(lang, customFileName)
+                                        } else {
+                                            languageOverrides = languageOverrides + (currentTab.id to lang)
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = lang.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${lang.category} • .${lang.extensions.joinToString(", .")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Text(
+                                            text = "Active",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguagePickerDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showOpenFileDialog) {
+        val nonDirFiles = remember(workspaceFiles) { workspaceFiles.filter { !it.isDirectory } }
+        AlertDialog(
+            onDismissRequest = { showOpenFileDialog = false },
+            title = { Text("Open File in Text IDE") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onOpenUri != null) {
+                        Button(
+                            onClick = {
+                                showOpenFileDialog = false
+                                openDocumentLauncher.launch(arrayOf("*/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Browse Device Storage…")
+                        }
+                    }
+                    if (nonDirFiles.isNotEmpty() && onOpenFileNode != null) {
+                        Text(
+                            text = "Or open from active pane:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(nonDirFiles, key = { _, item -> item.id }) { _, item ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            showOpenFileDialog = false
+                                            onOpenFileNode(item)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = detectLanguageLabel(item.extension),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOpenFileDialog = false }) { Text("Close") }
             }
         )
     }

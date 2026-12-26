@@ -199,6 +199,7 @@ import com.example.data.WorkspaceProductivityEngine
 import com.example.data.PaneComparisonResult
 import com.example.ui.components.AppHubCallbacks
 import com.example.ui.components.BatchRenameSheet
+import com.example.ui.components.IdeModeChooserSheet
 import com.example.ui.components.OperatingModeSelectorSheet
 import com.example.ui.components.PaneComparisonSheet
 import com.example.ui.components.PaneVaultAppsSheet
@@ -304,6 +305,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val showCommandPalette by viewModel.showCommandPalette.collectAsStateWithLifecycle()
     var showBasketSheet by remember { mutableStateOf(false) }
     var showAppsHub by remember { mutableStateOf(false) }
+    var showIdeChooser by remember { mutableStateOf(false) }
     var showModeSelector by remember { mutableStateOf(false) }
     var showBatchRenameSheet by remember { mutableStateOf(false) }
     var paneCompareResult by remember { mutableStateOf<PaneComparisonResult?>(null) }
@@ -628,7 +630,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     }
                     keyEvent.key == Key.F4 -> {
                         if (preferences.featureTextEditorEnabled) {
-                            viewModel.openActiveOrSelectedInEditor()
+                            if (viewModel.selectedNodes(activePaneId).any { !it.isDirectory }) {
+                                viewModel.openActiveOrSelectedInEditor()
+                            } else {
+                                showIdeChooser = true
+                            }
                             true
                         } else false
                     }
@@ -2000,14 +2006,26 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onToggleWordWrap = viewModel::toggleEditorTabWrap,
                 onSave = { nodeToSave, text -> viewModel.saveTextFile(nodeToSave, text) },
                 onShare = viewModel::shareNode,
-                onClose = viewModel::dismissViewer
+                onClose = viewModel::dismissViewer,
+                workspaceFiles = activePane.files,
+                onOpenFileNode = viewModel::openFileInTextEditor,
+                onOpenUri = viewModel::openUriInTextEditor,
+                onCreateNewLanguageFile = { lang, customName ->
+                    viewModel.createNewIdeFile(lang.defaultExt, lang.starterTemplate, customName)
+                },
+                onSwitchToHex = viewModel::openHexEditor
             )
             is ViewerTarget.HexEditor -> HexEditorViewer(
                 node = target.node,
                 isReadOnly = target.isReadOnly,
                 onLoadBytes = viewModel::loadHexBytes,
                 onSaveBytes = viewModel::saveHexBytes,
-                onClose = viewModel::dismissViewer
+                onClose = viewModel::dismissViewer,
+                workspaceFiles = activePane.files,
+                onOpenFileNode = viewModel::openHexEditor,
+                onOpenUri = viewModel::openUriInHexEditor,
+                onSaveCopyToUri = viewModel::saveBytesToNewUri,
+                onSwitchToTextEditor = viewModel::openFileInTextEditor
             )
             is ViewerTarget.PdfViewer -> PdfDocumentViewer(
                 node = target.node,
@@ -2690,17 +2708,23 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     }
 
     if (showRemoteSheet) {
-        val selectedUpload = viewModel.selectedNodes(activePaneId)
-            .firstOrNull { !it.isDirectory && it.backend == com.example.data.BackendType.LOCAL && !it.isVirtualArchiveEntry }
-            ?.let { java.io.File(it.path) }
+        val selectedNodes = viewModel.selectedNodes(activePaneId)
         RemoteConnectionsSheet(
             profiles = remoteProfiles,
-            activeLocalDirPath = activePane.currentPath.ifBlank { viewModel.repository.workspaceDir.absolutePath },
-            selectedUploadFile = selectedUpload,
+            activePaneLabel = activePane.currentLabel,
+            activePaneFiles = activePane.files,
+            selectedPaneNodes = selectedNodes,
             getPassword = viewModel::getRemoteSessionPassword,
+            hasSavedLogin = viewModel::hasRemoteSavedLogin,
             onSaveProfile = viewModel::saveRemoteProfile,
+            onTouchConnected = viewModel::touchRemoteProfileConnected,
+            onSignOutProfile = viewModel::signOutRemoteProfile,
             onDeleteProfile = viewModel::deleteRemoteProfile,
-            onRefreshLocalAfterDownload = viewModel::refreshBoth,
+            onUploadNodes = viewModel::uploadNodesToRemote,
+            onUploadUris = viewModel::uploadUrisToRemote,
+            onCheckDownloadConflict = viewModel::checkRemoteDownloadConflictInActivePane,
+            onDownloadToActivePane = viewModel::downloadRemoteEntryToActivePane,
+            onDownloadAndOpen = viewModel::downloadRemoteEntryAndOpen,
             onNotify = viewModel::notifyMessage,
             onClose = viewModel::closeRemoteSheet
         )
@@ -2716,7 +2740,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     add(CommandAction("ops_center", "Operation Queue & Diagnostics", "System", "${operationJobs.count { it.isActive }} active job(s)", icon = Icons.Rounded.History) { viewModel.openOperationCenter() })
                 }
                 if (preferences.featureRemoteStorageEnabled) {
-                    add(CommandAction("remote", "Remote Storage (WebDAV / FTP)", "Network", "${remoteProfiles.size} saved profile(s)", icon = Icons.Rounded.Cloud) { viewModel.openRemoteSheet() })
+                    add(CommandAction("remote", "Remote & Cloud Drives", "Network", "${remoteProfiles.size} saved drive(s)", icon = Icons.Rounded.Cloud) { viewModel.openRemoteSheet() })
                 }
                 if (preferences.featureFolderTabsEnabled) {
                     add(CommandAction("new_tab", "New Folder Tab in Active Pane", "Tabs", activePane.currentLabel, icon = Icons.Rounded.Tab) { viewModel.addPaneTab(activePaneId) })
@@ -2934,6 +2958,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             file = logFile,
             useRoot = rootActive,
             embedded = false,
+            onRefreshFiles = viewModel::refreshBoth,
             onDismiss = { logcatTargetState = null }
         )
     }
@@ -3016,7 +3041,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onOpenVideo = { viewModel.openVideoLibrary() },
                 onOpenMediaFolder = { viewModel.openLocationById("app_media") },
                 onOpenDocumentsFolder = { viewModel.openLocationById("app_docs") },
-                onOpenTextEditor = { viewModel.openActiveOrSelectedInEditor() },
+                onOpenTextEditor = { showIdeChooser = true },
                 onOpenThemeStudio = { viewModel.openThemeStudio() },
                 onOpenRecycleBin = { viewModel.openRecycleBin() },
                 onOpenBasket = { showBasketSheet = true },
@@ -3094,13 +3119,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     logcatTargetState = true to sel?.takeIf { it.isFile && (it.extension.equals("log", true) || it.extension.equals("txt", true)) }
                 },
                 onOpenHexEditor = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
-                    if (sel != null && !sel.isDirectory) {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull { !it.isDirectory }
+                    if (sel != null) {
                         viewModel.openHexEditor(sel)
                     } else {
-                        workstationInitialFile = sel?.let { java.io.File(it.path) }
-                        workstationInitialTab = WorkstationStudioTab.FIRMWARE
-                        showWorkstationStudio = true
+                        showIdeChooser = true
                     }
                 },
                 onOpenValhallaHall = {
@@ -3120,6 +3143,26 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onOpenSettings = { showSettingsSheet = true }
             ),
             onDismiss = { showAppsHub = false }
+        )
+    }
+
+    if (showIdeChooser) {
+        val candidate = remember(activePane.selectedIds, activePane.files) {
+            viewModel.selectedNodes(activePaneId).firstOrNull { !it.isDirectory }
+                ?: activePane.files.firstOrNull { !it.isDirectory }
+        }
+        IdeModeChooserSheet(
+            selectedCandidate = candidate,
+            paneFiles = activePane.files,
+            paneLabel = activePane.currentLabel,
+            onOpenInTextIde = viewModel::openFileInTextEditor,
+            onOpenUriInTextIde = viewModel::openUriInTextEditor,
+            onCreateNewLanguageFile = { lang, customName ->
+                viewModel.createNewIdeFile(lang.defaultExt, lang.starterTemplate, customName)
+            },
+            onOpenInHexEditor = viewModel::openHexEditor,
+            onOpenUriInHexEditor = viewModel::openUriInHexEditor,
+            onDismiss = { showIdeChooser = false }
         )
     }
 

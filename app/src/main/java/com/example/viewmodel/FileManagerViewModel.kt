@@ -54,8 +54,12 @@ import com.example.data.ops.LogLevel
 import com.example.data.ops.OperationLog
 import com.example.data.ops.OperationLogEntry
 import com.example.data.ops.OperationQueueManager
+import androidx.documentfile.provider.DocumentFile
 import com.example.data.remote.RemoteConnectionsRepository
+import com.example.data.remote.RemoteEntry
 import com.example.data.remote.RemoteProfile
+import com.example.data.remote.RemoteStorageClient
+import com.example.data.remote.RemoteTransferProgress
 import com.example.data.trash.BookmarksRepository
 import com.example.data.trash.FolderBookmark
 import com.example.data.trash.RecycleBinItem
@@ -3094,6 +3098,149 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun buildFileNodeFromUri(uri: Uri): FileNode {
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        val displayName = (repository.queryDisplayName(uri) ?: "document.bin")
+            .replace('/', '_')
+            .ifBlank { "document.bin" }
+        val sizeBytes = repository.queryFileSize(uri).coerceAtLeast(0L)
+        val ext = displayName.substringAfterLast('.', "")
+        val mime = ctx.contentResolver.getType(uri)?.takeIf { it.isNotBlank() }
+            ?: FileClassifier.mimeTypeForExtension(ext)
+        val category = FileClassifier.classifyExtension(ext)
+        return FileNode(
+            id = "saf_doc_${uri.toString().hashCode()}_${displayName}",
+            name = displayName,
+            path = uri.toString(),
+            uri = uri,
+            isDirectory = false,
+            sizeBytes = sizeBytes,
+            lastModifiedMillis = System.currentTimeMillis(),
+            mimeType = mime,
+            extension = ext,
+            category = category,
+            permissions = "rw-",
+            owner = "SAF",
+            isReadable = true,
+            isWritable = true,
+            backend = BackendType.SAF
+        )
+    }
+
+    fun openFileInTextEditor(node: FileNode) {
+        if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return
+        if (node.isDirectory) {
+            _events.tryEmit(UiEvent.Snackbar("Select a file to open in the Text IDE"))
+            return
+        }
+        viewModelScope.launch {
+            repository.readTextFile(node, effectiveRootEnabled()).fold(
+                onSuccess = { content ->
+                    openTextEditorTab(
+                        node = node,
+                        content = content,
+                        isReadOnly = !node.isWritable && !node.isVirtualArchiveEntry && !effectiveRootEnabled()
+                    )
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Cannot open file as text", isError = true))
+                }
+            )
+        }
+    }
+
+    fun openUriInTextEditor(uri: Uri) {
+        if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return
+        val node = buildFileNodeFromUri(uri)
+        openFileInTextEditor(node)
+    }
+
+    fun openUriInHexEditor(uri: Uri) {
+        if (!guardFeature(preferences.value.featureHexEditorEnabled, "Hex Binary Editor")) return
+        val node = buildFileNodeFromUri(uri)
+        openHexEditor(node)
+    }
+
+    fun createNewIdeFile(
+        defaultExt: String,
+        starterContent: String,
+        customFileName: String? = null
+    ) {
+        if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return
+        viewModelScope.launch {
+            val cleanExt = defaultExt.trimStart('.').ifBlank { "txt" }
+            val workspace = repository.workspaceDir
+            val rawName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
+            val targetFile = withContext(Dispatchers.IO) {
+                val baseName = if (rawName != null) {
+                    if (rawName.contains('.')) rawName else "$rawName.$cleanExt"
+                } else {
+                    var idx = 1
+                    var candidate = File(workspace, "untitled_$idx.$cleanExt")
+                    while (candidate.exists()) {
+                        idx++
+                        candidate = File(workspace, "untitled_$idx.$cleanExt")
+                    }
+                    candidate.name
+                }
+                val file = File(workspace, baseName.replace('/', '_'))
+                if (!file.exists()) {
+                    file.writeText(starterContent, Charsets.UTF_8)
+                }
+                file
+            }
+            val ext = targetFile.extension.ifBlank { cleanExt }
+            val node = FileNode(
+                id = "local_${targetFile.absolutePath}",
+                name = targetFile.name,
+                path = targetFile.absolutePath,
+                isDirectory = false,
+                sizeBytes = targetFile.length(),
+                lastModifiedMillis = targetFile.lastModified(),
+                mimeType = FileClassifier.mimeTypeForExtension(ext),
+                extension = ext,
+                category = FileCategory.TEXT_CODE,
+                isReadable = true,
+                isWritable = true,
+                backend = BackendType.LOCAL
+            )
+            val content = runCatching {
+                withContext(Dispatchers.IO) { targetFile.readText(Charsets.UTF_8) }
+            }.getOrDefault(starterContent)
+            refreshBoth()
+            openTextEditorTab(node = node, content = content, isReadOnly = false)
+        }
+    }
+
+    fun saveBytesToNewUri(uri: Uri, bytes: ByteArray, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(bytes)
+                    } ?: error("Cannot open output stream for destination URI")
+                }
+            }
+            res.fold(
+                onSuccess = {
+                    val name = repository.queryDisplayName(uri) ?: "binary.bin"
+                    _events.tryEmit(UiEvent.Snackbar("Saved copy (${bytes.size} bytes) to $name"))
+                    onComplete(true)
+                },
+                onFailure = { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Failed to save binary copy", isError = true))
+                    onComplete(false)
+                }
+            )
+        }
+    }
+
     fun openHexEditor(node: FileNode) {
         if (!guardFeature(preferences.value.featureHexEditorEnabled, "Hex Binary Editor")) return
         if (node.isDirectory) {
@@ -5339,8 +5486,30 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun saveRemoteProfile(profile: RemoteProfile, sessionPassword: String) {
         OperationLog.action("Remote", "Saved remote profile", target = "${profile.label} (${profile.protocol})")
+        if (profile.safTreeUri.isNotBlank()) {
+            runCatching {
+                getApplication<Application>().contentResolver.takePersistableUriPermission(
+                    Uri.parse(profile.safTreeUri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
         viewModelScope.launch {
             _remoteProfiles.value = remoteConnectionsRepository.saveProfile(profile, sessionPassword)
+        }
+    }
+
+    fun touchRemoteProfileConnected(profileId: String) {
+        viewModelScope.launch {
+            _remoteProfiles.value = remoteConnectionsRepository.touchLastConnected(profileId)
+        }
+    }
+
+    fun signOutRemoteProfile(profileId: String) {
+        OperationLog.action("Remote", "Signed out remote profile", target = profileId)
+        viewModelScope.launch {
+            _remoteProfiles.value = remoteConnectionsRepository.signOutProfile(profileId)
+            _events.tryEmit(UiEvent.Snackbar("Signed out and cleared saved credentials"))
         }
     }
 
@@ -5353,6 +5522,261 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun getRemoteSessionPassword(profileId: String): String =
         remoteConnectionsRepository.getSessionPassword(profileId)
+
+    fun hasRemoteSavedLogin(profile: RemoteProfile): Boolean =
+        remoteConnectionsRepository.hasSavedLogin(profile)
+
+    fun resolveActiveLocalDownloadDir(): File {
+        val pane = getActivePane()
+        val path = pane.currentPath
+        if (pane.backend == BackendType.LOCAL && path.isNotBlank() && !path.contains("!/")) {
+            val dir = File(path)
+            if (dir.isDirectory && dir.canWrite()) return dir
+        }
+        return repository.workspaceDir
+    }
+
+    fun checkRemoteDownloadConflictInActivePane(desiredFileName: String): Boolean {
+        val cleanName = RemoteStorageClient.sanitizeFileName(desiredFileName)
+        val pane = getActivePane()
+        if (pane.backend == BackendType.SAF && pane.currentUri != null && !pane.currentPath.contains("!/")) {
+            val doc = DocumentFile.fromTreeUri(getApplication(), pane.currentUri)
+            return doc?.findFile(cleanName) != null
+        }
+        val dir = resolveActiveLocalDownloadDir()
+        return File(dir, cleanName).exists()
+    }
+
+    fun downloadRemoteEntryToActivePane(
+        profile: RemoteProfile,
+        password: String,
+        entry: RemoteEntry,
+        overwrite: Boolean,
+        onProgress: (RemoteTransferProgress) -> Unit,
+        onComplete: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val pane = getActivePane()
+            val cleanName = RemoteStorageClient.sanitizeFileName(entry.name)
+            val result = runCatching {
+                if (pane.backend == BackendType.SAF && pane.currentUri != null && !pane.currentPath.contains("!/")) {
+                    val parentDoc = DocumentFile.fromTreeUri(ctx, pane.currentUri)
+                        ?: error("Active SAF folder is not writable")
+                    val staged = File(ctx.cacheDir, "pv_dl_${System.currentTimeMillis()}_$cleanName")
+                    try {
+                        RemoteStorageClient.downloadEntryToFile(
+                            profile = profile,
+                            password = password,
+                            entry = entry,
+                            destFile = staged,
+                            context = ctx
+                        ) { done, total ->
+                            onProgress(RemoteTransferProgress("Downloading", cleanName, done, total))
+                        }.getOrThrow()
+
+                        val existing = parentDoc.findFile(cleanName)
+                        val targetDoc = if (existing != null && existing.isFile && overwrite) {
+                            existing
+                        } else {
+                            val finalName = if (existing != null) {
+                                val base = cleanName.substringBeforeLast('.', cleanName)
+                                val ext = cleanName.substringAfterLast('.', "")
+                                var idx = 1
+                                var candidate = if (ext.isNotEmpty()) "$base ($idx).$ext" else "$base ($idx)"
+                                while (parentDoc.findFile(candidate) != null && idx < 200) {
+                                    idx++
+                                    candidate = if (ext.isNotEmpty()) "$base ($idx).$ext" else "$base ($idx)"
+                                }
+                                candidate
+                            } else cleanName
+                            val mime = entry.mimeType.ifBlank {
+                                FileClassifier.mimeTypeForExtension(cleanName.substringAfterLast('.', ""))
+                            }
+                            parentDoc.createFile(mime, finalName) ?: error("Could not create $finalName in target folder")
+                        }
+                        withContext(Dispatchers.IO) {
+                            ctx.contentResolver.openOutputStream(targetDoc.uri, "wt")?.use { out ->
+                                staged.inputStream().use { inp -> inp.copyTo(out) }
+                            } ?: error("Cannot write to target folder")
+                        }
+                        targetDoc.name ?: cleanName
+                    } finally {
+                        runCatching { staged.delete() }
+                    }
+                } else {
+                    val targetDir = resolveActiveLocalDownloadDir()
+                    val destFile = if (overwrite) {
+                        File(targetDir, cleanName)
+                    } else {
+                        RemoteStorageClient.resolveUniqueLocalFile(targetDir, cleanName)
+                    }
+                    val baseCanon = targetDir.canonicalPath
+                    val destCanon = destFile.canonicalPath
+                    require(destCanon.startsWith(baseCanon + File.separator)) {
+                        "Blocked unsafe download filename"
+                    }
+                    RemoteStorageClient.downloadEntryToFile(
+                        profile = profile,
+                        password = password,
+                        entry = entry,
+                        destFile = destFile,
+                        context = ctx
+                    ) { done, total ->
+                        onProgress(RemoteTransferProgress("Downloading", destFile.name, done, total))
+                    }.getOrThrow()
+                    destFile.name
+                }
+            }
+            if (result.isSuccess) {
+                refreshBoth()
+            }
+            onComplete(result)
+        }
+    }
+
+    fun downloadRemoteEntryAndOpen(
+        profile: RemoteProfile,
+        password: String,
+        entry: RemoteEntry,
+        onProgress: (RemoteTransferProgress) -> Unit,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val cleanName = RemoteStorageClient.sanitizeFileName(entry.name)
+            val cacheDir = File(repository.workspaceDir, "CloudDownloads").apply { mkdirs() }
+            val destFile = RemoteStorageClient.resolveUniqueLocalFile(cacheDir, cleanName)
+            val res = RemoteStorageClient.downloadEntryToFile(
+                profile = profile,
+                password = password,
+                entry = entry,
+                destFile = destFile,
+                context = ctx
+            ) { done, total ->
+                onProgress(RemoteTransferProgress("Opening", cleanName, done, total))
+            }
+            res.fold(
+                onSuccess = { file ->
+                    val ext = file.extension
+                    val node = FileNode(
+                        id = "local_${file.absolutePath}",
+                        name = file.name,
+                        path = file.absolutePath,
+                        isDirectory = false,
+                        sizeBytes = file.length(),
+                        lastModifiedMillis = file.lastModified(),
+                        mimeType = entry.mimeType.ifBlank { FileClassifier.mimeTypeForExtension(ext) },
+                        extension = ext,
+                        category = FileClassifier.classifyExtension(ext),
+                        isReadable = true,
+                        isWritable = true,
+                        backend = BackendType.LOCAL
+                    )
+                    refreshBoth()
+                    _showRemoteSheet.value = false
+                    openNodeViewer(getActivePane(), node)
+                    onDone(Result.success(Unit))
+                },
+                onFailure = { err ->
+                    onDone(Result.failure(err))
+                }
+            )
+        }
+    }
+
+    fun uploadNodesToRemote(
+        profile: RemoteProfile,
+        password: String,
+        remoteDir: String,
+        nodes: List<FileNode>,
+        onProgress: (RemoteTransferProgress) -> Unit,
+        onDone: (Int, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val rootEnabled = effectiveRootEnabled()
+            val files = nodes.filter { !it.isDirectory }
+            var uploaded = 0
+            var firstError: String? = null
+            for (node in files) {
+                val res = if (node.backend == BackendType.SAF && node.uri != null && !node.isVirtualArchiveEntry) {
+                    RemoteStorageClient.uploadFromUri(
+                        context = ctx,
+                        profile = profile,
+                        password = password,
+                        remoteDir = remoteDir,
+                        sourceUri = node.uri,
+                        displayName = node.name,
+                        sizeBytes = node.sizeBytes,
+                        mimeType = node.mimeType
+                    ) { done, total ->
+                        onProgress(RemoteTransferProgress("Uploading", node.name, done, total))
+                    }
+                } else {
+                    repository.materializeLocalCacheFile(node, rootEnabled).fold(
+                        onSuccess = { localFile ->
+                            RemoteStorageClient.uploadFile(
+                                profile = profile,
+                                password = password,
+                                remoteDir = remoteDir,
+                                sourceFile = localFile,
+                                context = ctx
+                            ) { done, total ->
+                                onProgress(RemoteTransferProgress("Uploading", node.name, done, total))
+                            }
+                        },
+                        onFailure = { Result.failure(it) }
+                    )
+                }
+                if (res.isSuccess) {
+                    uploaded++
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()?.message ?: "Upload failed for ${node.name}"
+                }
+            }
+            onDone(uploaded, firstError)
+        }
+    }
+
+    fun uploadUrisToRemote(
+        profile: RemoteProfile,
+        password: String,
+        remoteDir: String,
+        uris: List<Uri>,
+        onProgress: (RemoteTransferProgress) -> Unit,
+        onDone: (Int, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            var uploaded = 0
+            var firstError: String? = null
+            for (uri in uris) {
+                val displayName = repository.queryDisplayName(uri) ?: "upload_${System.currentTimeMillis()}"
+                val sizeBytes = repository.queryFileSize(uri)
+                val mime = ctx.contentResolver.getType(uri)?.takeIf { it.isNotBlank() }
+                    ?: FileClassifier.mimeTypeForExtension(displayName.substringAfterLast('.', ""))
+                val res = RemoteStorageClient.uploadFromUri(
+                    context = ctx,
+                    profile = profile,
+                    password = password,
+                    remoteDir = remoteDir,
+                    sourceUri = uri,
+                    displayName = displayName,
+                    sizeBytes = sizeBytes,
+                    mimeType = mime
+                ) { done, total ->
+                    onProgress(RemoteTransferProgress("Uploading", displayName, done, total))
+                }
+                if (res.isSuccess) {
+                    uploaded++
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()?.message ?: "Upload failed for $displayName"
+                }
+            }
+            onDone(uploaded, firstError)
+        }
+    }
 
     fun notifyMessage(message: String, isError: Boolean = false) {
         if (isError) {

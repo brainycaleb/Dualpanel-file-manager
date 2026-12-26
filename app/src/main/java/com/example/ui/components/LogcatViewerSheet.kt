@@ -1,11 +1,21 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -19,28 +29,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import com.example.data.LogAnalysisEngine
 import com.example.data.LogEntry
+import com.example.data.LogIssueFinding
 import com.example.ui.theme.LocalPaneVaultStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun LogcatViewerSheet(
     file: File? = null,
     useRoot: Boolean = false,
     embedded: Boolean = false,
+    onRefreshFiles: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!embedded) BackHandler(onBack = onDismiss)
+    val context = LocalContext.current
     val mono = LocalPaneVaultStyle.current.monoFontFamily
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    var activeLocalFile by remember(file) { mutableStateOf(file) }
+    var activeUri by remember { mutableStateOf<Uri?>(null) }
+    var activeUriLabel by remember { mutableStateOf<String?>(null) }
 
     var entries by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
@@ -51,35 +75,60 @@ fun LogcatViewerSheet(
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var highlightedIndex by remember { mutableIntStateOf(-1) }
 
+    var showImportDialog by remember { mutableStateOf(false) }
+    var savedAppLogs by remember { mutableStateOf<List<File>>(emptyList()) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportFilteredOnly by remember { mutableStateOf(false) }
+    var exportIncludeIssues by remember { mutableStateOf(true) }
+    var exportAsLogExtension by remember { mutableStateOf(true) }
+
+    val isLiveMode = activeLocalFile == null && activeUri == null
+    val sourceLabel = activeLocalFile?.name
+        ?: activeUriLabel
+        ?: if (useRoot) "Live System Logcat (Root)" else "Live App Logcat"
+
     fun loadLogs() {
         isLoading = true
         scope.launch {
-            if (file != null && file.exists()) {
-                entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    LogAnalysisEngine.parseLogFile(file)
+            val local = activeLocalFile
+            val uri = activeUri
+            when {
+                local != null && local.exists() -> {
+                    entries = withContext(Dispatchers.IO) { LogAnalysisEngine.parseLogFile(local) }
+                    statusBanner = "Imported ${entries.size} lines from ${local.name}"
                 }
-                statusBanner = "Loaded ${entries.size} lines from ${file.name}"
-            } else {
-                LogAnalysisEngine.captureLiveLogcat(maxLines = 600, useRoot = useRoot).fold(
-                    onSuccess = {
-                        entries = it
-                        statusBanner = if (it.isEmpty()) "No logcat entries returned" else "Captured ${it.size} live log lines"
-                    },
-                    onFailure = {
-                        statusBanner = "Logcat capture failed: ${it.message}"
-                    }
-                )
+                uri != null -> {
+                    LogAnalysisEngine.importLogFromUri(context, uri).fold(
+                        onSuccess = { (name, parsed) ->
+                            activeUriLabel = name
+                            entries = parsed
+                            statusBanner = "Imported ${parsed.size} lines from $name"
+                        },
+                        onFailure = { err ->
+                            statusBanner = "Import failed: ${err.message}"
+                        }
+                    )
+                }
+                else -> {
+                    LogAnalysisEngine.captureLiveLogcat(maxLines = 800, useRoot = useRoot).fold(
+                        onSuccess = {
+                            entries = it
+                            statusBanner = if (it.isEmpty()) "No logcat entries returned" else "Captured ${it.size} live log lines"
+                        },
+                        onFailure = {
+                            statusBanner = "Logcat capture failed: ${it.message}"
+                        }
+                    )
+                }
             }
             isLoading = false
         }
     }
 
-    LaunchedEffect(file, useRoot) { loadLogs() }
+    LaunchedEffect(activeLocalFile, activeUri, useRoot) { loadLogs() }
 
     val issues = remember(entries) { LogAnalysisEngine.detectIssues(entries) }
-    val severityCounts = remember(entries) {
-        entries.groupingBy { it.severity }.eachCount()
-    }
+    val severityCounts = remember(entries) { entries.groupingBy { it.severity }.eachCount() }
 
     val regexError = remember(searchQuery, useRegex) {
         if (useRegex && searchQuery.isNotBlank()) {
@@ -102,6 +151,120 @@ fun LogcatViewerSheet(
                 else -> entry.tag.contains(searchQuery, true) || entry.message.contains(searchQuery, true)
             }
             if (matchesSev && matchesSearch) idx to entry else null
+        }
+    }
+
+    val entriesForExport = remember(entries, filteredEntries, exportFilteredOnly) {
+        if (exportFilteredOnly) filteredEntries.map { it.second } else entries
+    }
+
+    val importDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            activeLocalFile = null
+            activeUri = uri
+            activeUriLabel = LogAnalysisEngine.resolveUriDisplayName(context, uri)
+            highlightedIndex = -1
+            activeTab = 0
+        }
+    }
+
+    val exportDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val exportList = entriesForExport
+            val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
+            scope.launch {
+                LogAnalysisEngine.exportLogsToUri(
+                    context = context,
+                    uri = uri,
+                    entries = exportList,
+                    issues = exportIssues,
+                    includeIssuesHeader = exportIncludeIssues,
+                    sourceLabel = sourceLabel
+                ).fold(
+                    onSuccess = { count ->
+                        val name = LogAnalysisEngine.resolveUriDisplayName(context, uri)
+                        statusBanner = "Exported $count lines to $name"
+                        Toast.makeText(context, "Exported $count logcat lines", Toast.LENGTH_SHORT).show()
+                    },
+                    onFailure = { err ->
+                        statusBanner = "Export failed: ${err.message}"
+                        Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }
+    }
+
+    fun openImportPicker() {
+        savedAppLogs = LogAnalysisEngine.listSavedLogsInAppDir(context)
+        showImportDialog = true
+    }
+
+    fun exportToDpfLogs() {
+        val exportList = entriesForExport
+        val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
+        scope.launch {
+            val ext = if (exportAsLogExtension) "log" else "txt"
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val outDir = File(context.filesDir, "DPF/Logs").apply { mkdirs() }
+            val outFile = File(outDir, "logcat_$stamp.$ext")
+            val result = withContext(Dispatchers.IO) {
+                LogAnalysisEngine.exportLogs(
+                    entries = exportList,
+                    outputFile = outFile,
+                    issues = exportIssues,
+                    includeIssuesHeader = exportIncludeIssues,
+                    sourceLabel = sourceLabel
+                )
+            }
+            result.fold(
+                onSuccess = { count ->
+                    onRefreshFiles()
+                    statusBanner = "Saved $count lines to DPF/Logs/${outFile.name}"
+                    Toast.makeText(context, "Saved DPF/Logs/${outFile.name}", Toast.LENGTH_LONG).show()
+                },
+                onFailure = { err ->
+                    statusBanner = "Save failed: ${err.message}"
+                    Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
+
+    fun shareExportedLog() {
+        val exportList = entriesForExport
+        val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
+        scope.launch {
+            val ext = if (exportAsLogExtension) "log" else "txt"
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val tmp = File(context.cacheDir, "share_logcat_$stamp.$ext")
+            val res = withContext(Dispatchers.IO) {
+                LogAnalysisEngine.exportLogs(
+                    entries = exportList,
+                    outputFile = tmp,
+                    issues = exportIssues,
+                    includeIssuesHeader = exportIncludeIssues,
+                    sourceLabel = sourceLabel
+                )
+            }
+            res.onSuccess {
+                runCatching {
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tmp)
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Logcat Export ($sourceLabel)")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "Share Logcat File"))
+                }.onFailure { err ->
+                    Toast.makeText(context, "Share failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -132,15 +295,30 @@ fun LogcatViewerSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Logcat & Issue Finder", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                             Text(
-                                file?.name ?: (if (useRoot) "Live System Logcat (Root)" else "Live App Logcat"),
+                                sourceLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { loadLogs() }, modifier = Modifier.testTag("logcat_refresh_btn")) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Capture / refresh logs")
+                        IconButton(
+                            onClick = { openImportPicker() },
+                            modifier = Modifier.testTag("logcat_header_import_btn")
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = "Import logcat file")
                         }
-                        if (file == null) {
+                        IconButton(
+                            onClick = { showExportDialog = true },
+                            enabled = entries.isNotEmpty(),
+                            modifier = Modifier.testTag("logcat_header_export_btn")
+                        ) {
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = "Export logcat file")
+                        }
+                        IconButton(onClick = { loadLogs() }, modifier = Modifier.testTag("logcat_refresh_btn")) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Capture or reload logs")
+                        }
+                        if (isLiveMode) {
                             IconButton(
                                 onClick = {
                                     scope.launch {
@@ -148,10 +326,69 @@ fun LogcatViewerSheet(
                                         entries = emptyList()
                                         statusBanner = "Logcat buffer cleared"
                                     }
-                                }
+                                },
+                                modifier = Modifier.testTag("logcat_clear_btn")
                             ) {
                                 Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear buffer")
                             }
+                        }
+                    }
+                }
+            }
+
+            // Import / Export / Live Capture Operations Strip (available in both Standalone and Embedded modes)
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { openImportPicker() },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("logcat_import_btn"),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import", maxLines = 1)
+                    }
+                    Button(
+                        onClick = { showExportDialog = true },
+                        enabled = entries.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("logcat_export_btn"),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export", maxLines = 1)
+                    }
+                    if (!isLiveMode) {
+                        FilledTonalButton(
+                            onClick = {
+                                activeLocalFile = null
+                                activeUri = null
+                                activeUriLabel = null
+                                highlightedIndex = -1
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("logcat_live_btn"),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Sensors, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Live Logcat", maxLines = 1)
+                        }
+                    } else if (embedded) {
+                        FilledTonalButton(
+                            onClick = { loadLogs() },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Refresh", maxLines = 1)
                         }
                     }
                 }
@@ -243,8 +480,18 @@ fun LogcatViewerSheet(
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
                             if (filteredEntries.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("No matching log entries.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("No matching log entries.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        OutlinedButton(
+                                            onClick = { openImportPicker() },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Import a .log / .txt file")
+                                        }
+                                    }
                                 }
                             } else {
                                 LazyColumn(
@@ -270,7 +517,13 @@ fun LogcatViewerSheet(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(bgColor, RoundedCornerShape(4.dp))
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(bgColor)
+                                                .clickable {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cm?.setPrimaryClip(ClipData.newPlainText("Logcat Entry", LogAnalysisEngine.formatEntryLine(entry)))
+                                                    Toast.makeText(context, "Copied log line", Toast.LENGTH_SHORT).show()
+                                                }
                                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -347,4 +600,252 @@ fun LogcatViewerSheet(
             }
         }
     }
+
+    if (showImportDialog) {
+        LogcatImportDialog(
+            savedAppLogs = savedAppLogs,
+            onBrowseDevice = {
+                showImportDialog = false
+                importDocumentLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+            },
+            onPickLocalFile = { picked ->
+                showImportDialog = false
+                activeUri = null
+                activeUriLabel = null
+                activeLocalFile = picked
+                highlightedIndex = -1
+                activeTab = 0
+            },
+            onDismiss = { showImportDialog = false }
+        )
+    }
+
+    if (showExportDialog) {
+        LogcatExportDialog(
+            totalCount = entries.size,
+            filteredCount = filteredEntries.size,
+            issuesCount = issues.size,
+            filteredOnly = exportFilteredOnly,
+            includeIssuesHeader = exportIncludeIssues,
+            asLogExtension = exportAsLogExtension,
+            onFilteredOnlyChange = { exportFilteredOnly = it },
+            onIncludeIssuesHeaderChange = { exportIncludeIssues = it },
+            onAsLogExtensionChange = { exportAsLogExtension = it },
+            onSaveToDeviceStorage = {
+                showExportDialog = false
+                val ext = if (exportAsLogExtension) "log" else "txt"
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                exportDocumentLauncher.launch("logcat_$stamp.$ext")
+            },
+            onSaveToDpfLogs = {
+                showExportDialog = false
+                exportToDpfLogs()
+            },
+            onShare = {
+                showExportDialog = false
+                shareExportedLog()
+            },
+            onCopyClipboard = {
+                showExportDialog = false
+                val exportList = entriesForExport
+                val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
+                val text = LogAnalysisEngine.buildExportText(exportList, exportIssues, exportIncludeIssues, sourceLabel)
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val safeText = if (text.length > 250_000) text.takeLast(250_000) else text
+                cm?.setPrimaryClip(ClipData.newPlainText("PaneVault Logcat Export", safeText))
+                Toast.makeText(context, "Copied ${exportList.size} logcat lines", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showExportDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun LogcatImportDialog(
+    savedAppLogs: List<File>,
+    onBrowseDevice: () -> Unit,
+    onPickLocalFile: (File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sizeFmt = remember { { b: Long -> if (b >= 1024 * 1024) "${b / (1024 * 1024)} MB" else "${(b / 1024).coerceAtLeast(1)} KB" } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
+        title = { Text("Import Logcat File", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onBrowseDevice,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("logcat_browse_storage_btn")
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Browse Device Storage (.log / .txt)")
+                }
+                Text(
+                    text = "Saved App & Session Logs (DPF/Logs)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (savedAppLogs.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "No saved .log or .txt files found in DPF/Logs yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(12.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(savedAppLogs, key = { it.absolutePath }) { f ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onPickLocalFile(f) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(f.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(sizeFmt(f.length()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun LogcatExportDialog(
+    totalCount: Int,
+    filteredCount: Int,
+    issuesCount: Int,
+    filteredOnly: Boolean,
+    includeIssuesHeader: Boolean,
+    asLogExtension: Boolean,
+    onFilteredOnlyChange: (Boolean) -> Unit,
+    onIncludeIssuesHeaderChange: (Boolean) -> Unit,
+    onAsLogExtensionChange: (Boolean) -> Unit,
+    onSaveToDeviceStorage: () -> Unit,
+    onSaveToDpfLogs: () -> Unit,
+    onShare: () -> Unit,
+    onCopyClipboard: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.IosShare, contentDescription = null) },
+        title = { Text("Export Logcat", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (filteredCount != totalCount) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !filteredOnly,
+                            onClick = { onFilteredOnlyChange(false) },
+                            label = { Text("All ($totalCount)") }
+                        )
+                        FilterChip(
+                            selected = filteredOnly,
+                            onClick = { onFilteredOnlyChange(true) },
+                            label = { Text("Filtered ($filteredCount)") }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onIncludeIssuesHeaderChange(!includeIssuesHeader) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = includeIssuesHeader, onCheckedChange = onIncludeIssuesHeaderChange)
+                    Text("Include Detected Issues Summary ($issuesCount)", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Format:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FilterChip(
+                        selected = asLogExtension,
+                        onClick = { onAsLogExtensionChange(true) },
+                        label = { Text(".log") }
+                    )
+                    FilterChip(
+                        selected = !asLogExtension,
+                        onClick = { onAsLogExtensionChange(false) },
+                        label = { Text(".txt") }
+                    )
+                }
+                HorizontalDivider()
+                Button(
+                    onClick = onSaveToDeviceStorage,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("logcat_export_saf_btn")
+                ) {
+                    Icon(Icons.Rounded.SaveAs, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save As (Device Storage)")
+                }
+                FilledTonalButton(
+                    onClick = onSaveToDpfLogs,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("logcat_export_dpf_btn")
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save to DPF/Logs/")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onShare,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("logcat_export_share_btn")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                    OutlinedButton(
+                        onClick = onCopyClipboard,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("logcat_export_copy_btn")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel")
+            }
+        }
+    )
 }

@@ -238,7 +238,7 @@ fun PaneVaultAppsSheet(
                     AppHubItem(
                         id = "app_editor",
                         title = "Code & Text IDE",
-                        subtitle = "Multi-tab editor & line numbers",
+                        subtitle = "Text IDE (26 langs) & Hex Editor",
                         category = AppHubCategory.CORE,
                         icon = Icons.Rounded.EditNote,
                         accent = primary,
@@ -340,7 +340,7 @@ fun PaneVaultAppsSheet(
                     AppHubItem(
                         id = "tool_remote",
                         title = "Remote Drives",
-                        subtitle = "WebDAV, FTP & SFTP profiles",
+                        subtitle = "Google Drive, OneDrive, Dropbox, Nextcloud, WebDAV & FTP",
                         category = AppHubCategory.POWER,
                         icon = Icons.Rounded.Cloud,
                         accent = secondary,

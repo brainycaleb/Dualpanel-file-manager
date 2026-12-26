@@ -21,10 +21,11 @@ object FileClassifier {
     private val pureArchiveExts = archiveExts - setOf("apk", "apkm", "xapk", "apks", "aab")
     private val apkBundleExts = setOf("apk", "apkm", "xapk", "apks", "aab")
     private val textCodeExts = setOf(
-        "txt", "md", "markdown", "json", "xml", "kt", "kts", "java", "py", "js", "ts", "tsx",
-        "jsx", "html", "htm", "css", "scss", "sh", "bash", "log", "csv", "tsv", "ini", "conf",
-        "cfg", "properties", "prop", "yaml", "yml", "toml", "gradle", "sql", "c", "cpp", "h",
-        "rs", "go", "rb", "php", "env", "gitignore", "lrc"
+        "txt", "md", "markdown", "json", "xml", "kt", "kts", "java", "py", "js", "mjs", "jsx",
+        "ts", "tsx", "html", "htm", "css", "scss", "sh", "bash", "zsh", "log", "csv", "tsv",
+        "ini", "conf", "cfg", "properties", "prop", "yaml", "yml", "toml", "gradle", "sql",
+        "c", "cpp", "cc", "cxx", "h", "hpp", "rs", "go", "rb", "php", "env", "gitignore",
+        "lrc", "smali", "asm", "s"
     )
 
     fun isArchiveExtension(ext: String): Boolean {

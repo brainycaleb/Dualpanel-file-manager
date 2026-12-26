@@ -1,8 +1,14 @@
 package com.example.data.remote
 
+import android.content.Context
+import android.net.Uri
+import com.example.data.FileClassifier
+import com.example.data.ops.FileEngineSafety
 import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.BufferedInputStream
@@ -18,9 +24,11 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.StringReader
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Base64
@@ -32,25 +40,63 @@ import javax.net.ssl.SSLSocketFactory
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Pure-JDK WebDAV (HTTP/HTTPS over raw sockets so PROPFIND/MKCOL work on Android/OpenJDK)
- * and passive FTP client. Supports directory listing, download, upload, mkdir, and delete.
+ * Unified remote & cloud storage transport client:
+ * - WebDAV over HTTP/HTTPS (Nextcloud, ownCloud, pCloud, Yandex Disk, Koofr, 4shared, NAS)
+ * - Passive FTP
+ * - Google Drive REST API v3, Microsoft OneDrive Graph API v1.0, Dropbox API v2, Box API v2.0
+ * - Persistent Android Cloud Document Providers (via [SafCloudDriveClient])
  */
 object RemoteStorageClient {
 
     private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 20_000
+    private const val READ_TIMEOUT_MS = 25_000
     private const val MAX_HEADER_LINE_BYTES = 16 * 1024
     private const val MAX_REDIRECTS = 3
+
+    fun sanitizeFileName(raw: String): String {
+        val stripped = sanitizeControlChars(raw)
+            .replace('\\', '/')
+            .substringAfterLast('/')
+            .trim()
+        return stripped.takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: "file_${System.currentTimeMillis()}"
+    }
+
+    fun resolveUniqueLocalFile(dir: File, desiredName: String): File {
+        val clean = sanitizeFileName(desiredName)
+        val base = clean.substringBeforeLast('.', clean)
+        val ext = clean.substringAfterLast('.', "")
+        var candidate = File(dir, clean)
+        var index = 1
+        while (candidate.exists() && index < 500) {
+            val renamed = if (ext.isNotEmpty()) "$base ($index).$ext" else "$base ($index)"
+            candidate = File(dir, renamed)
+            index++
+        }
+        return candidate
+    }
 
     suspend fun listDirectory(
         profile: RemoteProfile,
         password: String,
-        remotePath: String
+        remotePath: String,
+        context: Context? = null
     ): Result<List<RemoteEntry>> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            val ctx = context ?: return@withContext Result.failure(
+                IllegalStateException("Context required for Cloud App Drive access")
+            )
+            return@withContext SafCloudDriveClient.listDirectory(ctx, profile, remotePath)
+        }
         runCatching {
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavList(profile, password, remotePath)
                 RemoteProtocol.FTP -> ftpList(profile, password, remotePath)
+                RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveList(password, remotePath)
+                RemoteProtocol.ONEDRIVE_API -> oneDriveList(password, remotePath)
+                RemoteProtocol.DROPBOX_API -> dropboxList(password, remotePath)
+                RemoteProtocol.BOX_API -> boxList(password, remotePath)
+                RemoteProtocol.CLOUD_SAF -> error("Handled above")
             }.also {
                 OperationLog.info("Remote", "Listed ${it.size} item(s) at ${profile.label}:$remotePath")
             }
@@ -64,15 +110,48 @@ object RemoteStorageClient {
         password: String,
         remotePath: String,
         destFile: File
+    ): Result<File> = downloadEntryToFile(
+        profile = profile,
+        password = password,
+        entry = RemoteEntry(
+            name = sanitizeFileName(remotePath),
+            remotePath = remotePath,
+            isDirectory = false,
+            sizeBytes = 0L,
+            remoteId = remotePath
+        ),
+        destFile = destFile,
+        context = null,
+        onProgress = { _, _ -> }
+    )
+
+    suspend fun downloadEntryToFile(
+        profile: RemoteProfile,
+        password: String,
+        entry: RemoteEntry,
+        destFile: File,
+        context: Context? = null,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            val ctx = context ?: return@withContext Result.failure(
+                IllegalStateException("Context required for Cloud App Drive download")
+            )
+            return@withContext SafCloudDriveClient.downloadFile(ctx, entry, destFile, onProgress)
+        }
         runCatching {
             destFile.parentFile?.mkdirs()
-            val staging = com.example.data.ops.FileEngineSafety.buildPartialStagingFile(destFile)
+            val staging = FileEngineSafety.buildPartialStagingFile(destFile)
             var promoted = false
             try {
                 when (profile.protocol) {
-                    RemoteProtocol.WEBDAV -> webDavDownload(profile, password, remotePath, staging)
-                    RemoteProtocol.FTP -> ftpDownload(profile, password, remotePath, staging)
+                    RemoteProtocol.WEBDAV -> webDavDownload(profile, password, entry.remotePath, staging, entry.sizeBytes, onProgress)
+                    RemoteProtocol.FTP -> ftpDownload(profile, password, entry.remotePath, staging, entry.sizeBytes, onProgress)
+                    RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveDownload(password, entry, staging, onProgress)
+                    RemoteProtocol.ONEDRIVE_API -> oneDriveDownload(password, entry, staging, onProgress)
+                    RemoteProtocol.DROPBOX_API -> dropboxDownload(password, entry, staging, onProgress)
+                    RemoteProtocol.BOX_API -> boxDownload(password, entry, staging, onProgress)
+                    RemoteProtocol.CLOUD_SAF -> error("Handled above")
                 }
                 if (destFile.exists()) destFile.delete()
                 if (!staging.renameTo(destFile)) {
@@ -86,7 +165,33 @@ object RemoteStorageClient {
                 if (!promoted && staging.exists()) runCatching { staging.delete() }
             }
         }.onFailure { err ->
-            OperationLog.error("Remote", "Download failed: $remotePath", err)
+            OperationLog.error("Remote", "Download failed: ${entry.remotePath}", err)
+        }
+    }
+
+    suspend fun downloadEntryToUri(
+        context: Context,
+        profile: RemoteProfile,
+        password: String,
+        entry: RemoteEntry,
+        destUri: Uri,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            return@withContext SafCloudDriveClient.downloadToOutputUri(context, entry, destUri, onProgress)
+        }
+        runCatching {
+            val tmpFile = File.createTempFile("pv_remote_dl_", ".part", context.cacheDir)
+            try {
+                downloadEntryToFile(profile, password, entry, tmpFile, context, onProgress).getOrThrow()
+                context.contentResolver.openOutputStream(destUri, "wt")?.use { out ->
+                    FileInputStream(tmpFile).use { inp -> inp.copyTo(out) }
+                    out.flush()
+                } ?: error("Cannot open destination URI for saving")
+            } finally {
+                runCatching { tmpFile.delete() }
+            }
+            Unit
         }
     }
 
@@ -94,18 +199,74 @@ object RemoteStorageClient {
         profile: RemoteProfile,
         password: String,
         remoteDir: String,
-        sourceFile: File
+        sourceFile: File,
+        context: Context? = null,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            val ctx = context ?: return@withContext Result.failure(
+                IllegalStateException("Context required for Cloud App Drive upload")
+            )
+            return@withContext SafCloudDriveClient.uploadFromLocalFile(
+                context = ctx,
+                folderUriString = remoteDir.ifBlank { profile.safTreeUri },
+                sourceFile = sourceFile,
+                onProgress = onProgress
+            )
+        }
         runCatching {
             require(sourceFile.isFile) { "Source must be a file" }
-            val targetPath = joinRemotePath(remoteDir, sourceFile.name)
+            val cleanName = sanitizeFileName(sourceFile.name)
+            val targetPath = joinRemotePath(remoteDir, cleanName)
             when (profile.protocol) {
-                RemoteProtocol.WEBDAV -> webDavUpload(profile, password, targetPath, sourceFile)
-                RemoteProtocol.FTP -> ftpUpload(profile, password, targetPath, sourceFile)
+                RemoteProtocol.WEBDAV -> webDavUpload(profile, password, targetPath, sourceFile, onProgress)
+                RemoteProtocol.FTP -> ftpUpload(profile, password, targetPath, sourceFile, onProgress)
+                RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveUpload(password, remoteDir, cleanName, sourceFile, onProgress)
+                RemoteProtocol.ONEDRIVE_API -> oneDriveUpload(password, remoteDir, cleanName, sourceFile, onProgress)
+                RemoteProtocol.DROPBOX_API -> dropboxUpload(password, joinRemotePath(remoteDir, cleanName), sourceFile, onProgress)
+                RemoteProtocol.BOX_API -> boxUpload(password, remoteDir, cleanName, sourceFile, onProgress)
+                RemoteProtocol.CLOUD_SAF -> error("Handled above")
             }
-            OperationLog.info("Remote", "Uploaded ${sourceFile.name} to ${profile.label}:$remoteDir")
+            OperationLog.info("Remote", "Uploaded $cleanName to ${profile.label}:$remoteDir")
         }.onFailure { err ->
             OperationLog.error("Remote", "Upload failed: ${sourceFile.name}", err)
+        }
+    }
+
+    suspend fun uploadFromUri(
+        context: Context,
+        profile: RemoteProfile,
+        password: String,
+        remoteDir: String,
+        sourceUri: Uri,
+        displayName: String,
+        sizeBytes: Long,
+        mimeType: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanName = sanitizeFileName(displayName)
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            return@withContext SafCloudDriveClient.uploadFromUri(
+                context = context,
+                folderUriString = remoteDir.ifBlank { profile.safTreeUri },
+                sourceUri = sourceUri,
+                displayName = cleanName,
+                sizeBytes = sizeBytes,
+                mimeType = mimeType,
+                onProgress = onProgress
+            )
+        }
+        runCatching {
+            val staging = File(context.cacheDir, "pv_remote_up_${System.currentTimeMillis()}_$cleanName")
+            try {
+                context.contentResolver.openInputStream(sourceUri)?.use { inp ->
+                    FileOutputStream(staging).use { out -> inp.copyTo(out) }
+                } ?: error("Cannot read selected file $cleanName")
+                uploadFile(profile, password, remoteDir, staging, context, onProgress).getOrThrow()
+            } finally {
+                runCatching { staging.delete() }
+            }
+            Unit
         }
     }
 
@@ -113,8 +274,19 @@ object RemoteStorageClient {
         profile: RemoteProfile,
         password: String,
         parentDir: String,
-        folderName: String
+        folderName: String,
+        context: Context? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            val ctx = context ?: return@withContext Result.failure(
+                IllegalStateException("Context required for Cloud App Drive folder creation")
+            )
+            return@withContext SafCloudDriveClient.createDirectory(
+                context = ctx,
+                folderUriString = parentDir.ifBlank { profile.safTreeUri },
+                folderName = folderName
+            )
+        }
         runCatching {
             val cleanName = sanitizeSingleSegment(folderName)
             require(cleanName.isNotEmpty()) { "Folder name cannot be empty" }
@@ -122,6 +294,11 @@ object RemoteStorageClient {
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavMkcol(profile, password, targetPath)
                 RemoteProtocol.FTP -> ftpMkdir(profile, password, targetPath)
+                RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveCreateFolder(password, parentDir, cleanName)
+                RemoteProtocol.ONEDRIVE_API -> oneDriveCreateFolder(password, parentDir, cleanName)
+                RemoteProtocol.DROPBOX_API -> dropboxCreateFolder(password, targetPath)
+                RemoteProtocol.BOX_API -> boxCreateFolder(password, parentDir, cleanName)
+                RemoteProtocol.CLOUD_SAF -> error("Handled above")
             }
             OperationLog.info("Remote", "Created folder $cleanName on ${profile.label}")
         }.onFailure { err ->
@@ -132,12 +309,24 @@ object RemoteStorageClient {
     suspend fun deleteEntry(
         profile: RemoteProfile,
         password: String,
-        entry: RemoteEntry
+        entry: RemoteEntry,
+        context: Context? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
+            val ctx = context ?: return@withContext Result.failure(
+                IllegalStateException("Context required for Cloud App Drive delete")
+            )
+            return@withContext SafCloudDriveClient.deleteEntry(ctx, entry)
+        }
         runCatching {
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavDelete(profile, password, entry.remotePath)
                 RemoteProtocol.FTP -> ftpDelete(profile, password, entry.remotePath, entry.isDirectory)
+                RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveDelete(password, entry)
+                RemoteProtocol.ONEDRIVE_API -> oneDriveDelete(password, entry)
+                RemoteProtocol.DROPBOX_API -> dropboxDelete(password, entry.remotePath)
+                RemoteProtocol.BOX_API -> boxDelete(password, entry)
+                RemoteProtocol.CLOUD_SAF -> error("Handled above")
             }
             OperationLog.info("Remote", "Deleted ${entry.name} on ${profile.label}")
         }.onFailure { err ->
@@ -164,6 +353,539 @@ object RemoteStorageClient {
 
     private fun sanitizeSingleSegment(name: String): String =
         sanitizeControlChars(name).trim().trim('/').replace("/", "_")
+
+    // ─── Cloud REST API Clients (Google Drive, OneDrive, Dropbox, Box) ────────
+
+    private fun requireBearerToken(token: String, providerLabel: String): String {
+        val clean = sanitizeControlChars(token).trim()
+        require(clean.isNotEmpty()) {
+            "$providerLabel access token is missing. Tap Sign In / Edit to authenticate."
+        }
+        return clean
+    }
+
+    private fun openTlsJsonConnection(
+        url: String,
+        method: String,
+        bearerToken: String,
+        contentType: String? = "application/json",
+        extraHeaders: Map<String, String> = emptyMap()
+    ): HttpURLConnection {
+        val conn = (URL(url).openConnection() as HttpURLConnection)
+        conn.requestMethod = method
+        conn.connectTimeout = CONNECT_TIMEOUT_MS
+        conn.readTimeout = READ_TIMEOUT_MS
+        conn.setRequestProperty("Authorization", "Bearer $bearerToken")
+        conn.setRequestProperty("User-Agent", "PaneVault/1.0")
+        if (contentType != null) {
+            conn.setRequestProperty("Content-Type", contentType)
+        }
+        extraHeaders.forEach { (k, v) ->
+            conn.setRequestProperty(sanitizeControlChars(k), sanitizeControlChars(v))
+        }
+        return conn
+    }
+
+    private fun readHttpTextOrThrow(conn: HttpURLConnection, action: String): String {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            val hint = when (code) {
+                401 -> "Session/token expired or invalid (HTTP 401). Please sign in again."
+                403 -> "Permission denied (HTTP 403)."
+                404 -> "Remote path or item not found (HTTP 404)."
+                507 -> "Cloud storage quota full (HTTP 507)."
+                else -> "HTTP $code"
+            }
+            error("$action failed: $hint ${text.take(180)}".trim())
+        }
+        return text
+    }
+
+    // 1) Google Drive REST API v3
+    private fun googleDriveList(token: String, folderId: String): List<RemoteEntry> {
+        val cleanToken = requireBearerToken(token, "Google Drive")
+        val parent = folderId.ifBlank { "root" }.replace("'", "\\'")
+        val q = URLEncoder.encode("'$parent' in parents and trashed = false", "UTF-8")
+        val fields = URLEncoder.encode("files(id,name,mimeType,size,modifiedTime)", "UTF-8")
+        val url = "https://www.googleapis.com/drive/v3/files?q=$q&fields=$fields&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        return try {
+            val json = JSONObject(readHttpTextOrThrow(conn, "Google Drive list"))
+            val arr = json.optJSONArray("files") ?: JSONArray()
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val f = arr.optJSONObject(i) ?: continue
+                    val id = f.optString("id")
+                    val name = f.optString("name").ifBlank { id }
+                    val mime = f.optString("mimeType")
+                    val isDir = mime == "application/vnd.google-apps.folder"
+                    val size = f.optString("size").toLongOrNull() ?: 0L
+                    add(
+                        RemoteEntry(
+                            name = name,
+                            remotePath = id,
+                            isDirectory = isDir,
+                            sizeBytes = if (isDir) 0L else size,
+                            remoteId = id,
+                            mimeType = mime
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun googleDriveDownload(token: String, entry: RemoteEntry, destFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Google Drive")
+        val fileId = entry.remoteId.ifBlank { entry.remotePath }
+        val url = "https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(fileId, "UTF-8")}?alt=media&supportsAllDrives=true"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                readHttpTextOrThrow(conn, "Google Drive download")
+            }
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: entry.sizeBytes
+            BufferedInputStream(conn.inputStream).use { inp ->
+                FileOutputStream(destFile).use { out ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, total, onProgress)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun googleDriveUpload(token: String, parentFolderId: String, fileName: String, sourceFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Google Drive")
+        val parent = parentFolderId.ifBlank { "root" }
+        val mime = FileClassifier.mimeTypeForExtension(sourceFile.extension)
+        val boundary = "pv_gdrive_${System.currentTimeMillis()}"
+        val metaJson = JSONObject()
+            .put("name", fileName)
+            .put("parents", JSONArray().put(parent))
+            .toString()
+        val headBytes = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+            "$metaJson\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
+        val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+
+        val conn = openTlsJsonConnection(
+            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true",
+            method = "POST",
+            bearerToken = cleanToken,
+            contentType = "multipart/related; boundary=$boundary"
+        )
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(headBytes.size.toLong() + sourceFile.length() + tailBytes.size.toLong())
+        try {
+            BufferedOutputStream(conn.outputStream).use { out ->
+                out.write(headBytes)
+                FileInputStream(sourceFile).use { inp ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                }
+                out.write(tailBytes)
+                out.flush()
+            }
+            readHttpTextOrThrow(conn, "Google Drive upload")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun googleDriveCreateFolder(token: String, parentId: String, folderName: String) {
+        val cleanToken = requireBearerToken(token, "Google Drive")
+        val meta = JSONObject()
+            .put("name", folderName)
+            .put("mimeType", "application/vnd.google-apps.folder")
+            .put("parents", JSONArray().put(parentId.ifBlank { "root" }))
+            .toString()
+        val conn = openTlsJsonConnection("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true", "POST", cleanToken)
+        conn.doOutput = true
+        try {
+            conn.outputStream.use { it.write(meta.toByteArray(Charsets.UTF_8)) }
+            readHttpTextOrThrow(conn, "Google Drive create folder")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun googleDriveDelete(token: String, entry: RemoteEntry) {
+        val cleanToken = requireBearerToken(token, "Google Drive")
+        val fileId = entry.remoteId.ifBlank { entry.remotePath }
+        val conn = openTlsJsonConnection(
+            "https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(fileId, "UTF-8")}?supportsAllDrives=true",
+            "DELETE",
+            cleanToken,
+            contentType = null
+        )
+        try {
+            readHttpTextOrThrow(conn, "Google Drive delete")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // 2) Microsoft OneDrive (Graph API v1.0)
+    private fun oneDriveList(token: String, folderId: String): List<RemoteEntry> {
+        val cleanToken = requireBearerToken(token, "OneDrive")
+        val segment = if (folderId.isBlank() || folderId == "root" || folderId == "/") {
+            "root"
+        } else {
+            "items/${URLEncoder.encode(folderId, "UTF-8")}"
+        }
+        val url = "https://graph.microsoft.com/v1.0/me/drive/$segment/children?\$top=200"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        return try {
+            val json = JSONObject(readHttpTextOrThrow(conn, "OneDrive list"))
+            val arr = json.optJSONArray("value") ?: JSONArray()
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    val name = item.optString("name").ifBlank { id }
+                    val isDir = item.has("folder")
+                    val size = item.optLong("size", 0L)
+                    add(
+                        RemoteEntry(
+                            name = name,
+                            remotePath = id,
+                            isDirectory = isDir,
+                            sizeBytes = if (isDir) 0L else size,
+                            remoteId = id
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun oneDriveDownload(token: String, entry: RemoteEntry, destFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "OneDrive")
+        val id = entry.remoteId.ifBlank { entry.remotePath }
+        val url = "https://graph.microsoft.com/v1.0/me/drive/items/${URLEncoder.encode(id, "UTF-8")}/content"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        conn.instanceFollowRedirects = true
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) readHttpTextOrThrow(conn, "OneDrive download")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: entry.sizeBytes
+            BufferedInputStream(conn.inputStream).use { inp ->
+                FileOutputStream(destFile).use { out ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, total, onProgress)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun oneDriveUpload(token: String, parentFolderId: String, fileName: String, sourceFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "OneDrive")
+        val encodedName = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
+        val parentSegment = if (parentFolderId.isBlank() || parentFolderId == "root" || parentFolderId == "/") {
+            "root:/$encodedName:/content"
+        } else {
+            "items/${URLEncoder.encode(parentFolderId, "UTF-8")}:/$encodedName:/content"
+        }
+        val conn = openTlsJsonConnection(
+            "https://graph.microsoft.com/v1.0/me/drive/$parentSegment",
+            "PUT",
+            cleanToken,
+            contentType = FileClassifier.mimeTypeForExtension(sourceFile.extension)
+        )
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(sourceFile.length())
+        try {
+            BufferedOutputStream(conn.outputStream).use { out ->
+                FileInputStream(sourceFile).use { inp ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                }
+            }
+            readHttpTextOrThrow(conn, "OneDrive upload")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun oneDriveCreateFolder(token: String, parentFolderId: String, folderName: String) {
+        val cleanToken = requireBearerToken(token, "OneDrive")
+        val segment = if (parentFolderId.isBlank() || parentFolderId == "root" || parentFolderId == "/") {
+            "root"
+        } else {
+            "items/${URLEncoder.encode(parentFolderId, "UTF-8")}"
+        }
+        val body = JSONObject()
+            .put("name", folderName)
+            .put("folder", JSONObject())
+            .put("@microsoft.graph.conflictBehavior", "rename")
+            .toString()
+        val conn = openTlsJsonConnection("https://graph.microsoft.com/v1.0/me/drive/$segment/children", "POST", cleanToken)
+        conn.doOutput = true
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            readHttpTextOrThrow(conn, "OneDrive create folder")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun oneDriveDelete(token: String, entry: RemoteEntry) {
+        val cleanToken = requireBearerToken(token, "OneDrive")
+        val id = entry.remoteId.ifBlank { entry.remotePath }
+        val conn = openTlsJsonConnection(
+            "https://graph.microsoft.com/v1.0/me/drive/items/${URLEncoder.encode(id, "UTF-8")}",
+            "DELETE",
+            cleanToken,
+            contentType = null
+        )
+        try {
+            readHttpTextOrThrow(conn, "OneDrive delete")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // 3) Dropbox API v2
+    private fun dropboxList(token: String, folderPath: String): List<RemoteEntry> {
+        val cleanToken = requireBearerToken(token, "Dropbox")
+        val dbxPath = if (folderPath == "/" || folderPath.isBlank()) "" else if (folderPath.startsWith("/")) folderPath else "/$folderPath"
+        val body = JSONObject().put("path", dbxPath).put("include_deleted", false).toString()
+        val conn = openTlsJsonConnection("https://api.dropboxapi.com/2/files/list_folder", "POST", cleanToken)
+        conn.doOutput = true
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val json = JSONObject(readHttpTextOrThrow(conn, "Dropbox list"))
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val e = arr.optJSONObject(i) ?: continue
+                    val tag = e.optString(".tag")
+                    val name = e.optString("name")
+                    val pathLower = e.optString("path_display").ifBlank { e.optString("path_lower") }
+                    val isDir = tag == "folder"
+                    val size = e.optLong("size", 0L)
+                    add(
+                        RemoteEntry(
+                            name = name,
+                            remotePath = pathLower,
+                            isDirectory = isDir,
+                            sizeBytes = if (isDir) 0L else size,
+                            remoteId = e.optString("id")
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun dropboxDownload(token: String, entry: RemoteEntry, destFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Dropbox")
+        val arg = JSONObject().put("path", entry.remotePath).toString()
+        val conn = openTlsJsonConnection(
+            "https://content.dropboxapi.com/2/files/download",
+            "POST",
+            cleanToken,
+            contentType = null,
+            extraHeaders = mapOf("Dropbox-API-Arg" to arg)
+        )
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) readHttpTextOrThrow(conn, "Dropbox download")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: entry.sizeBytes
+            BufferedInputStream(conn.inputStream).use { inp ->
+                FileOutputStream(destFile).use { out ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, total, onProgress)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun dropboxUpload(token: String, targetPath: String, sourceFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Dropbox")
+        val dbxPath = if (targetPath.startsWith("/")) targetPath else "/$targetPath"
+        val arg = JSONObject()
+            .put("path", dbxPath)
+            .put("mode", "overwrite")
+            .put("autorename", true)
+            .toString()
+        val conn = openTlsJsonConnection(
+            "https://content.dropboxapi.com/2/files/upload",
+            "POST",
+            cleanToken,
+            contentType = "application/octet-stream",
+            extraHeaders = mapOf("Dropbox-API-Arg" to arg)
+        )
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(sourceFile.length())
+        try {
+            BufferedOutputStream(conn.outputStream).use { out ->
+                FileInputStream(sourceFile).use { inp ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                }
+            }
+            readHttpTextOrThrow(conn, "Dropbox upload")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun dropboxCreateFolder(token: String, targetPath: String) {
+        val cleanToken = requireBearerToken(token, "Dropbox")
+        val dbxPath = if (targetPath.startsWith("/")) targetPath else "/$targetPath"
+        val body = JSONObject().put("path", dbxPath).put("autorename", false).toString()
+        val conn = openTlsJsonConnection("https://api.dropboxapi.com/2/files/create_folder_v2", "POST", cleanToken)
+        conn.doOutput = true
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            readHttpTextOrThrow(conn, "Dropbox create folder")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun dropboxDelete(token: String, targetPath: String) {
+        val cleanToken = requireBearerToken(token, "Dropbox")
+        val body = JSONObject().put("path", targetPath).toString()
+        val conn = openTlsJsonConnection("https://api.dropboxapi.com/2/files/delete_v2", "POST", cleanToken)
+        conn.doOutput = true
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            readHttpTextOrThrow(conn, "Dropbox delete")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // 4) Box Content API v2.0
+    private fun boxList(token: String, folderId: String): List<RemoteEntry> {
+        val cleanToken = requireBearerToken(token, "Box")
+        val id = folderId.ifBlank { "0" }.let { if (it == "/") "0" else it }
+        val url = "https://api.box.com/2.0/folders/${URLEncoder.encode(id, "UTF-8")}/items?fields=id,name,type,size&limit=500"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        return try {
+            val json = JSONObject(readHttpTextOrThrow(conn, "Box list"))
+            val arr = json.optJSONArray("entries") ?: JSONArray()
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val itemId = item.optString("id")
+                    val name = item.optString("name").ifBlank { itemId }
+                    val isDir = item.optString("type") == "folder"
+                    val size = item.optLong("size", 0L)
+                    add(
+                        RemoteEntry(
+                            name = name,
+                            remotePath = itemId,
+                            isDirectory = isDir,
+                            sizeBytes = if (isDir) 0L else size,
+                            remoteId = itemId
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun boxDownload(token: String, entry: RemoteEntry, destFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Box")
+        val id = entry.remoteId.ifBlank { entry.remotePath }
+        val url = "https://api.box.com/2.0/files/${URLEncoder.encode(id, "UTF-8")}/content"
+        val conn = openTlsJsonConnection(url, "GET", cleanToken, contentType = null)
+        conn.instanceFollowRedirects = true
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) readHttpTextOrThrow(conn, "Box download")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: entry.sizeBytes
+            BufferedInputStream(conn.inputStream).use { inp ->
+                FileOutputStream(destFile).use { out ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, total, onProgress)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun boxUpload(token: String, parentFolderId: String, fileName: String, sourceFile: File, onProgress: (Long, Long) -> Unit) {
+        val cleanToken = requireBearerToken(token, "Box")
+        val parent = parentFolderId.ifBlank { "0" }.let { if (it == "/") "0" else it }
+        val boundary = "pv_box_${System.currentTimeMillis()}"
+        val attrs = JSONObject()
+            .put("name", fileName)
+            .put("parent", JSONObject().put("id", parent))
+            .toString()
+        val mime = FileClassifier.mimeTypeForExtension(sourceFile.extension)
+        val part1 = ("--$boundary\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n" +
+            "$attrs\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$fileName\"\r\nContent-Type: $mime\r\n\r\n")
+            .toByteArray(Charsets.UTF_8)
+        val partEnd = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val conn = openTlsJsonConnection(
+            "https://upload.box.com/api/2.0/files/content",
+            "POST",
+            cleanToken,
+            contentType = "multipart/form-data; boundary=$boundary"
+        )
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(part1.size.toLong() + sourceFile.length() + partEnd.size.toLong())
+        try {
+            BufferedOutputStream(conn.outputStream).use { out ->
+                out.write(part1)
+                FileInputStream(sourceFile).use { inp ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                }
+                out.write(partEnd)
+                out.flush()
+            }
+            readHttpTextOrThrow(conn, "Box upload")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun boxCreateFolder(token: String, parentFolderId: String, folderName: String) {
+        val cleanToken = requireBearerToken(token, "Box")
+        val parent = parentFolderId.ifBlank { "0" }.let { if (it == "/") "0" else it }
+        val body = JSONObject()
+            .put("name", folderName)
+            .put("parent", JSONObject().put("id", parent))
+            .toString()
+        val conn = openTlsJsonConnection("https://api.box.com/2.0/folders", "POST", cleanToken)
+        conn.doOutput = true
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            readHttpTextOrThrow(conn, "Box create folder")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun boxDelete(token: String, entry: RemoteEntry) {
+        val cleanToken = requireBearerToken(token, "Box")
+        val id = entry.remoteId.ifBlank { entry.remotePath }
+        val url = if (entry.isDirectory) {
+            "https://api.box.com/2.0/folders/${URLEncoder.encode(id, "UTF-8")}?recursive=true"
+        } else {
+            "https://api.box.com/2.0/files/${URLEncoder.encode(id, "UTF-8")}"
+        }
+        val conn = openTlsJsonConnection(url, "DELETE", cleanToken, contentType = null)
+        try {
+            readHttpTextOrThrow(conn, "Box delete")
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     // ─── WebDAV HTTP/1.1 Socket Client (supports PROPFIND, MKCOL, GET, PUT, DELETE) ───
 
@@ -278,15 +1000,22 @@ object RemoteStorageClient {
         return HttpResponseHead(code, statusLine, headers)
     }
 
-    private fun copyResponseBody(head: HttpResponseHead, inp: InputStream, out: OutputStream) {
+    private fun copyResponseBody(
+        head: HttpResponseHead,
+        inp: InputStream,
+        out: OutputStream,
+        expectedBytes: Long = 0L,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         val te = head.headers["transfer-encoding"].orEmpty().lowercase(Locale.ROOT)
         if (te.contains("chunked")) {
-            copyChunkedBody(inp, out)
+            copyChunkedBody(inp, out, expectedBytes, onProgress)
             return
         }
-        val contentLength = head.headers["content-length"]?.toLongOrNull()
+        val contentLength = head.headers["content-length"]?.toLongOrNull() ?: expectedBytes
         val buf = ByteArray(16 * 1024)
-        if (contentLength != null && contentLength >= 0L) {
+        var transferred = 0L
+        if (contentLength > 0L) {
             var remaining = contentLength
             while (remaining > 0L) {
                 val toRead = minOf(buf.size.toLong(), remaining).toInt()
@@ -294,19 +1023,29 @@ object RemoteStorageClient {
                 if (n <= 0) break
                 out.write(buf, 0, n)
                 remaining -= n
+                transferred += n
+                onProgress(transferred, contentLength)
             }
         } else {
             while (true) {
                 val n = inp.read(buf)
                 if (n <= 0) break
                 out.write(buf, 0, n)
+                transferred += n
+                onProgress(transferred, expectedBytes)
             }
         }
         out.flush()
     }
 
-    private fun copyChunkedBody(inp: InputStream, out: OutputStream) {
+    private fun copyChunkedBody(
+        inp: InputStream,
+        out: OutputStream,
+        expectedBytes: Long = 0L,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         val buf = ByteArray(16 * 1024)
+        var transferred = 0L
         while (true) {
             val sizeLine = readAsciiLine(inp)?.substringBefore(';')?.trim() ?: break
             if (sizeLine.isEmpty()) continue
@@ -319,8 +1058,10 @@ object RemoteStorageClient {
                 if (n <= 0) break
                 out.write(buf, 0, n)
                 remaining -= n
+                transferred += n
+                onProgress(transferred, expectedBytes)
             }
-            readAsciiLine(inp) // consume trailing CRLF after chunk
+            readAsciiLine(inp)
         }
         out.flush()
     }
@@ -422,6 +1163,9 @@ object RemoteStorageClient {
             val buf = ByteArrayOutputStream()
             copyResponseBody(head, inp, buf)
             val text = buf.toString(Charsets.UTF_8.name())
+            if (head.statusCode == 401 || head.statusCode == 403) {
+                error("WebDAV authentication failed (${head.statusCode}). Check username, app password, or WebDAV path.")
+            }
             if (head.statusCode !in 200..299 && head.statusCode != 207) {
                 error("WebDAV PROPFIND failed (${head.statusCode}) ${text.take(160)}")
             }
@@ -431,7 +1175,10 @@ object RemoteStorageClient {
     }
 
     internal fun parsePropfindXml(xml: String, requestedPath: String): List<RemoteEntry> {
-        val normReq = requestedPath.trim().trimEnd('/').ifEmpty { "/" }
+        val normReq = runCatching { URLDecoder.decode(requestedPath.trim(), "UTF-8") }
+            .getOrDefault(requestedPath.trim())
+            .trimEnd('/')
+            .ifEmpty { "/" }
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             isExpandEntityReferences = false
@@ -475,7 +1222,14 @@ object RemoteStorageClient {
         return if (list.length > 0) list.item(0)?.textContent?.trim() else null
     }
 
-    private fun webDavDownload(profile: RemoteProfile, password: String, remotePath: String, destFile: File) {
+    private fun webDavDownload(
+        profile: RemoteProfile,
+        password: String,
+        remotePath: String,
+        destFile: File,
+        expectedBytes: Long = 0L,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         executeWebDav(
             profile = profile,
             password = password,
@@ -487,22 +1241,31 @@ object RemoteStorageClient {
                 error("WebDAV download failed (${head.statusCode})")
             }
             FileOutputStream(destFile).use { out ->
-                copyResponseBody(head, inp, out)
+                copyResponseBody(head, inp, out, expectedBytes, onProgress)
             }
         }
     }
 
-    private fun webDavUpload(profile: RemoteProfile, password: String, remotePath: String, sourceFile: File) {
+    private fun webDavUpload(
+        profile: RemoteProfile,
+        password: String,
+        remotePath: String,
+        sourceFile: File,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
+        val mime = FileClassifier.mimeTypeForExtension(sourceFile.extension)
         executeWebDav(
             profile = profile,
             password = password,
             method = "PUT",
             remotePath = remotePath,
             trailingSlash = false,
-            extraHeaders = mapOf("Content-Type" to "application/octet-stream"),
+            extraHeaders = mapOf("Content-Type" to mime),
             bodyLength = sourceFile.length(),
             writeBody = { out ->
-                FileInputStream(sourceFile).use { inp -> inp.copyTo(out) }
+                FileInputStream(sourceFile).use { inp ->
+                    SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                }
             }
         ) { head, _ ->
             if (head.statusCode !in 200..299) {
@@ -624,7 +1387,7 @@ object RemoteStorageClient {
                 if (listReply.first >= 400) error("FTP LIST failed: ${listReply.second}")
                 BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8)).readLines()
             }
-            ftp.readReply() // 226 transfer complete
+            ftp.readReply()
             return parseFtpListLines(lines, remotePath)
         }
     }
@@ -632,48 +1395,82 @@ object RemoteStorageClient {
     internal fun parseFtpListLines(lines: List<String>, basePath: String): List<RemoteEntry> {
         val out = mutableListOf<RemoteEntry>()
         val unixRegex = Regex("^([d\\-l])[rwxstST\\-]{9}\\s+\\d+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+(.+)$")
+        val dosRegex = Regex("^\\d{2}-\\d{2}-\\d{2,4}\\s+\\d{2}:\\d{2}[APMapm]{2}\\s+(<DIR>|\\d+)\\s+(.+)$")
         lines.forEach { raw ->
-            val m = unixRegex.find(raw.trim()) ?: return@forEach
-            val type = m.groupValues[1]
-            val size = m.groupValues[2].toLongOrNull() ?: 0L
-            val name = m.groupValues[3].trim()
-            if (name == "." || name == ".." || name.isEmpty()) return@forEach
-            val cleanName = if (type == "l") name.substringBefore(" -> ").trim() else name
-            out.add(
-                RemoteEntry(
-                    name = cleanName,
-                    remotePath = joinRemotePath(basePath, cleanName),
-                    isDirectory = type == "d",
-                    sizeBytes = if (type == "d") 0L else size
+            val trimmed = raw.trim()
+            val m = unixRegex.find(trimmed)
+            if (m != null) {
+                val type = m.groupValues[1]
+                val size = m.groupValues[2].toLongOrNull() ?: 0L
+                val name = m.groupValues[3].trim()
+                if (name == "." || name == ".." || name.isEmpty()) return@forEach
+                val cleanName = if (type == "l") name.substringBefore(" -> ").trim() else name
+                out.add(
+                    RemoteEntry(
+                        name = cleanName,
+                        remotePath = joinRemotePath(basePath, cleanName),
+                        isDirectory = type == "d",
+                        sizeBytes = if (type == "d") 0L else size
+                    )
                 )
-            )
+            } else {
+                val d = dosRegex.find(trimmed) ?: return@forEach
+                val kindOrSize = d.groupValues[1]
+                val name = d.groupValues[2].trim()
+                if (name == "." || name == ".." || name.isEmpty()) return@forEach
+                val isDir = kindOrSize.equals("<DIR>", ignoreCase = true)
+                out.add(
+                    RemoteEntry(
+                        name = name,
+                        remotePath = joinRemotePath(basePath, name),
+                        isDirectory = isDir,
+                        sizeBytes = if (isDir) 0L else kindOrSize.toLongOrNull() ?: 0L
+                    )
+                )
+            }
         }
         return out.sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
     }
 
-    private fun ftpDownload(profile: RemoteProfile, password: String, remotePath: String, destFile: File) {
+    private fun ftpDownload(
+        profile: RemoteProfile,
+        password: String,
+        remotePath: String,
+        destFile: File,
+        expectedBytes: Long = 0L,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         FtpSession(profile, password).use { ftp ->
             ftp.connect()
             ftp.openPassiveSocket().use { sock ->
                 val r = ftp.send("RETR ${sanitizeControlChars(remotePath)}")
                 if (r.first >= 400) error("FTP RETR failed: ${r.second}")
                 BufferedInputStream(sock.getInputStream()).use { inp ->
-                    FileOutputStream(destFile).use { out -> inp.copyTo(out) }
+                    FileOutputStream(destFile).use { out ->
+                        SafCloudDriveClient.copyWithProgress(inp, out, expectedBytes, onProgress)
+                    }
                 }
             }
             ftp.readReply()
         }
     }
 
-    private fun ftpUpload(profile: RemoteProfile, password: String, remotePath: String, sourceFile: File) {
+    private fun ftpUpload(
+        profile: RemoteProfile,
+        password: String,
+        remotePath: String,
+        sourceFile: File,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) {
         FtpSession(profile, password).use { ftp ->
             ftp.connect()
             ftp.openPassiveSocket().use { sock ->
                 val r = ftp.send("STOR ${sanitizeControlChars(remotePath)}")
                 if (r.first >= 400) error("FTP STOR failed: ${r.second}")
                 BufferedOutputStream(sock.getOutputStream()).use { out ->
-                    FileInputStream(sourceFile).use { inp -> inp.copyTo(out) }
-                    out.flush()
+                    FileInputStream(sourceFile).use { inp ->
+                        SafCloudDriveClient.copyWithProgress(inp, out, sourceFile.length(), onProgress)
+                    }
                 }
             }
             ftp.readReply()

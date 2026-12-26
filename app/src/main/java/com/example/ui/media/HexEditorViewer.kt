@@ -1,6 +1,9 @@
 package com.example.ui.media
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +39,9 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MyLocation
@@ -109,9 +115,24 @@ fun HexEditorViewer(
     isReadOnly: Boolean,
     onLoadBytes: suspend (FileNode) -> Result<Pair<ByteArray, Boolean>>,
     onSaveBytes: (FileNode, ByteArray, (Boolean) -> Unit) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    workspaceFiles: List<FileNode> = emptyList(),
+    onOpenFileNode: ((FileNode) -> Unit)? = null,
+    onOpenUri: ((Uri) -> Unit)? = null,
+    onSaveCopyToUri: ((Uri, ByteArray, (Boolean) -> Unit) -> Unit)? = null,
+    onSwitchToTextEditor: ((FileNode) -> Unit)? = null
 ) {
     BackHandler(onBack = onClose)
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onOpenUri?.invoke(uri)
+        }
+    }
+    var bytesPendingSaveCopy by remember { mutableStateOf<ByteArray?>(null) }
+    var showOpenSourcePicker by remember { mutableStateOf(false) }
 
     val ext = LocalPaneVaultColors.current
     val mono = LocalPaneVaultStyle.current.monoFontFamily
@@ -151,6 +172,18 @@ fun HexEditorViewer(
 
     val effectiveReadOnly = isReadOnly || isTruncated || isPagedMode
     val isDirty = remember(bytes, originalBytes) { !bytes.contentEquals(originalBytes) }
+    val saveCopyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val payload = bytesPendingSaveCopy
+        bytesPendingSaveCopy = null
+        if (uri != null && payload != null && onSaveCopyToUri != null) {
+            isSaving = true
+            onSaveCopyToUri(uri, payload) { _ ->
+                isSaving = false
+            }
+        }
+    }
 
     fun loadWindowAt(targetOffset: Long) {
         if (!canPageRandomAccess) return
@@ -478,6 +511,20 @@ fun HexEditorViewer(
                                 maxLines = 1
                             )
                         }
+                        if (onOpenUri != null || (onOpenFileNode != null && workspaceFiles.isNotEmpty())) {
+                            IconButton(
+                                onClick = {
+                                    if (onOpenFileNode != null && workspaceFiles.isNotEmpty()) {
+                                        showOpenSourcePicker = true
+                                    } else {
+                                        openDocumentLauncher.launch(arrayOf("*/*"))
+                                    }
+                                },
+                                modifier = Modifier.testTag("hex_open_file_btn")
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = "Open file in Hex Editor")
+                            }
+                        }
                         IconButton(
                             onClick = { showSearch = !showSearch },
                             modifier = Modifier.testTag("hex_search_toggle_btn")
@@ -543,6 +590,42 @@ fun HexEditorViewer(
                                 selected = false,
                                 onClick = { showAsciiInjectDialog = true },
                                 label = { Text("Write ASCII / UTF-8") }
+                            )
+                        }
+                        if (onOpenUri != null) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Load User File") },
+                                modifier = Modifier.testTag("hex_load_user_file_chip")
+                            )
+                        }
+                        if (onSaveCopyToUri != null && bytes.isNotEmpty() && !isPagedMode) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    bytesPendingSaveCopy = bytes.copyOf()
+                                    saveCopyLauncher.launch(node.name.ifBlank { "edited.bin" })
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Save Copy As") },
+                                modifier = Modifier.testTag("hex_save_copy_chip")
+                            )
+                        }
+                        if (onSwitchToTextEditor != null) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onSwitchToTextEditor(node) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Text IDE") },
+                                modifier = Modifier.testTag("hex_switch_text_chip")
                             )
                         }
                     }
@@ -682,23 +765,38 @@ fun HexEditorViewer(
                         CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                     }
                     loadError != null -> {
-                        Text(
-                            text = loadError ?: "Error",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.align(Alignment.Center).padding(20.dp)
-                        )
+                        Column(
+                            modifier = Modifier.align(Alignment.Center).padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = loadError ?: "Error",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (onOpenUri != null) {
+                                Button(onClick = { openDocumentLauncher.launch(arrayOf("*/*")) }) {
+                                    Text("Load File from Storage")
+                                }
+                            }
+                        }
                     }
                     bytes.isEmpty() -> {
                         Column(
                             modifier = Modifier.align(Alignment.Center).padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text("Empty binary stream (0 bytes)", style = MaterialTheme.typography.titleSmall)
                             if (!effectiveReadOnly) {
-                                Spacer(Modifier.height(8.dp))
                                 Button(onClick = ::insertZeroByte) {
                                     Text("Insert First Byte (0x00)")
+                                }
+                            }
+                            if (onOpenUri != null) {
+                                TextButton(onClick = { openDocumentLauncher.launch(arrayOf("*/*")) }) {
+                                    Text("Load User File from Storage")
                                 }
                             }
                         }
@@ -1004,6 +1102,83 @@ fun HexEditorViewer(
             },
             dismissButton = {
                 TextButton(onClick = { showAsciiInjectDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showOpenSourcePicker) {
+        val nonDirFiles = remember(workspaceFiles) { workspaceFiles.filter { !it.isDirectory } }
+        AlertDialog(
+            onDismissRequest = { showOpenSourcePicker = false },
+            title = { Text("Open File in Hex Editor") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onOpenUri != null) {
+                        Button(
+                            onClick = {
+                                showOpenSourcePicker = false
+                                openDocumentLauncher.launch(arrayOf("*/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Browse Device Storage…")
+                        }
+                    }
+                    if (nonDirFiles.isNotEmpty() && onOpenFileNode != null) {
+                        Text(
+                            text = "Or pick from active pane:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(nonDirFiles.size, key = { nonDirFiles[it].id }) { i ->
+                                val item = nonDirFiles[i]
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            showOpenSourcePicker = false
+                                            onOpenFileNode(item)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = FileClassifier.formatBytes(item.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOpenSourcePicker = false }) { Text("Close") }
             }
         )
     }
