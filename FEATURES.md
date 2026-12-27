@@ -35,14 +35,13 @@
 ---
 
 ## 3. Cloud & Remote Drives
-- **Popular Cloud Storage Providers Catalog:**
-  - Built-in directory and setup presets for **Google Drive**, **Microsoft OneDrive**, **Dropbox**, **Box**, **pCloud**, **MEGA**, **Nextcloud**, **ownCloud**, **Yandex Disk**, **Koofr**, **4shared**, and **Custom WebDAV / FTP / NAS** servers
-- **Persistent Login & Encrypted Credential Vault:**
-  - **Cloud App Drive Links:** Link directly via Android's Storage Access Framework (`OpenDocumentTree`) with persisted URI permissions across app restarts
-  - **Direct Cloud REST & WebDAV/FTP Logins:** Supports Google Drive REST v3, OneDrive Graph API v1.0, Dropbox API v2, Box API v2.0, HTTPS WebDAV, and Passive FTP with hardware-backed **Android Keystore (`AES-256-GCM`)** encrypted token/password persistence ("Keep me signed in") and explicit Sign Out control
+- **Organized Cloud Storage Directory:**
+  - Grouped catalog across **Cloud Drives** (**Google Drive**, **Microsoft OneDrive**, **Dropbox**, **Box**, **MEGA**), **WebDAV Clouds** (**pCloud** US/EU, **Koofr**, **Yandex Disk**, **IONOS HiDrive**, **4shared**), **Nextcloud & NAS** (**Nextcloud**, **ownCloud**, **Synology NAS**, **QNAP NAS**), and **Custom WebDAV / FTP** servers
+- **Dedicated Provider Login Page & Encrypted Persistent Vault:**
+  - **Username & Password Login Page:** Full-screen provider sign-in page with email/username and password/token inputs, show/hide password toggle, region/server presets, WebDAV Bridge support, live online credential verification, and inline error feedback
+  - **Persistent Sessions:** Hardware-backed **Android Keystore (`AES-256-GCM`)** encrypted credential/token persistence ("Keep me signed in"), explicit Sign Out control, and persistent **Cloud App Drive** SAF links (`OpenDocumentTree`)
 - **Refined File Handling (Uploads, Downloads & Browsing):**
-  - Multi-file upload from active pane selections (Local, SAF, or extracted archive items), active pane file picker, or Android device storage (`OpenMultipleDocuments`)
-  - Download to active pane (supporting both Local and SAF panes), **Save Copy As…** to any device folder, **Download & Open** directly in PaneVault viewers, live byte/progress bars, filename sanitization, and overwrite vs. keep-both conflict resolution
+  - Clickable folder breadcrumbs, multi-file upload from active pane selections, active pane file picker, or Android device storage (`OpenMultipleDocuments`), download to active pane, **Save Copy As…**, **Download & Open**, live progress bars, and conflict resolution
 
 ---
 

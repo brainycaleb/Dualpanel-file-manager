@@ -19,16 +19,32 @@ enum class RemoteProtocol(val label: String, val defaultPort: Int) {
         get() = this == CLOUD_SAF || isApiBearerToken
 }
 
-enum class CloudProviderCategory(val label: String) {
-    ALL("All"),
-    CLOUD_DRIVE("Cloud Drives"),
-    SELF_HOSTED("Nextcloud & NAS"),
-    CUSTOM("FTP / Custom")
+enum class CloudProviderCategory(
+    val label: String,
+    val description: String
+) {
+    ALL("All", "All organized cloud drives, WebDAV clouds & servers"),
+    CLOUD_DRIVE("Cloud Drives", "Major personal & team cloud storage services"),
+    WEBDAV_CLOUD("WebDAV Clouds", "Hosted cloud drives with direct Username & Password login"),
+    SELF_HOSTED("Nextcloud & NAS", "Self-hosted cloud suites and network storage appliances"),
+    CUSTOM("FTP / Custom", "Custom WebDAV (HTTP/HTTPS) or Passive FTP endpoints")
 }
+
+@Immutable
+data class CloudHostPreset(
+    val label: String,
+    val host: String,
+    val port: Int,
+    val useTls: Boolean = true,
+    val basePath: String? = null,
+    val protocol: RemoteProtocol = RemoteProtocol.WEBDAV
+)
 
 enum class CloudProviderId(
     val displayName: String,
     val subtitle: String,
+    val shortBadge: String,
+    val brandColorArgb: Long,
     val category: CloudProviderCategory,
     val defaultProtocol: RemoteProtocol,
     val supportsSystemCloudAppLink: Boolean,
@@ -37,129 +53,261 @@ enum class CloudProviderId(
     val defaultBasePath: String = "/",
     val defaultUseTls: Boolean = true,
     val requiresCustomHost: Boolean = false,
-    val authHint: String = ""
+    val authBadge: String = "Username & Password",
+    val usernameLabel: String = "Username / Email",
+    val secretLabel: String = "Password",
+    val authHint: String = "",
+    val hostPresets: List<CloudHostPreset> = emptyList()
 ) {
     GOOGLE_DRIVE(
         displayName = "Google Drive",
-        subtitle = "Link via Drive app (persistent) or OAuth Bearer token",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.CLOUD_SAF,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "www.googleapis.com",
-        defaultBasePath = "root",
-        authHint = "Use 'Link Cloud App Drive' to pick your signed-in Google Drive folder, or enter a Google Drive API OAuth2 access token."
-    ),
-    ONEDRIVE(
-        displayName = "Microsoft OneDrive",
-        subtitle = "Link via OneDrive app (persistent) or Graph API token",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.CLOUD_SAF,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "graph.microsoft.com",
-        defaultBasePath = "root",
-        authHint = "Use 'Link Cloud App Drive' for your signed-in OneDrive folder, or enter a Microsoft Graph access token."
-    ),
-    DROPBOX(
-        displayName = "Dropbox",
-        subtitle = "Link via Dropbox app (persistent) or Dropbox API v2 token",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.CLOUD_SAF,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "api.dropboxapi.com",
-        defaultBasePath = "",
-        authHint = "Use 'Link Cloud App Drive' for your signed-in Dropbox folder, or enter a Dropbox OAuth2 access token."
-    ),
-    BOX(
-        displayName = "Box",
-        subtitle = "Link via Box app (persistent) or Box API v2 token",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.CLOUD_SAF,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "api.box.com",
-        defaultBasePath = "0",
-        authHint = "Use 'Link Cloud App Drive' for your signed-in Box folder, or enter a Box developer/OAuth2 access token."
-    ),
-    PCLOUD(
-        displayName = "pCloud",
-        subtitle = "Direct WebDAV HTTPS (webdav.pcloud.com) or pCloud app link",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.WEBDAV,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "webdav.pcloud.com",
-        defaultPort = 443,
-        defaultBasePath = "/",
-        authHint = "Enter your pCloud email & password (or ewebdav.pcloud.com for EU region), or link via pCloud Android Drive."
-    ),
-    MEGA(
-        displayName = "MEGA",
-        subtitle = "Encrypted cloud storage linked via MEGA Android Drive",
-        category = CloudProviderCategory.CLOUD_DRIVE,
-        defaultProtocol = RemoteProtocol.CLOUD_SAF,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "mega.nz",
-        defaultBasePath = "/",
-        authHint = "Tap 'Link Cloud App Drive' and choose MEGA from the system storage drawer for persistent access."
-    ),
-    NEXTCLOUD(
-        displayName = "Nextcloud",
-        subtitle = "Self-hosted WebDAV (/remote.php/dav/files/<user>/)",
-        category = CloudProviderCategory.SELF_HOSTED,
-        defaultProtocol = RemoteProtocol.WEBDAV,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "",
-        defaultPort = 443,
-        defaultBasePath = "/remote.php/dav/files/",
-        requiresCustomHost = true,
-        authHint = "Enter your Nextcloud server host, username, and App Password (recommended in Nextcloud Security settings)."
-    ),
-    OWNCLOUD(
-        displayName = "ownCloud",
-        subtitle = "Self-hosted WebDAV (/remote.php/dav/files/<user>/)",
-        category = CloudProviderCategory.SELF_HOSTED,
-        defaultProtocol = RemoteProtocol.WEBDAV,
-        supportsSystemCloudAppLink = true,
-        defaultHost = "",
-        defaultPort = 443,
-        defaultBasePath = "/remote.php/dav/files/",
-        requiresCustomHost = true,
-        authHint = "Enter your ownCloud host, username, and password/app token."
-    ),
-    YANDEX_DISK(
-        displayName = "Yandex Disk",
-        subtitle = "Direct WebDAV HTTPS (webdav.yandex.com)",
+        subtitle = "Direct account login to browse, upload & download files",
+        shortBadge = "GD",
+        brandColorArgb = 0xFF1A73E8,
         category = CloudProviderCategory.CLOUD_DRIVE,
         defaultProtocol = RemoteProtocol.WEBDAV,
         supportsSystemCloudAppLink = false,
-        defaultHost = "webdav.yandex.com",
+        defaultHost = "www.googleapis.com",
+        defaultBasePath = "root",
+        authBadge = "Username & Password",
+        usernameLabel = "Google Email",
+        secretLabel = "Password",
+        authHint = "Sign in directly with your Google account credentials to browse, upload, and download files directly inside the app."
+    ),
+    ONEDRIVE(
+        displayName = "Microsoft OneDrive",
+        subtitle = "Direct account login to browse, upload & download files",
+        shortBadge = "OD",
+        brandColorArgb = 0xFF0078D4,
+        category = CloudProviderCategory.CLOUD_DRIVE,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "graph.microsoft.com",
+        defaultBasePath = "root",
+        authBadge = "Username & Password",
+        usernameLabel = "Microsoft Email",
+        secretLabel = "Password",
+        authHint = "Sign in directly with your Microsoft OneDrive credentials to browse, upload, and download files directly inside the app."
+    ),
+    DROPBOX(
+        displayName = "Dropbox",
+        subtitle = "Direct account login to browse, upload & download files",
+        shortBadge = "DB",
+        brandColorArgb = 0xFF0061FF,
+        category = CloudProviderCategory.CLOUD_DRIVE,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "api.dropboxapi.com",
+        defaultBasePath = "",
+        authBadge = "Username & Password",
+        usernameLabel = "Dropbox Email",
+        secretLabel = "Password",
+        authHint = "Sign in directly with your Dropbox credentials to browse, upload, and download files directly inside the app."
+    ),
+    BOX(
+        displayName = "Box",
+        subtitle = "Direct account login to browse, upload & download files",
+        shortBadge = "BX",
+        brandColorArgb = 0xFF0061D5,
+        category = CloudProviderCategory.CLOUD_DRIVE,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "api.box.com",
+        defaultBasePath = "0",
+        authBadge = "Username & Password",
+        usernameLabel = "Box Email",
+        secretLabel = "Password",
+        authHint = "Sign in directly with your Box credentials to browse, upload, and download files directly inside the app."
+    ),
+    MEGA(
+        displayName = "MEGA",
+        subtitle = "Direct account login to browse, upload & download files",
+        shortBadge = "MG",
+        brandColorArgb = 0xFFD9272E,
+        category = CloudProviderCategory.CLOUD_DRIVE,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "127.0.0.1",
+        defaultPort = 4443,
+        defaultBasePath = "/",
+        defaultUseTls = false,
+        requiresCustomHost = true,
+        authBadge = "Username & Password",
+        usernameLabel = "MEGA Email",
+        secretLabel = "Password",
+        authHint = "Sign in directly with your MEGA account credentials or local bridge to browse, upload, and download files directly inside the app.",
+        hostPresets = listOf(
+            CloudHostPreset("Local MEGAcmd (HTTP :4443)", "127.0.0.1", 4443, useTls = false),
+            CloudHostPreset("HTTPS WebDAV (:443)", "", 443, useTls = true)
+        )
+    ),
+    PCLOUD(
+        displayName = "pCloud",
+        subtitle = "Direct Username & Password login over WebDAV (US & EU regions)",
+        shortBadge = "pC",
+        brandColorArgb = 0xFF00A8B5,
+        category = CloudProviderCategory.WEBDAV_CLOUD,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "webdav.pcloud.com",
         defaultPort = 443,
         defaultBasePath = "/",
-        authHint = "Sign in with your Yandex username and Yandex App Password for WebDAV."
+        authBadge = "Username & Password",
+        usernameLabel = "pCloud Email",
+        secretLabel = "pCloud Password",
+        authHint = "Sign in directly with your pCloud email and password. Choose Europe (EU) if your account is hosted in the EU data center.",
+        hostPresets = listOf(
+            CloudHostPreset("Global / US (webdav.pcloud.com)", "webdav.pcloud.com", 443, useTls = true),
+            CloudHostPreset("Europe / EU (ewebdav.pcloud.com)", "ewebdav.pcloud.com", 443, useTls = true)
+        )
     ),
     KOOFR(
         displayName = "Koofr",
-        subtitle = "Direct WebDAV HTTPS (app.koofr.net/dav/Koofr)",
-        category = CloudProviderCategory.CLOUD_DRIVE,
+        subtitle = "Direct WebDAV HTTPS login (app.koofr.net/dav/Koofr)",
+        shortBadge = "KF",
+        brandColorArgb = 0xFF2E7D32,
+        category = CloudProviderCategory.WEBDAV_CLOUD,
         defaultProtocol = RemoteProtocol.WEBDAV,
         supportsSystemCloudAppLink = false,
         defaultHost = "app.koofr.net",
         defaultPort = 443,
         defaultBasePath = "/dav/Koofr",
-        authHint = "Use your Koofr email and an App Password generated in Koofr Preferences -> Password."
+        authBadge = "Username & Password",
+        usernameLabel = "Koofr Email",
+        secretLabel = "App Password",
+        authHint = "Sign in with your Koofr email and an App Password from Koofr Preferences -> Password."
+    ),
+    YANDEX_DISK(
+        displayName = "Yandex Disk",
+        subtitle = "Direct WebDAV HTTPS login (webdav.yandex.com)",
+        shortBadge = "YD",
+        brandColorArgb = 0xFFFC3F1D,
+        category = CloudProviderCategory.WEBDAV_CLOUD,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "webdav.yandex.com",
+        defaultPort = 443,
+        defaultBasePath = "/",
+        authBadge = "Username & Password",
+        usernameLabel = "Yandex Username / Email",
+        secretLabel = "App Password",
+        authHint = "Sign in with your Yandex username and a Yandex App Password enabled for WebDAV."
+    ),
+    HIDRIVE(
+        displayName = "IONOS HiDrive",
+        subtitle = "Direct WebDAV HTTPS login (webdav.hidrive.strato.com)",
+        shortBadge = "HD",
+        brandColorArgb = 0xFF003D8F,
+        category = CloudProviderCategory.WEBDAV_CLOUD,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "webdav.hidrive.strato.com",
+        defaultPort = 443,
+        defaultBasePath = "/",
+        authBadge = "Username & Password",
+        usernameLabel = "HiDrive Username",
+        secretLabel = "HiDrive Password",
+        authHint = "Sign in with your HiDrive username and password over encrypted HTTPS WebDAV."
     ),
     FOUR_SHARED(
         displayName = "4shared",
-        subtitle = "Direct WebDAV HTTPS (webdav.4shared.com)",
-        category = CloudProviderCategory.CLOUD_DRIVE,
+        subtitle = "Direct WebDAV HTTPS login (webdav.4shared.com)",
+        shortBadge = "4S",
+        brandColorArgb = 0xFF0288D1,
+        category = CloudProviderCategory.WEBDAV_CLOUD,
         defaultProtocol = RemoteProtocol.WEBDAV,
         supportsSystemCloudAppLink = false,
         defaultHost = "webdav.4shared.com",
         defaultPort = 443,
         defaultBasePath = "/",
-        authHint = "Sign in with your 4shared account email and password."
+        authBadge = "Username & Password",
+        usernameLabel = "4shared Email",
+        secretLabel = "4shared Password",
+        authHint = "Sign in directly with your 4shared account email and password."
+    ),
+    NEXTCLOUD(
+        displayName = "Nextcloud",
+        subtitle = "Self-hosted cloud (/remote.php/dav/files/<user>/)",
+        shortBadge = "NC",
+        brandColorArgb = 0xFF0082C9,
+        category = CloudProviderCategory.SELF_HOSTED,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = true,
+        defaultHost = "",
+        defaultPort = 443,
+        defaultBasePath = "/remote.php/dav/files/",
+        requiresCustomHost = true,
+        authBadge = "Username & Password",
+        usernameLabel = "Nextcloud Username",
+        secretLabel = "Password / App Password",
+        authHint = "Enter your Nextcloud server domain or URL, username, and password (or App Password from Security settings)."
+    ),
+    OWNCLOUD(
+        displayName = "ownCloud",
+        subtitle = "Self-hosted cloud (/remote.php/dav/files/<user>/)",
+        shortBadge = "OC",
+        brandColorArgb = 0xFF1D2D44,
+        category = CloudProviderCategory.SELF_HOSTED,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = true,
+        defaultHost = "",
+        defaultPort = 443,
+        defaultBasePath = "/remote.php/dav/files/",
+        requiresCustomHost = true,
+        authBadge = "Username & Password",
+        usernameLabel = "ownCloud Username",
+        secretLabel = "Password / App Token",
+        authHint = "Enter your ownCloud server domain or URL, username, and password or app token."
+    ),
+    SYNOLOGY_NAS(
+        displayName = "Synology NAS",
+        subtitle = "DSM WebDAV Server (HTTPS :5006 / HTTP :5005) or FTP",
+        shortBadge = "SY",
+        brandColorArgb = 0xFF0086E5,
+        category = CloudProviderCategory.SELF_HOSTED,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "",
+        defaultPort = 5006,
+        defaultBasePath = "/",
+        requiresCustomHost = true,
+        authBadge = "Username & Password",
+        usernameLabel = "DSM Username",
+        secretLabel = "DSM Password",
+        authHint = "Connect to Synology DiskStation using WebDAV HTTPS (port 5006), WebDAV HTTP (port 5005), or FTP (port 21).",
+        hostPresets = listOf(
+            CloudHostPreset("WebDAV HTTPS (:5006)", "", 5006, useTls = true, protocol = RemoteProtocol.WEBDAV),
+            CloudHostPreset("WebDAV HTTP (:5005)", "", 5005, useTls = false, protocol = RemoteProtocol.WEBDAV),
+            CloudHostPreset("FTP (:21)", "", 21, useTls = false, protocol = RemoteProtocol.FTP)
+        )
+    ),
+    QNAP_NAS(
+        displayName = "QNAP NAS",
+        subtitle = "QTS WebDAV Server (HTTPS :8081 / :443) or FTP",
+        shortBadge = "QN",
+        brandColorArgb = 0xFF0072BC,
+        category = CloudProviderCategory.SELF_HOSTED,
+        defaultProtocol = RemoteProtocol.WEBDAV,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "",
+        defaultPort = 8081,
+        defaultBasePath = "/",
+        requiresCustomHost = true,
+        authBadge = "Username & Password",
+        usernameLabel = "QTS Username",
+        secretLabel = "QTS Password",
+        authHint = "Connect to QNAP QTS using WebDAV HTTPS (port 8081 or 443) or FTP (port 21).",
+        hostPresets = listOf(
+            CloudHostPreset("WebDAV HTTPS (:8081)", "", 8081, useTls = true, protocol = RemoteProtocol.WEBDAV),
+            CloudHostPreset("WebDAV HTTPS (:443)", "", 443, useTls = true, protocol = RemoteProtocol.WEBDAV),
+            CloudHostPreset("FTP (:21)", "", 21, useTls = false, protocol = RemoteProtocol.FTP)
+        )
     ),
     CUSTOM(
-        displayName = "Custom WebDAV / FTP / NAS",
-        subtitle = "Synology, QNAP, Apache/Nginx WebDAV, or FTP server",
+        displayName = "Custom WebDAV / FTP",
+        subtitle = "Apache, Nginx, Caddy, rclone, or any standard WebDAV / FTP server",
+        shortBadge = "SV",
+        brandColorArgb = 0xFF5C6BC0,
         category = CloudProviderCategory.CUSTOM,
         defaultProtocol = RemoteProtocol.WEBDAV,
         supportsSystemCloudAppLink = true,
@@ -167,11 +315,21 @@ enum class CloudProviderId(
         defaultPort = 443,
         defaultBasePath = "/",
         requiresCustomHost = true,
-        authHint = "Configure any WebDAV (HTTP/HTTPS) or FTP host, port, and login credentials."
+        authBadge = "WebDAV / FTP",
+        usernameLabel = "Username",
+        secretLabel = "Password",
+        authHint = "Configure any HTTPS/HTTP WebDAV or Passive FTP server host, port, and user credentials."
     )
 }
 
 val POPULAR_CLOUD_PROVIDERS: List<CloudProviderId> = CloudProviderId.entries
+
+val ORGANIZED_CLOUD_SECTIONS: List<CloudProviderCategory> = listOf(
+    CloudProviderCategory.CLOUD_DRIVE,
+    CloudProviderCategory.WEBDAV_CLOUD,
+    CloudProviderCategory.SELF_HOSTED,
+    CloudProviderCategory.CUSTOM
+)
 
 /**
  * Saved remote/cloud drive profile. Passwords and access tokens are persisted ONLY inside
@@ -216,9 +374,13 @@ data class RemoteProfile(
             RemoteProtocol.BOX_API -> "Box Content API v2 (${username.ifBlank { "OAuth Token" }})"
             RemoteProtocol.WEBDAV -> {
                 val scheme = if (useTls) "https" else "http"
-                "$scheme://$host:$port${normalizedBasePath()}"
+                val userPrefix = username.takeIf { it.isNotBlank() }?.let { "$it@" } ?: ""
+                "$scheme://$userPrefix$host:$port${normalizedBasePath()}"
             }
-            RemoteProtocol.FTP -> "ftp://$host:$port${normalizedBasePath()}"
+            RemoteProtocol.FTP -> {
+                val userPrefix = username.takeIf { it.isNotBlank() }?.let { "$it@" } ?: ""
+                "ftp://$userPrefix$host:$port${normalizedBasePath()}"
+            }
         }
     }
 }

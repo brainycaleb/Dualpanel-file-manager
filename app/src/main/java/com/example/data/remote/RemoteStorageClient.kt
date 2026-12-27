@@ -53,6 +53,73 @@ object RemoteStorageClient {
     private const val MAX_HEADER_LINE_BYTES = 16 * 1024
     private const val MAX_REDIRECTS = 3
 
+    data class NormalizedEndpoint(
+        val host: String,
+        val port: Int,
+        val basePath: String,
+        val useTls: Boolean
+    )
+
+    fun normalizeServerEndpoint(
+        rawHost: String,
+        currentPort: Int,
+        currentBasePath: String,
+        currentUseTls: Boolean,
+        protocol: RemoteProtocol
+    ): NormalizedEndpoint {
+        val cleaned = sanitizeControlChars(rawHost).trim()
+        if (cleaned.isEmpty()) {
+            return NormalizedEndpoint("", currentPort.coerceIn(1, 65535), currentBasePath, currentUseTls)
+        }
+        val candidateUri = if (cleaned.contains("://")) {
+            runCatching { URI(cleaned) }.getOrNull()
+        } else if (cleaned.contains("/") || cleaned.contains(":")) {
+            val defaultScheme = when {
+                protocol == RemoteProtocol.FTP -> "ftp"
+                currentUseTls -> "https"
+                else -> "http"
+            }
+            runCatching { URI("$defaultScheme://$cleaned") }.getOrNull()
+        } else {
+            null
+        }
+        if (candidateUri != null && !candidateUri.host.isNullOrBlank()) {
+            val scheme = candidateUri.scheme?.lowercase(Locale.ROOT)
+            val resolvedTls = when (scheme) {
+                "https", "ftps", "davs" -> true
+                "http", "ftp", "dav" -> false
+                else -> currentUseTls
+            }
+            val resolvedPort = if (candidateUri.port in 1..65535) {
+                candidateUri.port
+            } else if (cleaned.contains("://")) {
+                when (scheme) {
+                    "https", "davs" -> 443
+                    "http", "dav" -> 80
+                    "ftp" -> 21
+                    else -> currentPort.coerceIn(1, 65535)
+                }
+            } else {
+                currentPort.coerceIn(1, 65535)
+            }
+            val urlPath = candidateUri.rawPath?.trim().orEmpty()
+            val resolvedPath = if (urlPath.isNotEmpty() && urlPath != "/") urlPath else currentBasePath
+            return NormalizedEndpoint(
+                host = candidateUri.host,
+                port = resolvedPort,
+                basePath = resolvedPath,
+                useTls = if (protocol == RemoteProtocol.FTP) false else resolvedTls
+            )
+        }
+        val plainHost = cleaned.trimEnd('/')
+        return NormalizedEndpoint(
+            host = plainHost,
+            port = currentPort.coerceIn(1, 65535),
+            basePath = currentBasePath,
+            useTls = if (protocol == RemoteProtocol.FTP) false else currentUseTls
+        )
+    }
+
     fun sanitizeFileName(raw: String): String {
         val stripped = sanitizeControlChars(raw)
             .replace('\\', '/')
@@ -905,6 +972,7 @@ object RemoteStorageClient {
 
     private fun openRawHttpSocket(host: String, port: Int, useTls: Boolean): Socket {
         val cleanHost = sanitizeControlChars(host).trim()
+        require(cleanHost.isNotEmpty()) { "Server host or URL is required." }
         val raw = Socket()
         raw.connect(InetSocketAddress(cleanHost, port), CONNECT_TIMEOUT_MS)
         raw.soTimeout = READ_TIMEOUT_MS

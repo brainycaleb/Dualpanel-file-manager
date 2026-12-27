@@ -82,4 +82,79 @@ class RemoteWindowAndBookmarksTest {
         assertFalse(pinned2)
         assertTrue(afterUnpin.isEmpty())
     }
+
+    @Test
+    fun normalizeServerEndpointExtractsSchemeHostPortAndPath() {
+        val nextcloudUrl = RemoteStorageClient.normalizeServerEndpoint(
+            rawHost = "https://cloud.example.org:8443/remote.php/dav/files/alex/",
+            currentPort = 443,
+            currentBasePath = "/remote.php/dav/files/",
+            currentUseTls = true,
+            protocol = com.example.data.remote.RemoteProtocol.WEBDAV
+        )
+        assertEquals("cloud.example.org", nextcloudUrl.host)
+        assertEquals(8443, nextcloudUrl.port)
+        assertEquals("/remote.php/dav/files/alex/", nextcloudUrl.basePath)
+        assertTrue(nextcloudUrl.useTls)
+
+        val nasHttp = RemoteStorageClient.normalizeServerEndpoint(
+            rawHost = "http://192.168.1.50:5005/webdav",
+            currentPort = 5006,
+            currentBasePath = "/",
+            currentUseTls = true,
+            protocol = com.example.data.remote.RemoteProtocol.WEBDAV
+        )
+        assertEquals("192.168.1.50", nasHttp.host)
+        assertEquals(5005, nasHttp.port)
+        assertEquals("/webdav", nasHttp.basePath)
+        assertFalse(nasHttp.useTls)
+
+        val plainPcloud = RemoteStorageClient.normalizeServerEndpoint(
+            rawHost = "webdav.pcloud.com",
+            currentPort = 443,
+            currentBasePath = "/",
+            currentUseTls = true,
+            protocol = com.example.data.remote.RemoteProtocol.WEBDAV
+        )
+        assertEquals("webdav.pcloud.com", plainPcloud.host)
+        assertEquals(443, plainPcloud.port)
+        assertEquals("/", plainPcloud.basePath)
+        assertTrue(plainPcloud.useTls)
+    }
+
+    @Test
+    fun organizedCloudProvidersCoverAllSectionsAndPresets() {
+        val categorized = com.example.data.remote.ORGANIZED_CLOUD_SECTIONS.flatMap { sec ->
+            com.example.data.remote.POPULAR_CLOUD_PROVIDERS.filter { it.category == sec }
+        }
+        assertEquals(com.example.data.remote.CloudProviderId.entries.size, categorized.size)
+        assertEquals(2, com.example.data.remote.CloudProviderId.PCLOUD.hostPresets.size)
+        assertTrue(com.example.data.remote.CloudProviderId.PCLOUD.hostPresets.any { it.host == "ewebdav.pcloud.com" })
+
+        val cloudDrives = listOf(
+            com.example.data.remote.CloudProviderId.GOOGLE_DRIVE,
+            com.example.data.remote.CloudProviderId.ONEDRIVE,
+            com.example.data.remote.CloudProviderId.DROPBOX,
+            com.example.data.remote.CloudProviderId.BOX,
+            com.example.data.remote.CloudProviderId.MEGA,
+            com.example.data.remote.CloudProviderId.PCLOUD,
+            com.example.data.remote.CloudProviderId.KOOFR,
+            com.example.data.remote.CloudProviderId.YANDEX_DISK,
+            com.example.data.remote.CloudProviderId.HIDRIVE,
+            com.example.data.remote.CloudProviderId.FOUR_SHARED
+        )
+        cloudDrives.forEach { provider ->
+            assertEquals(com.example.data.remote.RemoteProtocol.WEBDAV, provider.defaultProtocol)
+            assertFalse(provider.supportsSystemCloudAppLink)
+        }
+
+        val selfHosted = listOf(
+            com.example.data.remote.CloudProviderId.NEXTCLOUD,
+            com.example.data.remote.CloudProviderId.OWNCLOUD
+        )
+        selfHosted.forEach { provider ->
+            assertEquals(com.example.data.remote.RemoteProtocol.WEBDAV, provider.defaultProtocol)
+            assertTrue(provider.supportsSystemCloudAppLink)
+        }
+    }
 }
