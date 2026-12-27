@@ -2,8 +2,6 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -287,60 +285,8 @@ fun RemoteConnectionsSheet(
         }
     }
 
-    // Multi-file upload picker from device storage
-    val uploadDocumentsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        val p = activeProfile ?: return@rememberLauncherForActivityResult
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        isBusy = true
-        onUploadUris(
-            p,
-            activePassword,
-            currentPath,
-            uris,
-            { progress -> transferProgress = progress }
-        ) { count, err ->
-            isBusy = false
-            transferProgress = null
-            if (count > 0) {
-                onNotify("Uploaded $count file(s) to ${p.label}", false)
-                loadDirectory(p, activePassword, currentPath)
-            }
-            if (err != null) onNotify(err, true)
-        }
-    }
-
-    // Save As... SAF destination picker
-    val saveAsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
-    ) { destUri ->
-        val entry = saveAsTargetEntry
-        saveAsTargetEntry = null
-        val p = activeProfile
-        if (destUri == null || entry == null || p == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isBusy = true
-            RemoteStorageClient.downloadEntryToUri(
-                context = context,
-                profile = p,
-                password = activePassword,
-                entry = entry,
-                destUri = destUri
-            ) { done, total ->
-                transferProgress = RemoteTransferProgress("Saving", entry.name, done, total)
-            }.fold(
-                onSuccess = {
-                    onNotify("Saved ${entry.name}", false)
-                },
-                onFailure = { err ->
-                    onNotify(err.message ?: "Save As failed", true)
-                }
-            )
-            transferProgress = null
-            isBusy = false
-        }
-    }
+    var showUploadBrowser by remember { mutableStateOf(false) }
+    var showSaveAsBrowser by remember { mutableStateOf(false) }
 
     fun startDownloadToPane(entry: RemoteEntry, overwrite: Boolean) {
         val p = activeProfile ?: return
@@ -555,7 +501,7 @@ fun RemoteConnectionsSheet(
                             }
                             FilterChip(
                                 selected = false,
-                                onClick = { uploadDocumentsLauncher.launch(arrayOf("*/*")) },
+                                onClick = { showUploadBrowser = true },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
@@ -928,7 +874,7 @@ fun RemoteConnectionsSheet(
                                 )
                                 Text("This cloud folder is empty", style = MaterialTheme.typography.titleSmall)
                                 OutlinedButton(
-                                    onClick = { uploadDocumentsLauncher.launch(arrayOf("*/*")) },
+                                    onClick = { showUploadBrowser = true },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1028,7 +974,7 @@ fun RemoteConnectionsSheet(
                                     onSaveAs = {
                                         rowMenuOpen = false
                                         saveAsTargetEntry = entry
-                                        saveAsLauncher.launch(RemoteStorageClient.sanitizeFileName(entry.name))
+                                        showSaveAsBrowser = true
                                     },
                                     onDownloadAndOpen = {
                                         rowMenuOpen = false
@@ -1234,6 +1180,101 @@ fun RemoteConnectionsSheet(
             },
             dismissButton = {
                 TextButton(onClick = { deleteConfirmEntry = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showUploadBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_MULTIPLE_FILES,
+            title = "Upload Files to Cloud",
+            subtitle = "Choose files directly from PaneVault storage",
+            onFilesSelected = { nodes ->
+                showUploadBrowser = false
+                val p = activeProfile ?: return@PaneVaultFileBrowserDialog
+                if (nodes.isEmpty()) return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    val uris = nodes.mapNotNull { resolvePaneVaultNodeToUri(context, it) }
+                    if (uris.isEmpty()) {
+                        onNotify("Could not read selected file(s)", true)
+                        return@launch
+                    }
+                    isBusy = true
+                    onUploadUris(
+                        p,
+                        activePassword,
+                        currentPath,
+                        uris,
+                        { progress -> transferProgress = progress }
+                    ) { count, err ->
+                        isBusy = false
+                        transferProgress = null
+                        if (count > 0) {
+                            onNotify("Uploaded $count file(s) to ${p.label}", false)
+                            loadDirectory(p, activePassword, currentPath)
+                        }
+                        if (err != null) onNotify(err, true)
+                    }
+                }
+            },
+            onDismiss = { showUploadBrowser = false }
+        )
+    }
+
+    if (showSaveAsBrowser) {
+        val targetEntry = saveAsTargetEntry
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.SAVE_AS,
+            title = "Save Cloud File As",
+            subtitle = "Choose destination inside PaneVault",
+            defaultSaveFileName = targetEntry?.let { RemoteStorageClient.sanitizeFileName(it.name) } ?: "download.bin",
+            onSaveTargetSelected = { dirPath, dirUri, dirBackend, fileName ->
+                showSaveAsBrowser = false
+                val entry = saveAsTargetEntry
+                saveAsTargetEntry = null
+                val p = activeProfile
+                if (entry == null || p == null) return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    isBusy = true
+                    val tmpFile = java.io.File(context.cacheDir, "pv_remote_${System.currentTimeMillis()}_${RemoteStorageClient.sanitizeFileName(fileName)}")
+                    try {
+                        RemoteStorageClient.downloadEntryToFile(
+                            profile = p,
+                            password = activePassword,
+                            entry = entry,
+                            destFile = tmpFile,
+                            context = context
+                        ) { done, total ->
+                            transferProgress = RemoteTransferProgress("Saving", entry.name, done, total)
+                        }.fold(
+                            onSuccess = { dl ->
+                                writeBytesToPaneVaultTarget(
+                                    context = context,
+                                    dirPath = dirPath,
+                                    dirUri = dirUri,
+                                    dirBackend = dirBackend,
+                                    fileName = fileName,
+                                    bytes = dl.readBytes(),
+                                    mimeType = "*/*"
+                                ).fold(
+                                    onSuccess = { onNotify("Saved $fileName", false) },
+                                    onFailure = { err -> onNotify(err.message ?: "Save failed", true) }
+                                )
+                            },
+                            onFailure = { err ->
+                                onNotify(err.message ?: "Download failed", true)
+                            }
+                        )
+                    } finally {
+                        tmpFile.delete()
+                    }
+                    transferProgress = null
+                    isBusy = false
+                }
+            },
+            onDismiss = {
+                showSaveAsBrowser = false
+                saveAsTargetEntry = null
             }
         )
     }
@@ -1586,27 +1627,7 @@ private fun CloudProviderLoginPage(
         }
     }
 
-    val treeLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            safTreeUri = uri.toString()
-            val safProfile = RemoteProfile(
-                id = existingProfile?.id ?: java.util.UUID.randomUUID().toString(),
-                label = label.trim().ifBlank { preset.displayName },
-                protocol = RemoteProtocol.CLOUD_SAF,
-                host = preset.defaultHost,
-                port = 443,
-                basePath = "/",
-                username = username.trim(),
-                useTls = true,
-                providerId = preset,
-                safTreeUri = uri.toString(),
-                rememberLogin = true
-            )
-            performOnlineLogin(profileOverride = safProfile, secretOverride = "")
-        }
-    }
+    var showCloudFolderBrowser by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -1902,7 +1923,7 @@ private fun CloudProviderLoginPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
-                                onClick = { treeLauncher.launch(null) },
+                                onClick = { showCloudFolderBrowser = true },
                                 enabled = !isAuthenticating,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2189,7 +2210,7 @@ private fun CloudProviderLoginPage(
                                     if (safTreeUri.isNotBlank()) {
                                         performOnlineLogin()
                                     } else {
-                                        treeLauncher.launch(null)
+                                        showCloudFolderBrowser = true
                                     }
                                 },
                                 enabled = !isAuthenticating,
@@ -2248,6 +2269,34 @@ private fun CloudProviderLoginPage(
                 }
             }
         }
+    }
+
+    if (showCloudFolderBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.PICK_FOLDER,
+            title = "Select ${preset.displayName} Folder",
+            subtitle = "Choose a synced folder in PaneVault storage",
+            onFolderSelected = { dirPath, dirUri, _ ->
+                showCloudFolderBrowser = false
+                val targetUri = dirUri ?: android.net.Uri.fromFile(java.io.File(dirPath))
+                safTreeUri = targetUri.toString()
+                val safProfile = RemoteProfile(
+                    id = existingProfile?.id ?: java.util.UUID.randomUUID().toString(),
+                    label = label.trim().ifBlank { preset.displayName },
+                    protocol = RemoteProtocol.CLOUD_SAF,
+                    host = preset.defaultHost,
+                    port = 443,
+                    basePath = if (dirUri == null) dirPath else "/",
+                    username = username.trim(),
+                    useTls = true,
+                    providerId = preset,
+                    safTreeUri = targetUri.toString(),
+                    rememberLogin = true
+                )
+                performOnlineLogin(profileOverride = safProfile, secretOverride = "")
+            },
+            onDismiss = { showCloudFolderBrowser = false }
+        )
     }
 }
 

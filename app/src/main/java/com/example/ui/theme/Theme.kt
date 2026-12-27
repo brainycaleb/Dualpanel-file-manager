@@ -59,7 +59,8 @@ data class PaneVaultExtendedColors(
     val musicPlayerAccent: Color,
     val videoControlsAccent: Color,
     val badgeAccent: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val isAmoled: Boolean = false
 )
 
 @Immutable
@@ -114,7 +115,6 @@ val LocalPaneVaultStyle = staticCompositionLocalOf { PaneVaultVisualStyle() }
 fun resolveWallpaperModel(imageRef: String): Any? {
     return when (imageRef) {
         "" -> null
-        CustomThemeSpec.BG_BUILTIN_IOS27 -> R.drawable.img_ios27_glass_bg_1798108818346
         CustomThemeSpec.BG_BUILTIN_STUDIO -> R.drawable.sample_studio_landscape_1798106314624
         else -> File(imageRef).takeIf { it.exists() && it.isFile }
     }
@@ -193,6 +193,38 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = OutlineSubtleDark
 )
 
+private val AmoledColorScheme = darkColorScheme(
+    primary = CobaltPrimaryDark,
+    onPrimary = OnCobaltDark,
+    primaryContainer = Color(0xFF0D1A2E),
+    onPrimaryContainer = OnCobaltContainerDark,
+    secondary = EmeraldSecondaryDark,
+    onSecondary = OnEmeraldDark,
+    secondaryContainer = Color(0xFF061E19),
+    onSecondaryContainer = OnEmeraldContainerDark,
+    tertiary = AmberTertiaryDark,
+    onTertiary = OnAmberDark,
+    tertiaryContainer = Color(0xFF211504),
+    onTertiaryContainer = OnAmberContainerDark,
+    error = CrimsonErrorDark,
+    onError = OnCrimsonDark,
+    errorContainer = Color(0xFF24090D),
+    onErrorContainer = OnCrimsonContainerDark,
+    background = CanvasAmoled,
+    onBackground = InkAmoled,
+    surface = SurfaceAmoled,
+    onSurface = InkAmoled,
+    surfaceVariant = SurfaceVariantAmoled,
+    onSurfaceVariant = InkMutedAmoled,
+    surfaceContainerLowest = CanvasAmoled,
+    surfaceContainerLow = SurfaceAmoled,
+    surfaceContainer = SurfaceVariantAmoled,
+    surfaceContainerHigh = SurfaceContainerHighAmoled,
+    surfaceContainerHighest = Color(0xFF1A1A20),
+    outline = OutlineAmoled,
+    outlineVariant = OutlineSubtleAmoled
+)
+
 private val LightColorScheme = lightColorScheme(
     primary = CobaltPrimaryLight,
     onPrimary = Color.White,
@@ -267,6 +299,7 @@ private fun buildTypographyWithFonts(
 @Composable
 fun PaneVaultTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    amoledBlack: Boolean = false,
     customTheme: CustomThemeSpec? = null,
     uiFontFamily: FontFamily? = null,
     monoFontFamily: FontFamily? = null,
@@ -274,9 +307,18 @@ fun PaneVaultTheme(
     fileListFontScale: Float = 1f,
     content: @Composable () -> Unit
 ) {
-    val effectiveDark = customTheme?.isDark ?: darkTheme
+    val effectiveDark = customTheme?.isDark ?: (darkTheme || amoledBlack)
+    val effectiveAmoled = if (customTheme != null) {
+        customTheme.isDark && customTheme.background.equals("#000000", ignoreCase = true)
+    } else {
+        amoledBlack
+    }
     val colorScheme = if (customTheme != null) {
-        val baseFallback = if (effectiveDark) DarkColorScheme else LightColorScheme
+        val baseFallback = when {
+            effectiveAmoled -> AmoledColorScheme
+            effectiveDark -> DarkColorScheme
+            else -> LightColorScheme
+        }
         val primary = CustomThemeSpec.parseColorOrFallback(customTheme.primary, baseFallback.primary)
         val secondary = CustomThemeSpec.parseColorOrFallback(customTheme.secondary, baseFallback.secondary)
         val tertiary = CustomThemeSpec.parseColorOrFallback(customTheme.tertiary, baseFallback.tertiary)
@@ -317,9 +359,11 @@ fun PaneVaultTheme(
                 onSurface = onSurface,
                 surfaceVariant = surfaceVariant,
                 onSurfaceVariant = onSurfaceVariant,
+                surfaceContainerLowest = if (effectiveAmoled) Color.Black else background,
                 surfaceContainerLow = surface,
                 surfaceContainer = surfaceVariant,
-                surfaceContainerHigh = lerp(surfaceVariant, onSurface, 0.08f),
+                surfaceContainerHigh = lerp(surfaceVariant, onSurface, if (effectiveAmoled) 0.05f else 0.08f),
+                surfaceContainerHighest = lerp(surfaceVariant, onSurface, if (effectiveAmoled) 0.10f else 0.14f),
                 outline = outline,
                 outlineVariant = lerp(surface, outline, 0.50f)
             )
@@ -354,6 +398,8 @@ fun PaneVaultTheme(
                 outlineVariant = lerp(surface, outline, 0.45f)
             )
         }
+    } else if (effectiveAmoled) {
+        AmoledColorScheme
     } else if (darkTheme) {
         DarkColorScheme
     } else {
@@ -395,7 +441,37 @@ fun PaneVaultTheme(
             musicPlayerAccent = CustomThemeSpec.parseColorOrFallback(customTheme.musicPlayerAccent, CustomThemeSpec.parseColorOrFallback(customTheme.audioColor, colorScheme.primary)),
             videoControlsAccent = CustomThemeSpec.parseColorOrFallback(customTheme.videoControlsAccent, CustomThemeSpec.parseColorOrFallback(customTheme.videoColor, colorScheme.primary)),
             badgeAccent = CustomThemeSpec.parseColorOrFallback(customTheme.badgeAccent, colorScheme.primary),
-            isDark = effectiveDark
+            isDark = effectiveDark,
+            isAmoled = effectiveAmoled
+        )
+    } else if (effectiveAmoled) {
+        PaneVaultExtendedColors(
+            activePaneBorder = CobaltPrimaryDark,
+            activePaneHeader = Color(0xFF0D1A2E),
+            inactivePaneHeader = SurfaceVariantAmoled,
+            rootAccent = CrimsonErrorDark,
+            rootContainer = Color(0xFF24090D),
+            onRootContainer = OnCrimsonContainerDark,
+            folderColor = CategoryFolderDark,
+            imageColor = CategoryImageDark,
+            videoColor = CategoryVideoDark,
+            audioColor = CategoryAudioDark,
+            archiveColor = CategoryArchiveDark,
+            codeColor = CategoryCodeDark,
+            pdfColor = CategoryPdfDark,
+            systemColor = CategorySystemDark,
+            treeLineColor = OutlineAmoled,
+            workingFolderHighlight = CobaltPrimaryDark,
+            contextMenuBg = SurfaceVariantAmoled,
+            progressAccent = CobaltPrimaryDark,
+            hexEditorBg = CanvasAmoled,
+            hexEditorAccent = CategoryImageDark,
+            diskMapTint = CobaltPrimaryDark,
+            musicPlayerAccent = CategoryAudioDark,
+            videoControlsAccent = CategoryVideoDark,
+            badgeAccent = CobaltPrimaryDark,
+            isDark = true,
+            isAmoled = true
         )
     } else if (darkTheme) {
         PaneVaultExtendedColors(
@@ -423,7 +499,8 @@ fun PaneVaultTheme(
             musicPlayerAccent = CategoryAudioDark,
             videoControlsAccent = CategoryVideoDark,
             badgeAccent = CobaltPrimaryDark,
-            isDark = true
+            isDark = true,
+            isAmoled = false
         )
     } else {
         PaneVaultExtendedColors(

@@ -2,8 +2,6 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,23 +90,7 @@ fun IdeModeChooserSheet(
     var pickForHex by remember { mutableStateOf(false) }
     var showPaneFilePicker by remember { mutableStateOf(false) }
     var showNewLanguagePicker by remember { mutableStateOf(false) }
-
-    val textDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onDismiss()
-            onOpenUriInTextIde(uri)
-        }
-    }
-    val hexDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onDismiss()
-            onOpenUriInHexEditor(uri)
-        }
-    }
+    var showStorageBrowserForHex by remember { mutableStateOf<Boolean?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -233,7 +215,7 @@ fun IdeModeChooserSheet(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { textDocLauncher.launch(arrayOf("*/*")) },
+                            onClick = { showStorageBrowserForHex = false },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -342,7 +324,7 @@ fun IdeModeChooserSheet(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { hexDocLauncher.launch(arrayOf("*/*")) },
+                            onClick = { showStorageBrowserForHex = true },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -528,6 +510,21 @@ fun IdeModeChooserSheet(
             confirmButton = {
                 TextButton(onClick = { showNewLanguagePicker = false }) { Text("Close") }
             }
+        )
+    }
+
+    showStorageBrowserForHex?.let { openInHex ->
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = if (openInHex) "Open File in Hex Editor" else "Open File in Text IDE",
+            subtitle = "PaneVault built-in storage browser",
+            onFilesSelected = { nodes ->
+                showStorageBrowserForHex = null
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                onDismiss()
+                if (openInHex) onOpenInHexEditor(picked) else onOpenInTextIde(picked)
+            },
+            onDismiss = { showStorageBrowserForHex = null }
         )
     }
 }

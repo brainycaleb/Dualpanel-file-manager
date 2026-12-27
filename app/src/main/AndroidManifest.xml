@@ -111,16 +111,27 @@
             android:taskAffinity="${applicationId}.valhalla"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/samsung_usb_device_filter" />
         </activity>
+
+        <!-- Launcher shortcut for Valhalla Hall: shown ONLY when Workstation Mode is enabled in PaneVault -->
+        <activity-alias
+            android:name=".valhalla.ValhallaHallLauncherAlias"
+            android:targetActivity=".valhalla.ValhallaHallActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Valhalla Hall"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".data.media.PaneVaultAudioService"

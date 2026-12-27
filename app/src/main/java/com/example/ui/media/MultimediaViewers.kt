@@ -175,7 +175,7 @@ fun ImageGalleryViewer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF06090F))
+            .background(if (LocalPaneVaultColors.current.isAmoled) Color.Black else MaterialTheme.colorScheme.background)
     ) {
         // Smooth animated double-tap zoom + pinch/pan + long-press options
         Box(
@@ -459,11 +459,12 @@ fun VideoPlayerViewer(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF05070B))
+            .background(if (LocalPaneVaultColors.current.isAmoled) Color.Black else MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         // Header
+        val videoInk = MaterialTheme.colorScheme.onBackground
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -471,24 +472,24 @@ fun VideoPlayerViewer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose, modifier = Modifier.testTag("viewer_close_btn")) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White)
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = videoInk)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = videoInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${FileClassifier.formatBytes(node.sizeBytes)} • Media3 ExoPlayer",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.7f)
+                    color = videoInk.copy(alpha = 0.7f)
                 )
             }
             IconButton(onClick = { onShare(node) }) {
-                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
+                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = videoInk)
             }
         }
 
@@ -524,7 +525,7 @@ fun VideoPlayerViewer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0E141F))
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             val safeDuration = durationMs.coerceAtLeast(1L)
@@ -678,26 +679,36 @@ fun AudioPlayerViewer(
     val barB by pulseTransition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(560, easing = LinearEasing), RepeatMode.Reverse), label = "b")
     val barC by pulseTransition.animateFloat(0.4f, 0.95f, infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse), label = "c")
 
+    val isAmoled = LocalPaneVaultColors.current.isAmoled
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0A1120), Color(0xFF0F172A), Color(0xFF070A10))
-                )
+                if (isAmoled) {
+                    Brush.verticalGradient(listOf(Color.Black, Color(0xFF050508), Color.Black))
+                } else {
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.surface,
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                }
             )
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val audioInk = MaterialTheme.colorScheme.onBackground
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onClose, modifier = Modifier.testTag("viewer_close_btn")) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White)
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = audioInk)
             }
             Text(
                 text = "AUDIO DECK • ${trackIndex + 1}/${items.size}",
@@ -705,7 +716,7 @@ fun AudioPlayerViewer(
                 color = audioAccent
             )
             IconButton(onClick = { onShare(current) }) {
-                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
+                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = audioInk)
             }
         }
 
@@ -717,7 +728,7 @@ fun AudioPlayerViewer(
                 .aspectRatio(1f),
             shape = RoundedCornerShape((LocalPaneVaultStyle.current.cornerRadius * 1.6f).coerceIn(14.dp, 28.dp)),
             shadowElevation = 18.dp,
-            color = Color(0xFF111827)
+            color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             Image(
                 painter = painterResource(R.drawable.audio_cover_default_1798106329335),
@@ -753,7 +764,7 @@ fun AudioPlayerViewer(
         Text(
             text = current.name.substringBeforeLast('.'),
             style = MaterialTheme.typography.headlineSmall,
-            color = Color.White,
+            color = audioInk,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -761,7 +772,7 @@ fun AudioPlayerViewer(
         Text(
             text = "${current.extension.uppercase()} • ${FileClassifier.formatBytes(current.sizeBytes)}",
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.65f)
+            color = audioInk.copy(alpha = 0.65f)
         )
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -779,8 +790,8 @@ fun AudioPlayerViewer(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(FileClassifier.formatDuration(positionMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-            Text(FileClassifier.formatDuration(durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+            Text(FileClassifier.formatDuration(positionMs), style = MaterialTheme.typography.labelSmall, color = audioInk.copy(alpha = 0.75f))
+            Text(FileClassifier.formatDuration(durationMs), style = MaterialTheme.typography.labelSmall, color = audioInk.copy(alpha = 0.75f))
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -797,14 +808,14 @@ fun AudioPlayerViewer(
                 Icon(
                     if (loopEnabled) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = stringResource(R.string.cd_loop),
-                    tint = if (loopEnabled) audioAccent else Color.White.copy(alpha = 0.7f)
+                    tint = if (loopEnabled) audioAccent else audioInk.copy(alpha = 0.7f)
                 )
             }
             IconButton(
                 onClick = { if (items.size > 1) trackIndex = (trackIndex - 1 + items.size) % items.size },
                 enabled = items.size > 1
             ) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.cd_previous), tint = Color.White, modifier = Modifier.size(32.dp))
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.cd_previous), tint = audioInk, modifier = Modifier.size(32.dp))
             }
             Surface(shape = CircleShape, color = audioAccent) {
                 IconButton(
@@ -826,7 +837,7 @@ fun AudioPlayerViewer(
                 onClick = { if (items.size > 1) trackIndex = (trackIndex + 1) % items.size },
                 enabled = items.size > 1
             ) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.cd_next), tint = Color.White, modifier = Modifier.size(32.dp))
+                Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.cd_next), tint = audioInk, modifier = Modifier.size(32.dp))
             }
             FilterChip(
                 selected = speed != 1f,

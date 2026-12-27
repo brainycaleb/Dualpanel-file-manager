@@ -200,7 +200,7 @@ class FileSystemRepository(
 
             ## Built-in Multimedia
             - Zoomable Image Viewer (pinch, pan, rotate, gallery prev/next)
-            - Media3 ExoPlayer Video & Audio Playback
+            - Media3 ExoPlayer 1.5 + Free-Licensed FFmpeg 6.1 (LGPL) Video & Audio Engine
             - Code / Markdown Viewer & Live Editor
             - Native PDF Renderer & ZIP Archive Inspector
             """.trimIndent()
@@ -212,7 +212,7 @@ class FileSystemRepository(
               "app": "PaneVault",
               "engine": "DualPane-POSIX-SAF",
               "multimedia": {
-                "videoEngine": "Media3 ExoPlayer 1.5",
+                "videoEngine": "Media3 ExoPlayer 1.5 + FFmpeg 6.1 (LGPL-3.0)",
                 "imageLoader": "Coil 2.7",
                 "pdfEngine": "Android PdfRenderer",
                 "archiveEngine": "java.util.zip"
@@ -660,9 +660,38 @@ class FileSystemRepository(
     private fun listLocalDirectory(path: String): Result<List<FileNode>> {
         val dir = File(path)
         if (!dir.exists()) return Result.failure(IllegalStateException("Directory does not exist: $path"))
-        if (!dir.canRead()) return Result.failure(IllegalStateException("Access denied (enable Root Mode or mount via SAF)"))
         val files = dir.listFiles()
-            ?: return Result.failure(IllegalStateException("Cannot list directory contents (restricted path)"))
+        if (files == null || (!dir.canRead() && files.isEmpty())) {
+            val docFile = runCatching { DocumentFile.fromFile(dir) }.getOrNull()
+            if (docFile != null && docFile.canRead()) {
+                val docChildren = docFile.listFiles()
+                if (docChildren.isNotEmpty()) {
+                    return Result.success(docChildren.map { child ->
+                        val name = child.name ?: "Unnamed"
+                        val isDir = child.isDirectory
+                        val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        FileNode(
+                            id = "doc:${child.uri}",
+                            name = name,
+                            path = child.uri.toString(),
+                            uri = child.uri,
+                            isDirectory = isDir,
+                            sizeBytes = if (isDir) 0L else child.length(),
+                            lastModifiedMillis = child.lastModified(),
+                            mimeType = if (isDir) "inode/directory" else FileClassifier.mimeTypeForExtension(ext),
+                            extension = ext,
+                            category = if (isDir) FileCategory.FOLDER else FileClassifier.classifyExtension(ext),
+                            permissions = if (child.canWrite()) "rwx" else "r-x",
+                            isHidden = name.startsWith("."),
+                            isReadable = child.canRead(),
+                            isWritable = child.canWrite(),
+                            backend = BackendType.SAF
+                        )
+                    })
+                }
+            }
+            return Result.failure(IllegalStateException("Cannot read external storage or OTG path. Please mount this folder via SAF folder picker (+) for full access."))
+        }
         return Result.success(files.map { fileNodeFromLocal(it) })
     }
 

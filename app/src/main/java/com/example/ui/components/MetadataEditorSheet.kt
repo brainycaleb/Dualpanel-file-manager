@@ -1,9 +1,6 @@
 package com.example.ui.components
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -53,11 +50,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,11 +147,9 @@ fun MetadataEditorSheet(
     var copyright by remember(initial) { mutableStateOf(initial.copyright) }
     var dateTaken by remember(initial) { mutableStateOf(initial.dateTaken) }
 
-    val artworkPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) onReplaceArtwork?.invoke(uri)
-    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showArtworkBrowser by remember { mutableStateOf(false) }
 
     val isImage = node.category == FileCategory.IMAGE
     val isAudio = node.category == FileCategory.AUDIO
@@ -658,11 +656,7 @@ fun MetadataEditorSheet(
                         if (onReplaceArtwork != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
-                                onClick = {
-                                    artworkPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = { showArtworkBrowser = true },
                                 modifier = Modifier.fillMaxWidth().testTag("metadata_replace_artwork_btn")
                             ) {
                                 Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -740,6 +734,26 @@ fun MetadataEditorSheet(
                 Text(if (showLyricsTab) "Save Lyrics & Tags" else "Save Metadata")
             }
         }
+    }
+
+    if (showArtworkBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Select Cover Artwork",
+            subtitle = "Choose an image from PaneVault storage",
+            extensionFilter = listOf("jpg", "jpeg", "png", "webp"),
+            filterLabel = "Images",
+            onFilesSelected = { nodes ->
+                showArtworkBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    resolvePaneVaultNodeToUri(context, picked)?.let { uri ->
+                        onReplaceArtwork?.invoke(uri)
+                    }
+                }
+            },
+            onDismiss = { showArtworkBrowser = false }
+        )
     }
 }
 

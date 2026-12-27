@@ -11,8 +11,9 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.example.ui.components.PaneVaultBrowserMode
+import com.example.ui.components.PaneVaultFileBrowserDialog
+import com.example.ui.components.stagePaneVaultNodeToFile
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -170,11 +171,14 @@ import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.components.LocalFoldPosture
 import com.example.ui.theme.LocalPaneVaultStyle
 import com.example.ui.theme.contrastingInk
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -183,11 +187,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.PlaybackException
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.FFmpegSession
+import com.example.data.media.FfmpegVideoEngine
+import com.example.data.media.FfmpegVideoEngine.FfmpegProbeInfo
+import com.example.data.media.FfmpegVideoEngine.FfmpegRenderPreset
+import com.example.data.media.FfmpegVideoEngine.VideoRenderTuning
 import com.example.data.media.OnlineSubtitleClient
 import com.example.data.media.SubtitleSearchResult
 import com.example.data.media.SubtitleSource
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -212,9 +226,10 @@ private enum class OrientationPref(val label: String, val androidMode: Int) {
 private enum class ActiveDragAxis { NONE, HORIZONTAL, BRIGHTNESS, VOLUME }
 
 private enum class DecoderMode(val label: String, val subtitle: String) {
-    AUTO_FALLBACK("Auto Fallback", "Prefer hardware, fall back to software on error"),
+    AUTO_FALLBACK("Auto Fallback", "Prefer hardware, fall back to software/FFmpeg on error"),
     HARDWARE_ONLY("Hardware", "Force hardware MediaCodec decoders"),
-    SOFTWARE_ONLY("Software", "Force software decoders (c2.android / OMX.google)")
+    SOFTWARE_ONLY("Software", "Force software decoders (c2.android / OMX.google)"),
+    FFMPEG_ENGINE("FFmpeg Render", "Free LGPL-3.0 FFmpeg decode, filter & remux engine")
 }
 
 private data class VideoStreamSnapshot(
@@ -262,7 +277,7 @@ private fun describeHdrAndColor(colorInfo: ColorInfo?): Triple<String, String, S
 
 @OptIn(UnstableApi::class)
 private fun buildDecoderAwareSelector(mode: DecoderMode): MediaCodecSelector = when (mode) {
-    DecoderMode.AUTO_FALLBACK -> MediaCodecSelector.DEFAULT
+    DecoderMode.AUTO_FALLBACK, DecoderMode.FFMPEG_ENGINE -> MediaCodecSelector.DEFAULT
     DecoderMode.HARDWARE_ONLY -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
         val hw = all.filter { !it.softwareOnly }
@@ -391,9 +406,16 @@ fun EnhancedVideoPlayerViewer(
     val onVideoAccent = contrastingInk(videoAccent)
     val badgeAccent = ext.badgeAccent
     val progressAccent = ext.progressAccent
-    val hudPanelBg = lerp(Color(0xFF0A0F18), MaterialTheme.colorScheme.surface, if (ext.isDark) 0.42f else 0.12f)
-    val hudDrawerBg = lerp(Color(0xFF111827), MaterialTheme.colorScheme.surfaceContainerHigh, if (ext.isDark) 0.45f else 0.14f)
-        .copy(alpha = if (style.isGlassEnabled) style.chromeAlpha.coerceIn(0.68f, 0.94f) else 0.94f)
+    val hudPanelBg = if (ext.isAmoled) {
+        Color.Black
+    } else {
+        lerp(Color(0xFF0A0F18), MaterialTheme.colorScheme.surface, if (ext.isDark) 0.42f else 0.12f)
+    }
+    val hudDrawerBg = (if (ext.isAmoled) {
+        Color(0xFF0A0A0D)
+    } else {
+        lerp(Color(0xFF111827), MaterialTheme.colorScheme.surfaceContainerHigh, if (ext.isDark) 0.45f else 0.14f)
+    }).copy(alpha = if (style.isGlassEnabled) style.chromeAlpha.coerceIn(0.68f, 0.94f) else 0.94f)
     val mono = style.monoFontFamily
 
     val initialList = remember(node, playlist) {
@@ -456,8 +478,9 @@ fun EnhancedVideoPlayerViewer(
     var audioTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
     var textTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
 
-    // Advanced Video Engine State (Decoder mode, stream telemetry, audio sync delay)
+    // Advanced Video Engine State (Decoder mode, FFmpeg LGPL engine, stream telemetry, audio sync delay)
     val coroutineScope = rememberCoroutineScope()
+    val ffmpegRuntime = remember { FfmpegVideoEngine.getRuntimeInfo() }
     var decoderMode by remember { mutableStateOf(DecoderMode.AUTO_FALLBACK) }
     var pendingRestorePosMs by remember { mutableLongStateOf(0L) }
     var pendingRestorePlay by remember { mutableStateOf(true) }
@@ -465,6 +488,19 @@ fun EnhancedVideoPlayerViewer(
     var audioDelayMs by remember { mutableLongStateOf(0L) }
     var streamInfo by remember(current.id) { mutableStateOf(VideoStreamSnapshot()) }
     var detectedFps by remember(current.id) { mutableFloatStateOf(24f) }
+    var originalMediaUri by remember(current.id) { mutableStateOf<Uri?>(null) }
+    var ffprobeInfo by remember(current.id) { mutableStateOf<FfmpegProbeInfo?>(null) }
+    var renderTuning by remember(current.id) { mutableStateOf(VideoRenderTuning()) }
+    var appliedGpuTuning by remember(current.id) { mutableStateOf(VideoRenderTuning()) }
+    var showRenderStudioSheet by remember { mutableStateOf(false) }
+    var isFfmpegRendering by remember { mutableStateOf(false) }
+    var ffmpegRenderProgress by remember { mutableFloatStateOf(0f) }
+    var ffmpegRenderStatus by remember { mutableStateOf<String?>(null) }
+    var ffmpegRenderActiveLabel by remember(current.id) { mutableStateOf<String?>(null) }
+    var activeFfmpegSession by remember { mutableStateOf<FFmpegSession?>(null) }
+    var ffmpegRenderJob by remember { mutableStateOf<Job?>(null) }
+    var activeFfmpegExportSession by remember { mutableStateOf<FFmpegSession?>(null) }
+    var frameCaptureNotice by remember { mutableStateOf<String?>(null) }
 
     // Subtitles & Timing Shift
     var rawSubtitleSourceFile by remember(current.id) { mutableStateOf(siblingSubtitles.firstOrNull()) }
@@ -499,35 +535,7 @@ fun EnhancedVideoPlayerViewer(
     var exportError by remember { mutableStateOf<String?>(null) }
     var activeTransformer by remember { mutableStateOf<Transformer?>(null) }
 
-    val subtitlePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            val copiedName = it.lastPathSegment?.substringAfterLast('/')?.ifBlank { "picked.srt" } ?: "picked.srt"
-            coroutineScope.launch {
-                val cached = runCatching {
-                    val dest = File(context.cacheDir, "sub_src_${System.currentTimeMillis()}_$copiedName")
-                    context.contentResolver.openInputStream(it)?.use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    dest
-                }.getOrNull()
-                if (cached != null && cached.exists()) {
-                    rawSubtitleSourceFile = cached
-                    subtitleOffsetMs = 0L
-                    subtitleUri = Uri.fromFile(cached)
-                    subtitleLabel = copiedName
-                } else {
-                    rawSubtitleSourceFile = null
-                    subtitleOffsetMs = 0L
-                    subtitleUri = it
-                    subtitleLabel = copiedName
-                }
-                subtitlesEnabled = true
-                subtitleShiftStatus = null
-            }
-        }
-    }
+    var showSubtitleBrowser by remember { mutableStateOf(false) }
 
     // Save original window brightness & orientation so we restore on exit
     val originalBrightness = remember(activity) {
@@ -540,6 +548,9 @@ fun EnhancedVideoPlayerViewer(
     DisposableEffect(Unit) {
         onDispose {
             activeTransformer?.cancel()
+            ffmpegRenderJob?.cancel()
+            activeFfmpegSession?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
+            activeFfmpegExportSession?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
             activity?.let { act ->
                 act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 val attrs = act.window.attributes
@@ -592,11 +603,31 @@ fun EnhancedVideoPlayerViewer(
     LaunchedEffect(current.id) {
         errorMsg = null
         mediaUri = null
+        originalMediaUri = null
+        ffprobeInfo = null
+        ffmpegRenderActiveLabel = null
         when {
-            current.backend == BackendType.SAF && current.uri != null -> mediaUri = current.uri
-            current.backend == BackendType.LOCAL -> mediaUri = Uri.fromFile(File(current.path))
-            else -> onMaterialize(current, { mediaUri = Uri.fromFile(it) }, { errorMsg = it })
+            current.backend == BackendType.SAF && current.uri != null -> {
+                originalMediaUri = current.uri
+                mediaUri = current.uri
+            }
+            current.backend == BackendType.LOCAL -> {
+                val u = Uri.fromFile(File(current.path))
+                originalMediaUri = u
+                mediaUri = u
+            }
+            else -> onMaterialize(current, {
+                val u = Uri.fromFile(it)
+                originalMediaUri = u
+                mediaUri = u
+            }, { errorMsg = it })
         }
+    }
+
+    // Deep FFprobe stream inspection in background for accurate codec/bit-depth/interlace telemetry
+    LaunchedEffect(originalMediaUri) {
+        val src = originalMediaUri ?: return@LaunchedEffect
+        ffprobeInfo = FfmpegVideoEngine.probeMedia(context, src)
     }
 
     @OptIn(UnstableApi::class)
@@ -661,8 +692,108 @@ fun EnhancedVideoPlayerViewer(
         }
     }
 
+    fun cancelFfmpegRender() {
+        ffmpegRenderJob?.cancel()
+        ffmpegRenderJob = null
+        activeFfmpegSession?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
+        activeFfmpegSession = null
+        isFfmpegRendering = false
+        ffmpegRenderStatus = null
+    }
+
+    fun restoreOriginalSource() {
+        cancelFfmpegRender()
+        val orig = originalMediaUri ?: return
+        pendingRestorePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        pendingRestorePlay = exoPlayer.playWhenReady
+        renderTuning = VideoRenderTuning()
+        appliedGpuTuning = VideoRenderTuning()
+        ffmpegRenderActiveLabel = null
+        mediaUri = orig
+        if (decoderMode == DecoderMode.FFMPEG_ENGINE) {
+            decoderMode = DecoderMode.AUTO_FALLBACK
+        }
+        decoderFallbackNotice = "Restored native Media3 playback"
+    }
+
+    fun launchFfmpegRenderPipeline(targetTuning: VideoRenderTuning, noticePrefix: String) {
+        val src = originalMediaUri ?: mediaUri ?: return
+        cancelFfmpegRender()
+        renderTuning = targetTuning
+        isFfmpegRendering = true
+        ffmpegRenderProgress = 0.04f
+        ffmpegRenderStatus = "$noticePrefix…"
+        errorMsg = null
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(pendingRestorePosMs)
+        val resumePlay = exoPlayer.playWhenReady || pendingRestorePlay
+
+        ffmpegRenderJob = coroutineScope.launch {
+            val res = FfmpegVideoEngine.renderMediaForPlayback(
+                context = context,
+                uri = src,
+                cacheKey = current.id,
+                durationHintMs = durationMs,
+                tuning = targetTuning,
+                probeInfo = ffprobeInfo,
+                onProgress = { pct, status ->
+                    ffmpegRenderProgress = pct
+                    ffmpegRenderStatus = status
+                },
+                onSessionCreated = { session ->
+                    activeFfmpegSession = session
+                }
+            )
+            isFfmpegRendering = false
+            activeFfmpegSession = null
+            ffmpegRenderStatus = null
+            res.onSuccess { rendered ->
+                pendingRestorePosMs = resumePos
+                pendingRestorePlay = resumePlay
+                appliedGpuTuning = VideoRenderTuning() // Filters are already baked into FFmpeg output
+                ffmpegRenderActiveLabel = rendered.modeDescription
+                decoderMode = DecoderMode.FFMPEG_ENGINE
+                mediaUri = Uri.fromFile(rendered.outputFile)
+                decoderFallbackNotice = "$noticePrefix: ${rendered.modeDescription}"
+            }.onFailure { err ->
+                if (!err.message.orEmpty().contains("cancelled", ignoreCase = true)) {
+                    errorMsg = "FFmpeg render failed: ${err.message ?: "Unsupported stream"}"
+                }
+            }
+        }
+    }
+
+    fun captureCurrentFramePng() {
+        val src = originalMediaUri ?: mediaUri ?: return
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        coroutineScope.launch {
+            clipsExportDir.mkdirs()
+            val baseName = current.name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val outPng = File(clipsExportDir, "${baseName}_frame_${pos}ms.png")
+            val res = FfmpegVideoEngine.captureFramePng(
+                context = context,
+                uri = src,
+                positionMs = pos,
+                outputPngFile = outPng,
+                tuning = if (ffmpegRenderActiveLabel != null) VideoRenderTuning() else appliedGpuTuning
+            )
+            res.onSuccess { saved ->
+                frameCaptureNotice = "Frame saved: ${saved.name}"
+                onClipExported(saved)
+            }.onFailure { err ->
+                frameCaptureNotice = err.message ?: "Frame capture failed"
+            }
+        }
+    }
+
     fun switchDecoderMode(target: DecoderMode, notice: String? = null) {
-        if (target == decoderMode) return
+        if (target == decoderMode && target != DecoderMode.FFMPEG_ENGINE) return
+        if (target == DecoderMode.FFMPEG_ENGINE) {
+            val compatTuning = if (renderTuning.preset == FfmpegRenderPreset.NATIVE_DIRECT) {
+                renderTuning.copy(preset = FfmpegRenderPreset.COMPAT_REMUX)
+            } else renderTuning
+            launchFfmpegRenderPipeline(compatTuning, notice ?: "FFmpeg Engine")
+            return
+        }
         pendingRestorePosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
         pendingRestorePlay = exoPlayer.playWhenReady
         decoderMode = target
@@ -778,7 +909,7 @@ fun EnhancedVideoPlayerViewer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Multi-stage decoder fallback cascade
+                // Multi-stage decoder fallback cascade including LGPL FFmpeg Compat recovery
                 when (decoderMode) {
                     DecoderMode.HARDWARE_ONLY -> {
                         switchDecoderMode(
@@ -793,6 +924,16 @@ fun EnhancedVideoPlayerViewer(
                         )
                     }
                     DecoderMode.SOFTWARE_ONLY -> {
+                        if (!isFfmpegRendering && ffmpegRenderActiveLabel == null) {
+                            launchFfmpegRenderPipeline(
+                                VideoRenderTuning(preset = FfmpegRenderPreset.COMPAT_REMUX),
+                                "FFmpeg Auto-Recovery"
+                            )
+                        } else {
+                            errorMsg = "Playback error (${error.errorCodeName}): ${error.message ?: "Unsupported format"}"
+                        }
+                    }
+                    DecoderMode.FFMPEG_ENGINE -> {
                         errorMsg = "Playback error (${error.errorCodeName}): ${error.message ?: "Unsupported format"}"
                     }
                 }
@@ -808,8 +949,16 @@ fun EnhancedVideoPlayerViewer(
         }
     }
 
-    // Load MediaItem + optional subtitles + resume timestamp
-    LaunchedEffect(exoPlayer, mediaUri, subtitleUri, subtitlesEnabled) {
+    // Load MediaItem + optional subtitles + Media3 GPU VideoEffects + resume timestamp
+    LaunchedEffect(
+        exoPlayer,
+        mediaUri,
+        subtitleUri,
+        subtitlesEnabled,
+        appliedGpuTuning.brightness,
+        appliedGpuTuning.contrast,
+        appliedGpuTuning.saturation
+    ) {
         val uri = mediaUri ?: return@LaunchedEffect
         val wasSameTrack = exoPlayer.currentMediaItem?.localConfiguration?.uri == uri
         val savedPos = when {
@@ -819,6 +968,23 @@ fun EnhancedVideoPlayerViewer(
         }
         val wasPlaying = if (wasSameTrack) exoPlayer.playWhenReady else pendingRestorePlay
         pendingRestorePosMs = 0L
+
+        val gpuEffects = if (ffmpegRenderActiveLabel == null) {
+            buildList {
+                if (abs(appliedGpuTuning.brightness) > 0.015f) {
+                    add(Brightness(appliedGpuTuning.brightness.coerceIn(-0.8f, 0.8f)))
+                }
+                val contrastDelta = (appliedGpuTuning.contrast - 1f).coerceIn(-0.8f, 0.8f)
+                if (abs(contrastDelta) > 0.02f) {
+                    add(Contrast(contrastDelta))
+                }
+                val satDelta = ((appliedGpuTuning.saturation - 1f) * 100f).coerceIn(-100f, 100f)
+                if (abs(satDelta) > 2f) {
+                    add(HslAdjustment.Builder().adjustSaturation(satDelta).build())
+                }
+            }
+        } else emptyList()
+        runCatching { exoPlayer.setVideoEffects(gpuEffects) }
 
         val builder = MediaItem.Builder().setUri(uri)
         val subUri = subtitleUri
@@ -880,6 +1046,14 @@ fun EnhancedVideoPlayerViewer(
         if (resumePromptMs > 0L) {
             delay(5000)
             resumePromptMs = 0L
+        }
+    }
+
+    // Auto-dismiss frame capture pill
+    LaunchedEffect(frameCaptureNotice) {
+        if (frameCaptureNotice != null) {
+            delay(3500)
+            frameCaptureNotice = null
         }
     }
 
@@ -954,7 +1128,7 @@ fun EnhancedVideoPlayerViewer(
     }
 
     fun startClipExport() {
-        val srcUri = mediaUri ?: return
+        val srcUri = originalMediaUri ?: mediaUri ?: return
         if (clipEndMs <= clipStartMs + 250L) {
             exportError = "Select at least 0.25s clip range"
             return
@@ -967,6 +1141,36 @@ fun EnhancedVideoPlayerViewer(
         clipsExportDir.mkdirs()
         val baseName = current.name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val outFile = File(clipsExportDir, "${baseName}_clip_${System.currentTimeMillis() % 10000}.mp4")
+
+        val exportWithFfmpegFallback: () -> Unit = {
+            coroutineScope.launch {
+                val ffRes = FfmpegVideoEngine.exportClip(
+                    context = context,
+                    uri = srcUri,
+                    outputFile = outFile,
+                    startMs = clipStartMs,
+                    endMs = clipEndMs,
+                    tuning = if (ffmpegRenderActiveLabel != null) VideoRenderTuning() else renderTuning,
+                    onProgress = { pct -> exportProgress = pct },
+                    onSessionCreated = { activeFfmpegExportSession = it }
+                )
+                activeFfmpegExportSession = null
+                isExporting = false
+                ffRes.onSuccess { saved ->
+                    exportProgress = 1f
+                    exportedClipFile = saved
+                    onClipExported(saved)
+                }.onFailure { err ->
+                    exportError = err.message ?: "Export failed"
+                }
+            }
+        }
+
+        // Use FFmpeg directly when FFmpeg enhancement filters or compat remux mode are active
+        if (renderTuning.requiresFfmpegVideoTranscode || decoderMode == DecoderMode.FFMPEG_ENGINE) {
+            exportWithFfmpegFallback()
+            return
+        }
 
         val clippedItem = MediaItem.Builder()
             .setUri(srcUri)
@@ -994,8 +1198,10 @@ fun EnhancedVideoPlayerViewer(
                     exportResult: ExportResult,
                     exportException: ExportException
                 ) {
-                    isExporting = false
-                    exportError = exportException.message ?: "Export failed"
+                    // Seamless FFmpeg export fallback for containers/codecs Media3 Transformer rejects
+                    activeTransformer = null
+                    exportProgress = 0.05f
+                    exportWithFfmpegFallback()
                 }
             })
             .build()
@@ -1014,7 +1220,7 @@ fun EnhancedVideoPlayerViewer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF04060A))
+            .background(if (ext.isAmoled) Color.Black else Color(0xFF04060A))
             .focusRequester(playerFocusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -1306,9 +1512,98 @@ fun EnhancedVideoPlayerViewer(
                 CircularProgressIndicator(color = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(44.dp))
             }
 
-            // Decoder fallback banner (when ExoPlayer recovers via fallback strategy)
+            // FFmpeg rendering progress banner
             AnimatedVisibility(
-                visible = decoderFallbackNotice != null && !isInPipMode,
+                visible = isFfmpegRendering && !isInPipMode,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.86f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, videoAccent.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(280.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.MovieFilter, contentDescription = null, tint = videoAccent, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    ffmpegRenderStatus ?: "FFmpeg Rendering…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { cancelFfmpegRender() },
+                                modifier = Modifier.testTag("ffmpeg_cancel_render_btn")
+                            ) {
+                                Text("Cancel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { ffmpegRenderProgress.coerceIn(0f, 1f) },
+                            color = videoAccent,
+                            trackColor = Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            // Frame capture notification pill
+            AnimatedVisibility(
+                visible = frameCaptureNotice != null && !isInPipMode && !isFfmpegRendering,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.clickable { frameCaptureNotice = null }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            frameCaptureNotice.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Decoder fallback banner (when ExoPlayer or FFmpeg recovers via fallback strategy)
+            AnimatedVisibility(
+                visible = decoderFallbackNotice != null && !isInPipMode && !isFfmpegRendering && frameCaptureNotice == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -1733,6 +2028,31 @@ fun EnhancedVideoPlayerViewer(
                         }
                     )
                     UtilityOverlayChip(
+                        icon = Icons.Rounded.MovieFilter,
+                        label = when {
+                            isFfmpegRendering -> "FFmpeg…"
+                            ffmpegRenderActiveLabel != null -> "FFmpeg On"
+                            appliedGpuTuning.hasVisualAdjustments -> "Render*"
+                            else -> "FFmpeg Render"
+                        },
+                        active = isFfmpegRendering || ffmpegRenderActiveLabel != null || appliedGpuTuning.hasVisualAdjustments || decoderMode == DecoderMode.FFMPEG_ENGINE,
+                        accentColor = videoAccent,
+                        onClick = {
+                            showRenderStudioSheet = true
+                            bumpHud()
+                        }
+                    )
+                    UtilityOverlayChip(
+                        icon = Icons.Rounded.CameraAlt,
+                        label = "Frame",
+                        active = false,
+                        accentColor = videoAccent,
+                        onClick = {
+                            captureCurrentFramePng()
+                            bumpHud()
+                        }
+                    )
+                    UtilityOverlayChip(
                         icon = Icons.Rounded.Info,
                         label = if (streamInfo.isHdr) "${streamInfo.hdrLabel} • Info" else "Stream Info",
                         active = streamInfo.isHdr || decoderMode != DecoderMode.AUTO_FALLBACK || audioDelayMs > 0L,
@@ -1858,7 +2178,7 @@ fun EnhancedVideoPlayerViewer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = { subtitlePicker.launch(arrayOf("*/*")) },
+                                onClick = { showSubtitleBrowser = true },
                                 modifier = Modifier.testTag("load_subtitle_btn")
                             ) {
                                 Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -2542,7 +2862,7 @@ fun EnhancedVideoPlayerViewer(
                 OutlinedButton(
                     onClick = {
                         showTracksSheet = false
-                        subtitlePicker.launch(arrayOf("*/*"))
+                        showSubtitleBrowser = true
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -2785,6 +3105,39 @@ fun EnhancedVideoPlayerViewer(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("FFmpeg 6.1 Engine (LGPL-3.0)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Runtime: ${if (ffmpegRuntime.available) "Active (${ffmpegRuntime.ffmpegVersion})" else ffmpegRuntime.ffmpegVersion} • ${ffmpegRuntime.license}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono)
+                            )
+                            ffprobeInfo?.let { probe ->
+                                Text("Container: ${probe.formatName} • Video: ${probe.videoCodec}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                                Text(
+                                    "Pixel Format: ${probe.pixelFormat} (${probe.bitDepth}-bit) • Scan: ${if (probe.isInterlaced) "Interlaced (${probe.fieldOrder})" else "Progressive"}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono)
+                                )
+                                Text("Audio: ${probe.audioCodec} • Sub Streams: ${probe.subtitleStreams}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono))
+                                probe.compatibilityReason?.let { reason ->
+                                    Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                                }
+                            } ?: Text("Probing stream metadata via FFprobe…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            ffmpegRenderActiveLabel?.let { activeLbl ->
+                                Text("Active FFmpeg Render: $activeLbl", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2793,7 +3146,7 @@ fun EnhancedVideoPlayerViewer(
                                 Text("Decoder Strategy", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                             }
                             Text(
-                                "Auto Fallback prefers hardware decoding and switches to software if a codec error occurs.",
+                                "Auto Fallback prefers hardware MediaCodec and recovers via Software or free-licensed LGPL FFmpeg if needed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2866,6 +3219,251 @@ fun EnhancedVideoPlayerViewer(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // FFmpeg Video Render & Enhancement Studio
+    if (showRenderStudioSheet) {
+        ModalBottomSheet(onDismissRequest = { showRenderStudioSheet = false }) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "FFmpeg Video Render Studio",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                "${ffmpegRuntime.artifact} • ${ffmpegRuntime.license}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (ffmpegRenderActiveLabel != null || appliedGpuTuning.hasVisualAdjustments || renderTuning.hasVisualAdjustments) {
+                            TextButton(
+                                onClick = { restoreOriginalSource() },
+                                modifier = Modifier.testTag("ffmpeg_reset_render_btn")
+                            ) {
+                                Text("Reset")
+                            }
+                        }
+                    }
+                }
+
+                ffprobeInfo?.let { probe ->
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    "FFprobe: ${probe.formatName} • ${probe.videoCodec} (${probe.pixelFormat}, ${probe.bitDepth}-bit)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = mono, fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    "Audio: ${probe.audioCodec} • ${if (probe.isInterlaced) "Interlaced (${probe.fieldOrder})" else "Progressive"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                probe.compatibilityReason?.let { reason ->
+                                    Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Text("Render Preset", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FfmpegRenderPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = renderTuning.preset == preset,
+                                onClick = {
+                                    val next = renderTuning.copy(
+                                        preset = preset,
+                                        deinterlace = preset == FfmpegRenderPreset.DEINTERLACE_YADIF || renderTuning.deinterlace
+                                    )
+                                    renderTuning = next
+                                    if (preset == FfmpegRenderPreset.NATIVE_DIRECT && ffmpegRenderActiveLabel != null) {
+                                        restoreOriginalSource()
+                                    }
+                                },
+                                label = { Text(preset.label) },
+                                modifier = Modifier.testTag("ffmpeg_preset_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        renderTuning.preset.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Color, Contrast & Detail Tuning", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Brightness", style = MaterialTheme.typography.labelMedium)
+                                Text(String.format(Locale.US, "%+.2f", renderTuning.brightness), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                            }
+                            Slider(
+                                value = renderTuning.brightness,
+                                onValueChange = { renderTuning = renderTuning.copy(brightness = it) },
+                                onValueChangeFinished = { appliedGpuTuning = renderTuning },
+                                valueRange = -0.35f..0.35f
+                            )
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Contrast", style = MaterialTheme.typography.labelMedium)
+                                Text(String.format(Locale.US, "%.2fx", renderTuning.contrast), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                            }
+                            Slider(
+                                value = renderTuning.contrast,
+                                onValueChange = { renderTuning = renderTuning.copy(contrast = it) },
+                                onValueChangeFinished = { appliedGpuTuning = renderTuning },
+                                valueRange = 0.6f..1.6f
+                            )
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Saturation", style = MaterialTheme.typography.labelMedium)
+                                Text(String.format(Locale.US, "%.2fx", renderTuning.saturation), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                            }
+                            Slider(
+                                value = renderTuning.saturation,
+                                onValueChange = { renderTuning = renderTuning.copy(saturation = it) },
+                                onValueChangeFinished = { appliedGpuTuning = renderTuning },
+                                valueRange = 0.0f..1.8f
+                            )
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("FFmpeg Unsharp Detail", style = MaterialTheme.typography.labelMedium)
+                                Text("${(renderTuning.sharpen * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono))
+                            }
+                            Slider(
+                                value = renderTuning.sharpen,
+                                onValueChange = { renderTuning = renderTuning.copy(sharpen = it) },
+                                valueRange = 0f..1f
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("YADIF Field Deinterlace", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        "Removes comb artifacts on interlaced streams via FFmpeg",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = renderTuning.deinterlace,
+                                    onCheckedChange = { renderTuning = renderTuning.copy(deinterlace = it) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    if (isFfmpegRendering) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LinearProgressIndicator(
+                                progress = { ffmpegRenderProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    ffmpegRenderStatus ?: "FFmpeg rendering…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = { cancelFfmpegRender() }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    appliedGpuTuning = renderTuning
+                                    showRenderStudioSheet = false
+                                    decoderFallbackNotice = "Applied live GPU color tuning"
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ffmpeg_gpu_preview_btn")
+                            ) {
+                                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Live GPU", maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    val chosen = if (renderTuning.preset == FfmpegRenderPreset.NATIVE_DIRECT && !renderTuning.requiresFfmpegVideoTranscode) {
+                                        renderTuning.copy(preset = FfmpegRenderPreset.COMPAT_REMUX)
+                                    } else {
+                                        renderTuning
+                                    }
+                                    showRenderStudioSheet = false
+                                    launchFfmpegRenderPipeline(chosen, "FFmpeg Render")
+                                },
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .testTag("ffmpeg_render_stream_btn")
+                            ) {
+                                Icon(Icons.Rounded.MovieFilter, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Render with FFmpeg", maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -3098,6 +3696,33 @@ fun EnhancedVideoPlayerViewer(
                 }
             }
         }
+    }
+
+    if (showSubtitleBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Load External Subtitle",
+            subtitle = "Browse PaneVault storage for subtitle files",
+            extensionFilter = listOf("srt", "ass", "ssa", "vtt", "sub"),
+            filterLabel = "Subtitles",
+            initialFolderPath = File(current.path).parent,
+            onFilesSelected = { nodes ->
+                showSubtitleBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                coroutineScope.launch {
+                    val staged = stagePaneVaultNodeToFile(context, picked, "subtitles")
+                    if (staged != null && staged.exists()) {
+                        rawSubtitleSourceFile = staged
+                        subtitleOffsetMs = 0L
+                        subtitleUri = Uri.fromFile(staged)
+                        subtitleLabel = picked.name
+                        subtitlesEnabled = true
+                        subtitleShiftStatus = null
+                    }
+                }
+            },
+            onDismiss = { showSubtitleBrowser = false }
+        )
     }
 }
 

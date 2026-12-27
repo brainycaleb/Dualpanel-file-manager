@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -170,6 +171,7 @@ fun PaneView(
     showInlineInfoToggle: Boolean = true,
     onToggleInlineInfo: ((String, FileNode, Boolean, Long, Long) -> Unit)? = null,
     onCopyTelemetryText: ((String, String) -> Unit)? = null,
+    onNavigateHome: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPaneVaultColors.current
@@ -478,6 +480,19 @@ fun PaneView(
                                 )
                             }
                         }
+                    }
+                }
+                if (onNavigateHome != null) {
+                    IconButton(
+                        onClick = onNavigateHome,
+                        modifier = Modifier.testTag("${tagPrefix}_home_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Home,
+                            contentDescription = "Go to ${if (state.id == PaneId.LEFT) "Pane A" else "Pane B"} home",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

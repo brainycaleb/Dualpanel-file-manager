@@ -22,10 +22,29 @@ object PitParser {
         }
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val magic = buf.int
-        require(magic == PIT_MAGIC) {
-            "Invalid PIT header magic: 0x${magic.toUInt().toString(16)} (expected 0x12349876)"
+        val count: Int
+        if (magic == PIT_MAGIC) {
+            count = buf.int
+        } else {
+            // Flexible fallback: if magic is not 0x12349876, check if first int or second int represents count or retry from offset 0
+            buf.rewind()
+            val potentialCount = buf.int
+            if (potentialCount in 1..256 && bytes.size >= HEADER_SIZE + potentialCount * ENTRY_SIZE) {
+                count = potentialCount
+                buf.position(HEADER_SIZE)
+            } else {
+                val secondCount = buf.int // skip magic
+                if (secondCount in 1..256 && bytes.size >= HEADER_SIZE + secondCount * ENTRY_SIZE) {
+                    count = secondCount
+                    buf.position(HEADER_SIZE)
+                } else {
+                    require(magic == PIT_MAGIC) {
+                        "Invalid PIT header magic: 0x${magic.toUInt().toString(16)} (expected 0x12349876)"
+                    }
+                    count = 0
+                }
+            }
         }
-        val count = buf.int
         require(count in 1..256) {
             "Invalid PIT entry count: $count"
         }
@@ -34,8 +53,9 @@ object PitParser {
             "Truncated PIT table: got ${bytes.size} bytes, need $expectedMin for $count entries"
         }
 
-        // Skip remaining 20 header bytes (dummy/chip/project metadata)
-        buf.position(HEADER_SIZE)
+        if (buf.position() < HEADER_SIZE) {
+            buf.position(HEADER_SIZE)
+        }
 
         val entries = ArrayList<PitEntry>(count)
         for (i in 0 until count) {

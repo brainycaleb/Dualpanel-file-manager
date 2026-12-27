@@ -10,8 +10,13 @@ import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.ui.components.PaneVaultBrowserMode
+import com.example.ui.components.PaneVaultFileBrowserDialog
+import com.example.ui.components.resolvePaneVaultNodeToUri
+import com.example.ui.components.writeBytesToPaneVaultTarget
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -341,7 +346,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
     val isSystemDark = isSystemInDarkTheme()
     val isDarkActive = when (preferences.themeMode) {
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.AMOLED -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemDark
     }
@@ -408,75 +413,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         }
     }
 
-    // Zero-permission SAF folder mounter
-    val safFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        treeUri?.let { uri ->
-            runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                context.contentResolver.takePersistableUriPermission(uri, flags)
-            }
-            viewModel.onSafFolderMounted(uri)
-        }
-    }
-
-    // Zero-permission Android Photo Picker
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
-    ) { uris ->
-        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
-    }
-
-    // Zero-permission document importer
-    val docsPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
-    }
-
-    // Add-on package importer (.pvaddon / .zip / .json)
-    val addonPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { viewModel.installAddonFromUri(it) }
-    }
-
-    // Theme (.pvtheme) import & export launchers
+    // Built-in self-sufficient PaneVault file/folder browser states (zero stock file manager)
+    val mainScope = rememberCoroutineScope()
+    var showFolderMountBrowser by remember { mutableStateOf(false) }
+    var mountBrowserInitialPath by remember { mutableStateOf<String?>(null) }
+    var showMediaImportBrowser by remember { mutableStateOf(false) }
+    var showDocsImportBrowser by remember { mutableStateOf(false) }
+    var showAddonImportBrowser by remember { mutableStateOf(false) }
+    var showThemeImportBrowser by remember { mutableStateOf(false) }
     var pendingExportTheme by remember { mutableStateOf<CustomThemeSpec?>(null) }
-    val themeImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { viewModel.importThemeFromUri(it) }
-    }
-    val themeExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        val spec = pendingExportTheme
-        pendingExportTheme = null
-        if (uri != null && spec != null) {
-            viewModel.exportThemeToUri(spec, uri)
-        }
-    }
-
-    // TTF / OTF font importer
-    val fontImportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let { viewModel.installFontFromUri(it) }
-    }
-
-    // Zero-permission Photo Picker for theme wallpaper background
+    var showThemeExportBrowser by remember { mutableStateOf(false) }
+    var showFontImportBrowser by remember { mutableStateOf(false) }
     var pendingWallpaperCallback by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
-    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        val cb = pendingWallpaperCallback
-        pendingWallpaperCallback = null
-        if (uri != null && cb != null) {
-            viewModel.importWallpaperForTheme(uri, cb.first, cb.second)
-        }
-    }
+    var showWallpaperBrowser by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -494,7 +443,120 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     }
 
     val activePane = if (activePaneId == PaneId.LEFT) leftPane else rightPane
-    val rootActive = preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED
+    val appHubCallbacks = remember(activePaneId, activePane.currentPath, leftPane.files, rightPane.files) {
+        AppHubCallbacks(
+            onOpenLocation = { id -> viewModel.openLocationById(id) },
+            onOpenMusic = { viewModel.openMusicLibrary() },
+            onOpenVideo = { viewModel.openVideoLibrary() },
+            onOpenMediaFolder = { viewModel.openLocationById("app_media") },
+            onOpenDocumentsFolder = { viewModel.openLocationById("app_docs") },
+            onOpenTextEditor = { showIdeChooser = true },
+            onOpenThemeStudio = { viewModel.openThemeStudio() },
+            onOpenRecycleBin = { viewModel.openRecycleBin() },
+            onOpenBasket = { showBasketSheet = true },
+            onOpenAppManager = { viewModel.openAppManager() },
+            onOpenArchiveStudio = { activeDialog = ActiveDialog.CREATE_UNIFIED },
+            onOpenPaneCompare = {
+                val engine = WorkspaceProductivityEngine(context)
+                paneCompareResult = engine.comparePanes(leftPane.files, rightPane.files)
+            },
+            onOpenBatchRename = {
+                val sel = viewModel.selectedNodes(activePaneId)
+                if (sel.isEmpty()) {
+                    viewModel.notifyMessage("Select one or more files first to batch rename")
+                } else {
+                    showBatchRenameSheet = true
+                }
+            },
+            onOpenRemote = { viewModel.openRemoteSheet() },
+            onOpenDiskMap = { viewModel.openDiskMap(activePaneId) },
+            onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
+            onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
+            onOpenOperationCenter = { viewModel.openOperationCenter() },
+            onOpenAddons = { viewModel.openAddonManager() },
+            onOpenWorkstationHub = { tab ->
+                workstationInitialFile = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                workstationInitialTab = tab
+                showWorkstationStudio = true
+            },
+            onOpenGit = {
+                val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
+                gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
+            },
+            onOpenDexSmali = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
+                    dexTargetFile = sel
+                } else {
+                    workstationInitialFile = sel
+                    workstationInitialTab = WorkstationStudioTab.DEX_SMALI
+                    showWorkstationStudio = true
+                }
+            },
+            onOpenApkSigner = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                if (sel != null && sel.extension.equals("apk", true)) {
+                    apkSignerTargetFile = sel
+                } else {
+                    workstationInitialFile = sel
+                    workstationInitialTab = WorkstationStudioTab.APK_SIGNER
+                    showWorkstationStudio = true
+                }
+            },
+            onOpenSmaliEditor = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                if (sel != null && sel.extension.equals("smali", true)) {
+                    smaliTargetFile = sel
+                } else {
+                    workstationInitialFile = sel
+                    workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
+                    showWorkstationStudio = true
+                }
+            },
+            onOpenSqlite = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
+                    sqliteTargetFile = sel
+                } else {
+                    workstationInitialFile = sel
+                    workstationInitialTab = WorkstationStudioTab.DATABASE
+                    showWorkstationStudio = true
+                }
+            },
+            onOpenLogcat = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                logcatTargetState = true to sel?.takeIf { it.isFile && (it.extension.equals("log", true) || it.extension.equals("txt", true)) }
+            },
+            onOpenHexEditor = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull { !it.isDirectory }
+                if (sel != null) {
+                    viewModel.openHexEditor(sel)
+                } else {
+                    showIdeChooser = true
+                }
+            },
+            onOpenValhallaHall = {
+                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                val intent = Intent(context, com.example.valhalla.ValhallaHallActivity::class.java)
+                if (sel != null && !sel.isDirectory) {
+                    val lower = sel.name.lowercase()
+                    if (lower.endsWith(".tar") || lower.endsWith(".tar.md5") || lower.endsWith(".pit") || lower.endsWith(".md5")) {
+                        if (sel.backend == com.example.data.BackendType.SAF && sel.uri != null) {
+                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_URI, sel.uri.toString())
+                        } else {
+                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                        }
+                    }
+                }
+                context.startActivity(intent)
+            },
+            onOpenCommandPalette = { viewModel.openCommandPalette() },
+            onOpenModeSelector = { showModeSelector = true },
+            onOpenShortcuts = { showShortcutsDialog = true },
+            onOpenSettings = { showSettingsSheet = true }
+        )
+    }
+    val rootActive = preferences.rootModeEnabled && operatingMode.allowsRootExplorer() && rootStatus.availability == RootAvailability.GRANTED
     val visualStyle = LocalPaneVaultStyle.current
     val wallpaperModel = remember(visualStyle.backgroundMode, visualStyle.backgroundImageRef) {
         if (visualStyle.backgroundMode == CustomThemeSpec.BG_MODE_IMAGE) {
@@ -900,7 +962,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Library", modifier = Modifier.size(20.dp))
                                 }
                             }
-                            if (preferences.featureAppManagerEnabled) {
+                            if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                                 IconButton(
                                     onClick = { viewModel.openAppManager() },
                                     modifier = Modifier.testTag("top_apps_btn")
@@ -930,7 +992,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     )
                                 }
                             }
-                            if (preferences.featureDesktopShortcutsEnabled) {
+                            if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                                 IconButton(
                                     onClick = { showShortcutsDialog = true },
                                     modifier = Modifier.testTag("top_shortcuts_btn")
@@ -949,7 +1011,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            if (preferences.featureCommandPaletteEnabled) {
+                            if (operatingMode.allowsCommandPalette() && preferences.featureCommandPaletteEnabled) {
                                 IconButton(
                                     onClick = { viewModel.openCommandPalette() },
                                     modifier = Modifier.testTag("top_command_palette_btn")
@@ -1017,23 +1079,25 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             onClick = { showTopOverflowMenu = false; viewModel.openVideoLibrary() }
                                         )
                                     }
-                                    if (preferences.featureAppManagerEnabled) {
+                                    if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                                         DropdownMenuItem(
                                             text = { Text("Apps & Packages") },
                                             leadingIcon = { Icon(Icons.Rounded.Android, contentDescription = null) },
                                             onClick = { showTopOverflowMenu = false; viewModel.openAppManager() }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Workstation Studio") },
-                                        leadingIcon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = null) },
-                                        onClick = {
-                                            showTopOverflowMenu = false
-                                            workstationInitialFile = null
-                                            workstationInitialTab = WorkstationStudioTab.GIT
-                                            showWorkstationStudio = true
-                                        }
-                                    )
+                                    if (operatingMode.allowsWorkstationHub()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Workstation Studio") },
+                                            leadingIcon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = null) },
+                                            onClick = {
+                                                showTopOverflowMenu = false
+                                                workstationInitialFile = null
+                                                workstationInitialTab = WorkstationStudioTab.GIT
+                                                showWorkstationStudio = true
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_refresh)) },
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
@@ -1058,14 +1122,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             onClick = { showTopOverflowMenu = false; viewModel.toggleQuickDarkLight(isDarkActive) }
                                         )
                                     }
-                                    if (preferences.featureCommandPaletteEnabled) {
+                                    if (operatingMode.allowsCommandPalette() && preferences.featureCommandPaletteEnabled) {
                                         DropdownMenuItem(
                                             text = { Text("Command Palette") },
                                             leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
                                             onClick = { showTopOverflowMenu = false; viewModel.openCommandPalette() }
                                         )
                                     }
-                                    if (preferences.featureDesktopShortcutsEnabled) {
+                                    if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                                         DropdownMenuItem(
                                             text = { Text("Keyboard Shortcuts") },
                                             leadingIcon = { Icon(Icons.Rounded.Keyboard, contentDescription = null) },
@@ -1146,16 +1210,18 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                             onClick = { showAppsHub = true },
                             tag = "hud_all_apps_chip"
                         )
-                        HudActionPill(
-                            icon = Icons.Rounded.DeveloperMode,
-                            label = "Studio",
-                            onClick = {
-                                workstationInitialFile = null
-                                workstationInitialTab = WorkstationStudioTab.GIT
-                                showWorkstationStudio = true
-                            },
-                            tag = "hud_studio_chip"
-                        )
+                        if (operatingMode.isWorkstation) {
+                            HudActionPill(
+                                icon = Icons.Rounded.DeveloperMode,
+                                label = "Studio",
+                                onClick = {
+                                    workstationInitialFile = null
+                                    workstationInitialTab = WorkstationStudioTab.GIT
+                                    showWorkstationStudio = true
+                                },
+                                tag = "hud_studio_chip"
+                            )
+                        }
                         HudActionPill(
                             icon = Icons.Rounded.AddCircleOutline,
                             label = "Create",
@@ -1289,7 +1355,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Videos", maxLines = 1) }
                                     )
                                 }
-                                if (preferences.featureAppManagerEnabled) {
+                                if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                                     NavigationRailItem(
                                         selected = false,
                                         onClick = { viewModel.openAppManager() },
@@ -1297,7 +1363,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Packages", maxLines = 1) }
                                     )
                                 }
-                                if (preferences.featureAddonsEnabled) {
+                                if (operatingMode.allowsAddons() && preferences.featureAddonsEnabled) {
                                     NavigationRailItem(
                                         selected = false,
                                         onClick = { viewModel.openAddonManager() },
@@ -1305,7 +1371,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Add-ons", maxLines = 1) }
                                     )
                                 }
-                                if (preferences.featureDiskMapEnabled) {
+                                if (operatingMode.allowsDiskMap() && preferences.featureDiskMapEnabled) {
                                     NavigationRailItem(
                                         selected = false,
                                         onClick = { viewModel.openDiskMap(activePaneId) },
@@ -1313,7 +1379,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Disk Map", maxLines = 1) }
                                     )
                                 }
-                                if (preferences.featureAdvancedSearchEnabled) {
+                                if (operatingMode.allowsAdvancedSearch() && preferences.featureAdvancedSearchEnabled) {
                                     NavigationRailItem(
                                         selected = false,
                                         onClick = { viewModel.openAdvancedSearch() },
@@ -1321,7 +1387,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Search", maxLines = 1) }
                                     )
                                 }
-                                if (preferences.featureDuplicateFinderEnabled) {
+                                if (operatingMode.allowsDuplicateFinder() && preferences.featureDuplicateFinderEnabled) {
                                     NavigationRailItem(
                                         selected = false,
                                         onClick = { viewModel.openDuplicateFinder() },
@@ -1337,18 +1403,20 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Themes", maxLines = 1) }
                                     )
                                 }
-                                NavigationRailItem(
-                                    selected = showWorkstationStudio,
-                                    onClick = {
-                                        workstationInitialFile = null
-                                        workstationInitialTab = WorkstationStudioTab.GIT
-                                        showWorkstationStudio = true
-                                    },
-                                    icon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = "Workstation") },
-                                    label = { Text("Studio", maxLines = 1) }
-                                )
+                                if (operatingMode.allowsWorkstationHub()) {
+                                    NavigationRailItem(
+                                        selected = showWorkstationStudio,
+                                        onClick = {
+                                            workstationInitialFile = null
+                                            workstationInitialTab = WorkstationStudioTab.GIT
+                                            showWorkstationStudio = true
+                                        },
+                                        icon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = "Workstation") },
+                                        label = { Text("Studio", maxLines = 1) }
+                                    )
+                                }
                             }
-                            if (preferences.featureDesktopShortcutsEnabled) {
+                            if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                                 NavigationRailItem(
                                     selected = showShortcutsDialog,
                                     onClick = { showShortcutsDialog = true },
@@ -1496,6 +1564,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             viewModel.toggleInlineInfo(paneState.id, key, node, isDrive, total, free)
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
+                                        onNavigateHome = { viewModel.navigateHome(paneState.id) },
                                         modifier = Modifier.weight(1f).fillMaxWidth()
                                     )
                                 }
@@ -1551,6 +1620,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             viewModel.toggleInlineInfo(PaneId.LEFT, key, node, isDrive, total, free)
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
+                                        onNavigateHome = { viewModel.navigateHome(PaneId.LEFT) },
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxHeight()
@@ -1638,6 +1708,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             viewModel.toggleInlineInfo(PaneId.RIGHT, key, node, isDrive, total, free)
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
+                                        onNavigateHome = { viewModel.navigateHome(PaneId.RIGHT) },
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxHeight()
@@ -1695,6 +1766,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             viewModel.toggleInlineInfo(PaneId.LEFT, key, node, isDrive, total, free)
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
+                                        onNavigateHome = { viewModel.navigateHome(PaneId.LEFT) },
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxWidth()
@@ -1781,6 +1853,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                             viewModel.toggleInlineInfo(PaneId.RIGHT, key, node, isDrive, total, free)
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
+                                        onNavigateHome = { viewModel.navigateHome(PaneId.RIGHT) },
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxWidth()
@@ -1880,6 +1953,9 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 TransferActionBar(
                     activePaneId = activePaneId,
                     selectedCount = activePane.selectedIds.size,
+                    operatingMode = operatingMode,
+                    preferences = preferences,
+                    appShortcuts = appHubCallbacks,
                     clipboardCount = clipboard?.nodes?.size ?: 0,
                     onCopyToOpposite = { viewModel.transferSelectedToOpposite(move = false) },
                     onMoveToOpposite = { viewModel.transferSelectedToOpposite(move = true) },
@@ -1902,11 +1978,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     onShare = { viewModel.selectedNodes(activePaneId).firstOrNull()?.let(viewModel::shareNode) },
                     onNewFolder = { activeDialog = ActiveDialog.NEW_FOLDER },
                     onNewFile = { activeDialog = ActiveDialog.NEW_FILE },
-                    onImportMedia = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
+                    onImportMedia = { showMediaImportBrowser = true },
                     onSelectAll = { viewModel.selectAll(activePaneId) },
                     onSwapPanes = { viewModel.swapPanes() },
                     onOpenAddons = { viewModel.openAddonManager() },
@@ -2206,7 +2278,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 oppositePaneLabel = viewModel.getOppositePane().currentLabel,
                 addonMatchesSelection = viewModel.addonExecutor::actionMatchesSelection,
                 readmeText = remember(showAddonManager) { viewModel.getAddonsReadmeText() },
-                onImportPackage = { addonPickerLauncher.launch(arrayOf("*/*")) },
+                onImportPackage = { showAddonImportBrowser = true },
                 onCreateStarterTemplate = viewModel::createAddonTemplate,
                 onOpenAddonsFolder = viewModel::openAddonsFolder,
                 onToggleEnabled = viewModel::toggleAddonEnabled,
@@ -2231,19 +2303,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onExportThemeToWorkspace = viewModel::exportThemeToWorkspace,
                 onExportThemeWithPicker = { spec ->
                     pendingExportTheme = spec
-                    val fileName = "${viewModel.themeRepository.slugifyFileName(spec.name)}.pvtheme"
-                    themeExportLauncher.launch(fileName)
+                    showThemeExportBrowser = true
                 },
                 onShareTheme = viewModel::shareTheme,
-                onImportTheme = { themeImportLauncher.launch(arrayOf("*/*")) },
+                onImportTheme = { showThemeImportBrowser = true },
                 onDeleteTheme = viewModel::deleteCustomTheme,
                 onPickBackgroundImage = { themeIdHint, onReady ->
                     pendingWallpaperCallback = themeIdHint to onReady
-                    wallpaperPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    showWallpaperBrowser = true
                 },
-                onImportFont = { fontImportLauncher.launch(arrayOf("*/*")) },
+                onImportFont = { showFontImportBrowser = true },
                 onSelectUiFont = viewModel::setActiveUiFont,
                 onSelectMonoFont = viewModel::setActiveMonoFont,
                 onDeleteFont = viewModel::deleteInstalledFont,
@@ -2320,7 +2389,8 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onRequestAllFilesAccess = { requestFullStorageAccess() },
                 onMountAndroidDataSaf = {
                     showSettingsSheet = false
-                    safFolderLauncher.launch(viewModel.repository.androidDataSafInitialUri())
+                    mountBrowserInitialPath = "/storage/emulated/0/Android/data"
+                    showFolderMountBrowser = true
                 },
                 onSetFeatureEnabled = viewModel::setFeatureEnabled,
                 onSetAllFeaturesEnabled = viewModel::setAllFeaturesEnabled,
@@ -2346,17 +2416,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onRemoveBookmark = viewModel::removeSafBookmark,
             onMountSafFolder = {
                 viewModel.setActivePane(paneId)
-                safFolderLauncher.launch(null)
+                mountBrowserInitialPath = null
+                showFolderMountBrowser = true
             },
             onImportMedia = {
                 viewModel.setActivePane(paneId)
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                )
+                showMediaImportBrowser = true
             },
             onImportDocs = {
                 viewModel.setActivePane(paneId)
-                docsPickerLauncher.launch(arrayOf("*/*"))
+                showDocsImportBrowser = true
             },
             onSyncOpposite = { viewModel.syncOppositeToActive() },
             onDismiss = { storageSheetPane = null }
@@ -2389,6 +2458,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             oppositeLabel = oppPane.currentLabel,
             clipboard = clipboard,
             rootActive = rootActive,
+            operatingMode = operatingMode,
             onOpen = { viewModel.openNodeFromContextMenu(cmPaneId, cmNode) },
             onViewAs = { mode -> viewModel.openNodeAs(cmPaneId, cmNode, mode) },
             onHexEdit = { viewModel.openHexEditor(cmNode) },
@@ -2490,6 +2560,14 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (toOpposite) viewModel.extractArchiveToOpposite(node)
                 else viewModel.extractArchiveHere(activePaneId, node)
             },
+            onPrepareSplitBundle = { onReady ->
+                viewModel.prepareSplitBundle(
+                    result = result,
+                    onReady = onReady,
+                    onError = { /* error snackbar emitted by ViewModel */ }
+                )
+            },
+            onOpenExtractedApk = { apkFile -> viewModel.openApkExternally(apkFile) },
             onInspectArchiveEntries = {
                 val node = viewModel.repository.fileNodeFromLocal(result.file)
                 viewModel.dismissPackageInspector()
@@ -2750,16 +2828,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         )
     }
 
-    if (showCommandPalette && preferences.featureCommandPaletteEnabled) {
-        val paletteActions = remember(activePaneId, activePane.currentLabel, bookmarks, recycleBinItems.size, operationJobs, remoteProfiles.size, preferences) {
+    if (showCommandPalette && operatingMode.allowsCommandPalette() && preferences.featureCommandPaletteEnabled) {
+        val paletteActions = remember(activePaneId, activePane.currentLabel, bookmarks, recycleBinItems.size, operationJobs, remoteProfiles.size, preferences, operatingMode) {
             buildList {
                 if (preferences.featureRecycleBinEnabled) {
                     add(CommandAction("recycle_bin", "Open Recycle Bin", "Storage", "${recycleBinItems.size} item(s)", icon = Icons.Rounded.DeleteOutline) { viewModel.openRecycleBin() })
                 }
-                if (preferences.featureOperationQueueEnabled) {
+                if (operatingMode.allowsOperationCenter() && preferences.featureOperationQueueEnabled) {
                     add(CommandAction("ops_center", "Operation Queue & Diagnostics", "System", "${operationJobs.count { it.isActive }} active job(s)", icon = Icons.Rounded.History) { viewModel.openOperationCenter() })
                 }
-                if (preferences.featureRemoteStorageEnabled) {
+                if (operatingMode.allowsRemoteDrives() && preferences.featureRemoteStorageEnabled) {
                     add(CommandAction("remote", "Remote & Cloud Drives", "Network", "${remoteProfiles.size} saved drive(s)", icon = Icons.Rounded.Cloud) { viewModel.openRemoteSheet() })
                 }
                 if (preferences.featureFolderTabsEnabled) {
@@ -2768,13 +2846,13 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (preferences.featureBookmarksEnabled) {
                     add(CommandAction("bookmark", "Pin / Unpin Current Folder", "Bookmarks", activePane.currentLabel, icon = Icons.Rounded.Bookmark) { viewModel.togglePaneBookmark(activePaneId) })
                 }
-                if (preferences.featureDiskMapEnabled) {
+                if (operatingMode.allowsDiskMap() && preferences.featureDiskMapEnabled) {
                     add(CommandAction("disk_map", "Disk Map Analyzer", "Tools", activePane.currentLabel, icon = Icons.Rounded.PieChart) { viewModel.openDiskMap(activePaneId) })
                 }
-                if (preferences.featureAdvancedSearchEnabled) {
+                if (operatingMode.allowsAdvancedSearch() && preferences.featureAdvancedSearchEnabled) {
                     add(CommandAction("adv_search", "Advanced Search", "Tools", "Filter by size, date, extension", "Ctrl+F", icon = Icons.Rounded.ManageSearch) { viewModel.openAdvancedSearch() })
                 }
-                if (preferences.featureDuplicateFinderEnabled) {
+                if (operatingMode.allowsDuplicateFinder() && preferences.featureDuplicateFinderEnabled) {
                     add(CommandAction("dup_finder", "Duplicate Finder & Fixer", "Tools", activePane.currentLabel, icon = Icons.Rounded.FilterNone) { viewModel.openDuplicateFinder() })
                 }
                 if (preferences.featureThemeStudioEnabled) {
@@ -2786,69 +2864,83 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 if (preferences.featureVideoLibraryEnabled) {
                     add(CommandAction("video", "Video Library", "Media", "Browse & play video", icon = Icons.Rounded.VideoLibrary) { viewModel.openVideoLibrary() })
                 }
-                if (preferences.featureAppManagerEnabled) {
+                if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                     add(CommandAction("apps", "App & Package Manager", "System", "Inspect, export APKs", icon = Icons.Rounded.Android) { viewModel.openAppManager() })
                 }
-                if (preferences.featureAddonsEnabled) {
+                if (operatingMode.allowsAddons() && preferences.featureAddonsEnabled) {
                     add(CommandAction("addons", "Add-ons Manager", "Tools", "Extend workspace tools", icon = Icons.Rounded.Extension) { viewModel.openAddonManager() })
                 }
-                add(CommandAction("workstation_studio", "Developer Workstation Studio", "Dev", "Git, DEX/Smali, SQLite, Logcat", icon = Icons.Rounded.DeveloperMode) {
-                    workstationInitialFile = null
-                    workstationInitialTab = WorkstationStudioTab.GIT
-                    showWorkstationStudio = true
-                })
-                add(CommandAction("git_client", "Git Client", "Dev", activePane.currentLabel, icon = Icons.Rounded.AccountTree) {
-                    val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
-                    gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
-                })
-                add(CommandAction("logcat_viewer", "Live Logcat & Issue Finder", "Dev", "Highlight errors & detect issues", icon = Icons.Rounded.BugReport) {
-                    logcatTargetState = true to null
-                })
-                add(CommandAction("dex_smali_studio", "DEX Decompiler & Recompiler", "Dev", "Inspect & edit DEX / APK bytecode", icon = Icons.Rounded.Android) {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
-                        dexTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.DEX_SMALI
+                if (operatingMode.allowsWorkstationHub()) {
+                    add(CommandAction("workstation_studio", "Developer Workstation Studio", "Dev", "Git, DEX/Smali, SQLite, Logcat", icon = Icons.Rounded.DeveloperMode) {
+                        workstationInitialFile = null
+                        workstationInitialTab = WorkstationStudioTab.GIT
                         showWorkstationStudio = true
-                    }
-                })
-                add(CommandAction("apk_signer", "APK Signer & Verifier", "Dev", "Sign v1/v2/v3, generate keystore, verify", icon = Icons.Rounded.Security) {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && sel.extension.equals("apk", true)) {
-                        apkSignerTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.APK_SIGNER
-                        showWorkstationStudio = true
-                    }
-                })
-                add(CommandAction("smali_editor", "Smali Bytecode Editor", "Dev", "Syntax check, outline & opcodes", icon = Icons.Rounded.Code) {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && sel.extension.equals("smali", true)) {
-                        smaliTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
-                        showWorkstationStudio = true
-                    }
-                })
-                add(CommandAction("sqlite_browser", "SQLite Browser & Editor", "Dev", "Browse tables & run SQL", icon = Icons.Rounded.Storage) {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
-                        sqliteTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.DATABASE
-                        showWorkstationStudio = true
-                    }
-                })
+                    })
+                }
+                if (operatingMode.allowsGit()) {
+                    add(CommandAction("git_client", "Git Client", "Dev", activePane.currentLabel, icon = Icons.Rounded.AccountTree) {
+                        val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
+                        gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
+                    })
+                }
+                if (operatingMode.allowsLogcat()) {
+                    add(CommandAction("logcat_viewer", "Live Logcat & Issue Finder", "Dev", "Highlight errors & detect issues", icon = Icons.Rounded.BugReport) {
+                        logcatTargetState = true to null
+                    })
+                }
+                if (operatingMode.allowsDexSmali()) {
+                    add(CommandAction("dex_smali_studio", "DEX Decompiler & Recompiler", "Dev", "Inspect & edit DEX / APK bytecode", icon = Icons.Rounded.Android) {
+                        val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                        if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
+                            dexTargetFile = sel
+                        } else {
+                            workstationInitialFile = sel
+                            workstationInitialTab = WorkstationStudioTab.DEX_SMALI
+                            showWorkstationStudio = true
+                        }
+                    })
+                }
+                if (operatingMode.allowsApkSigner()) {
+                    add(CommandAction("apk_signer", "APK Signer & Verifier", "Dev", "Sign v1/v2/v3, generate keystore, verify", icon = Icons.Rounded.Security) {
+                        val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                        if (sel != null && sel.extension.equals("apk", true)) {
+                            apkSignerTargetFile = sel
+                        } else {
+                            workstationInitialFile = sel
+                            workstationInitialTab = WorkstationStudioTab.APK_SIGNER
+                            showWorkstationStudio = true
+                        }
+                    })
+                }
+                if (operatingMode.allowsSmaliEditor()) {
+                    add(CommandAction("smali_editor", "Smali Bytecode Editor", "Dev", "Syntax check, outline & opcodes", icon = Icons.Rounded.Code) {
+                        val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                        if (sel != null && sel.extension.equals("smali", true)) {
+                            smaliTargetFile = sel
+                        } else {
+                            workstationInitialFile = sel
+                            workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
+                            showWorkstationStudio = true
+                        }
+                    })
+                }
+                if (operatingMode.allowsSqlite()) {
+                    add(CommandAction("sqlite_browser", "SQLite Browser & Editor", "Dev", "Browse tables & run SQL", icon = Icons.Rounded.Storage) {
+                        val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
+                        if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
+                            sqliteTargetFile = sel
+                        } else {
+                            workstationInitialFile = sel
+                            workstationInitialTab = WorkstationStudioTab.DATABASE
+                            showWorkstationStudio = true
+                        }
+                    })
+                }
                 if (preferences.featureDualPaneEnabled) {
                     add(CommandAction("layout", "Cycle Layout Mode", "View", "Split vertical / horizontal / single", "F9", icon = Icons.Rounded.ViewColumn) { viewModel.cycleLayoutMode() })
                 }
                 add(CommandAction("settings", "Settings", "System", "Preferences & permissions", "F10", icon = Icons.Rounded.Settings) { showSettingsSheet = true })
-                if (preferences.featureDesktopShortcutsEnabled) {
+                if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                     add(CommandAction("shortcuts", "Keyboard Shortcuts", "Help", "Desktop keybindings", "F1", icon = Icons.Rounded.Keyboard) { showShortcutsDialog = true })
                 }
                 if (preferences.featureBookmarksEnabled) {
@@ -3059,113 +3151,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             videoCount = videoItems.size,
             recycleBinCount = recycleBinItems.size,
             basketCount = basketItems.size,
-            callbacks = AppHubCallbacks(
-                onOpenLocation = { id -> viewModel.openLocationById(id) },
-                onOpenMusic = { viewModel.openMusicLibrary() },
-                onOpenVideo = { viewModel.openVideoLibrary() },
-                onOpenMediaFolder = { viewModel.openLocationById("app_media") },
-                onOpenDocumentsFolder = { viewModel.openLocationById("app_docs") },
-                onOpenTextEditor = { showIdeChooser = true },
-                onOpenThemeStudio = { viewModel.openThemeStudio() },
-                onOpenRecycleBin = { viewModel.openRecycleBin() },
-                onOpenBasket = { showBasketSheet = true },
-                onOpenAppManager = { viewModel.openAppManager() },
-                onOpenArchiveStudio = { activeDialog = ActiveDialog.CREATE_UNIFIED },
-                onOpenPaneCompare = {
-                    val engine = WorkspaceProductivityEngine(context)
-                    paneCompareResult = engine.comparePanes(leftPane.files, rightPane.files)
-                },
-                onOpenBatchRename = {
-                    val sel = viewModel.selectedNodes(activePaneId)
-                    if (sel.isEmpty()) {
-                        viewModel.notifyMessage("Select one or more files first to batch rename")
-                    } else {
-                        showBatchRenameSheet = true
-                    }
-                },
-                onOpenRemote = { viewModel.openRemoteSheet() },
-                onOpenDiskMap = { viewModel.openDiskMap(activePaneId) },
-                onOpenAdvancedSearch = { viewModel.openAdvancedSearch() },
-                onOpenDuplicateFinder = { viewModel.openDuplicateFinder() },
-                onOpenOperationCenter = { viewModel.openOperationCenter() },
-                onOpenAddons = { viewModel.openAddonManager() },
-                onOpenWorkstationHub = { tab ->
-                    workstationInitialFile = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    workstationInitialTab = tab
-                    showWorkstationStudio = true
-                },
-                onOpenGit = {
-                    val dir = activePane.currentPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) } ?: viewModel.repository.workspaceDir
-                    gitClientDir = if (dir.isDirectory) dir else viewModel.repository.workspaceDir
-                },
-                onOpenDexSmali = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && (sel.extension.equals("apk", true) || sel.extension.equals("dex", true))) {
-                        dexTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.DEX_SMALI
-                        showWorkstationStudio = true
-                    }
-                },
-                onOpenApkSigner = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && sel.extension.equals("apk", true)) {
-                        apkSignerTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.APK_SIGNER
-                        showWorkstationStudio = true
-                    }
-                },
-                onOpenSmaliEditor = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && sel.extension.equals("smali", true)) {
-                        smaliTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.SMALI_EDITOR
-                        showWorkstationStudio = true
-                    }
-                },
-                onOpenSqlite = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    if (sel != null && (sel.extension.equals("db", true) || sel.extension.equals("sqlite", true) || sel.extension.equals("sqlite3", true))) {
-                        sqliteTargetFile = sel
-                    } else {
-                        workstationInitialFile = sel
-                        workstationInitialTab = WorkstationStudioTab.DATABASE
-                        showWorkstationStudio = true
-                    }
-                },
-                onOpenLogcat = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()?.let { java.io.File(it.path) }
-                    logcatTargetState = true to sel?.takeIf { it.isFile && (it.extension.equals("log", true) || it.extension.equals("txt", true)) }
-                },
-                onOpenHexEditor = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull { !it.isDirectory }
-                    if (sel != null) {
-                        viewModel.openHexEditor(sel)
-                    } else {
-                        showIdeChooser = true
-                    }
-                },
-                onOpenValhallaHall = {
-                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
-                    val intent = Intent(context, com.example.valhalla.ValhallaHallActivity::class.java)
-                    if (sel != null && !sel.isDirectory) {
-                        val lower = sel.name.lowercase()
-                        if (lower.endsWith(".tar") || lower.endsWith(".tar.md5") || lower.endsWith(".pit") || lower.endsWith(".md5")) {
-                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
-                        }
-                    }
-                    context.startActivity(intent)
-                },
-                onOpenCommandPalette = { viewModel.openCommandPalette() },
-                onOpenModeSelector = { showModeSelector = true },
-                onOpenShortcuts = { showShortcutsDialog = true },
-                onOpenSettings = { showSettingsSheet = true }
-            ),
+            callbacks = appHubCallbacks,
             onDismiss = { showAppsHub = false }
         )
     }
@@ -3223,6 +3209,188 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 showBatchRenameSheet = false
             },
             onClose = { showBatchRenameSheet = false }
+        )
+    }
+
+    // Built-in self-sufficient PaneVault file & folder browser dialogs
+    if (showFolderMountBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.PICK_FOLDER,
+            title = "Open or Pin Folder",
+            subtitle = "Browse PaneVault storage directly",
+            initialFolderPath = mountBrowserInitialPath,
+            onFolderSelected = { dirPath, dirUri, dirBackend ->
+                showFolderMountBrowser = false
+                if (dirUri != null && dirBackend == com.example.data.BackendType.SAF) {
+                    viewModel.onSafFolderMounted(dirUri)
+                } else {
+                    val loc = com.example.data.StorageLocation(
+                        id = "pv_picked:${dirPath.hashCode()}",
+                        label = java.io.File(dirPath).name.ifBlank { "Folder" },
+                        subtitle = dirPath,
+                        path = dirPath,
+                        backend = dirBackend
+                    )
+                    viewModel.navigateToLocation(activePaneId, loc)
+                }
+            },
+            onDismiss = { showFolderMountBrowser = false }
+        )
+    }
+
+    if (showMediaImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_MULTIPLE_FILES,
+            title = "Import Photos & Videos",
+            subtitle = "Select media from PaneVault storage",
+            extensionFilter = listOf("jpg", "jpeg", "png", "webp", "gif", "heic", "mp4", "mkv", "mov", "webm", "avi"),
+            filterLabel = "Media",
+            onFilesSelected = { nodes ->
+                showMediaImportBrowser = false
+                if (nodes.isNotEmpty()) {
+                    mainScope.launch {
+                        val uris = nodes.mapNotNull { resolvePaneVaultNodeToUri(context, it) }
+                        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
+                    }
+                }
+            },
+            onDismiss = { showMediaImportBrowser = false }
+        )
+    }
+
+    if (showDocsImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_MULTIPLE_FILES,
+            title = "Import Documents & Files",
+            subtitle = "Select files from PaneVault storage",
+            onFilesSelected = { nodes ->
+                showDocsImportBrowser = false
+                if (nodes.isNotEmpty()) {
+                    mainScope.launch {
+                        val uris = nodes.mapNotNull { resolvePaneVaultNodeToUri(context, it) }
+                        if (uris.isNotEmpty()) viewModel.importUrisIntoActivePane(uris)
+                    }
+                }
+            },
+            onDismiss = { showDocsImportBrowser = false }
+        )
+    }
+
+    if (showAddonImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Import Add-on Package",
+            subtitle = "Choose a .pvaddon, .zip, or .json package",
+            extensionFilter = listOf("pvaddon", "zip", "json"),
+            filterLabel = "Add-ons",
+            onFilesSelected = { nodes ->
+                showAddonImportBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                mainScope.launch {
+                    resolvePaneVaultNodeToUri(context, picked)?.let(viewModel::installAddonFromUri)
+                }
+            },
+            onDismiss = { showAddonImportBrowser = false }
+        )
+    }
+
+    if (showThemeImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Import Theme File",
+            subtitle = "Choose a .pvtheme or .json theme",
+            extensionFilter = listOf("pvtheme", "json"),
+            filterLabel = "Themes",
+            onFilesSelected = { nodes ->
+                showThemeImportBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                mainScope.launch {
+                    resolvePaneVaultNodeToUri(context, picked)?.let(viewModel::importThemeFromUri)
+                }
+            },
+            onDismiss = { showThemeImportBrowser = false }
+        )
+    }
+
+    if (showThemeExportBrowser) {
+        val spec = pendingExportTheme
+        val defaultName = spec?.let { "${viewModel.themeRepository.slugifyFileName(it.name)}.pvtheme" } ?: "theme.pvtheme"
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.SAVE_AS,
+            title = "Export Theme File",
+            subtitle = "Save directly inside PaneVault storage",
+            defaultSaveFileName = defaultName,
+            onSaveTargetSelected = { dirPath, dirUri, dirBackend, fileName ->
+                showThemeExportBrowser = false
+                val exportSpec = pendingExportTheme
+                pendingExportTheme = null
+                if (exportSpec != null) {
+                    mainScope.launch {
+                        val json = viewModel.themeRepository.buildPortableJson(exportSpec)
+                        writeBytesToPaneVaultTarget(
+                            context = context,
+                            dirPath = dirPath,
+                            dirUri = dirUri,
+                            dirBackend = dirBackend,
+                            fileName = fileName,
+                            bytes = json.toByteArray(Charsets.UTF_8),
+                            mimeType = "application/json"
+                        ).fold(
+                            onSuccess = { saved -> viewModel.notifyMessage("Exported theme to $saved") },
+                            onFailure = { err -> viewModel.notifyMessage(err.message ?: "Theme export failed") }
+                        )
+                    }
+                }
+            },
+            onDismiss = {
+                showThemeExportBrowser = false
+                pendingExportTheme = null
+            }
+        )
+    }
+
+    if (showFontImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Import Custom Font",
+            subtitle = "Choose a .ttf or .otf font file",
+            extensionFilter = listOf("ttf", "otf"),
+            filterLabel = "Fonts",
+            onFilesSelected = { nodes ->
+                showFontImportBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                mainScope.launch {
+                    resolvePaneVaultNodeToUri(context, picked)?.let(viewModel::installFontFromUri)
+                }
+            },
+            onDismiss = { showFontImportBrowser = false }
+        )
+    }
+
+    if (showWallpaperBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Choose Theme Wallpaper",
+            subtitle = "Pick an image from PaneVault storage",
+            extensionFilter = listOf("jpg", "jpeg", "png", "webp"),
+            filterLabel = "Images",
+            onFilesSelected = { nodes ->
+                showWallpaperBrowser = false
+                val cb = pendingWallpaperCallback
+                pendingWallpaperCallback = null
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                if (cb != null) {
+                    mainScope.launch {
+                        resolvePaneVaultNodeToUri(context, picked)?.let { uri ->
+                            viewModel.importWallpaperForTheme(uri, cb.first, cb.second)
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                showWallpaperBrowser = false
+                pendingWallpaperCallback = null
+            }
         )
     }
 }

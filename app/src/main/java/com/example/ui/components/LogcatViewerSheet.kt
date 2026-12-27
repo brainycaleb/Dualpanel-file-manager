@@ -7,8 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -158,46 +156,9 @@ fun LogcatViewerSheet(
         if (exportFilteredOnly) filteredEntries.map { it.second } else entries
     }
 
-    val importDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            activeLocalFile = null
-            activeUri = uri
-            activeUriLabel = LogAnalysisEngine.resolveUriDisplayName(context, uri)
-            highlightedIndex = -1
-            activeTab = 0
-        }
-    }
-
-    val exportDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val exportList = entriesForExport
-            val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
-            scope.launch {
-                LogAnalysisEngine.exportLogsToUri(
-                    context = context,
-                    uri = uri,
-                    entries = exportList,
-                    issues = exportIssues,
-                    includeIssuesHeader = exportIncludeIssues,
-                    sourceLabel = sourceLabel
-                ).fold(
-                    onSuccess = { count ->
-                        val name = LogAnalysisEngine.resolveUriDisplayName(context, uri)
-                        statusBanner = "Exported $count lines to $name"
-                        Toast.makeText(context, "Exported $count logcat lines", Toast.LENGTH_SHORT).show()
-                    },
-                    onFailure = { err ->
-                        statusBanner = "Export failed: ${err.message}"
-                        Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
-                    }
-                )
-            }
-        }
-    }
+    var showImportBrowser by remember { mutableStateOf(false) }
+    var showExportBrowser by remember { mutableStateOf(false) }
+    var pendingExportName by remember { mutableStateOf("logcat.log") }
 
     fun openImportPicker() {
         savedAppLogs = LogAnalysisEngine.listSavedLogsInAppDir(context)
@@ -606,7 +567,7 @@ fun LogcatViewerSheet(
             savedAppLogs = savedAppLogs,
             onBrowseDevice = {
                 showImportDialog = false
-                importDocumentLauncher.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+                showImportBrowser = true
             },
             onPickLocalFile = { picked ->
                 showImportDialog = false
@@ -635,7 +596,8 @@ fun LogcatViewerSheet(
                 showExportDialog = false
                 val ext = if (exportAsLogExtension) "log" else "txt"
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                exportDocumentLauncher.launch("logcat_$stamp.$ext")
+                pendingExportName = "logcat_$stamp.$ext"
+                showExportBrowser = true
             },
             onSaveToDpfLogs = {
                 showExportDialog = false
@@ -656,6 +618,70 @@ fun LogcatViewerSheet(
                 Toast.makeText(context, "Copied ${exportList.size} logcat lines", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showExportDialog = false }
+        )
+    }
+
+    if (showImportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Import Logcat File",
+            subtitle = "Browse PaneVault storage directly",
+            extensionFilter = listOf("log", "txt"),
+            filterLabel = "Log Files",
+            onFilesSelected = { nodes ->
+                showImportBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    val staged = stagePaneVaultNodeToFile(context, picked, "logcat_imports")
+                    if (staged != null) {
+                        activeUri = null
+                        activeUriLabel = picked.name
+                        activeLocalFile = staged
+                        highlightedIndex = -1
+                        activeTab = 0
+                    } else {
+                        statusBanner = "Could not open ${picked.name}"
+                    }
+                }
+            },
+            onDismiss = { showImportBrowser = false }
+        )
+    }
+
+    if (showExportBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.SAVE_AS,
+            title = "Export Logcat File",
+            subtitle = "Save directly via PaneVault",
+            defaultSaveFileName = pendingExportName,
+            onSaveTargetSelected = { dirPath, dirUri, dirBackend, fileName ->
+                showExportBrowser = false
+                val exportList = entriesForExport
+                val exportIssues = if (exportIncludeIssues) LogAnalysisEngine.detectIssues(exportList) else emptyList()
+                scope.launch {
+                    val text = LogAnalysisEngine.buildExportText(exportList, exportIssues, exportIncludeIssues, sourceLabel)
+                    writeBytesToPaneVaultTarget(
+                        context = context,
+                        dirPath = dirPath,
+                        dirUri = dirUri,
+                        dirBackend = dirBackend,
+                        fileName = fileName,
+                        bytes = text.toByteArray(Charsets.UTF_8),
+                        mimeType = "text/plain"
+                    ).fold(
+                        onSuccess = { saved ->
+                            onRefreshFiles()
+                            statusBanner = "Exported ${exportList.size} lines to $saved"
+                            Toast.makeText(context, "Exported ${exportList.size} logcat lines", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            statusBanner = "Export failed: ${err.message}"
+                            Toast.makeText(context, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+            },
+            onDismiss = { showExportBrowser = false }
         )
     }
 }

@@ -50,6 +50,20 @@ data class InstalledAppInfo(
 )
 
 @Immutable
+data class SplitApkEntryInfo(
+    val entryName: String,
+    val sizeBytes: Long,
+    val isBase: Boolean
+)
+
+@Immutable
+data class ExtractedSplitBundleResult(
+    val outputDir: File,
+    val extractedApks: List<File>,
+    val extractedObbs: List<File>
+)
+
+@Immutable
 data class PackageInspectResult(
     val file: File,
     val bundleType: String, // "APK", "APKM", "XAPK", "APKS"
@@ -66,7 +80,10 @@ data class PackageInspectResult(
     val obbEntries: List<String>,
     val totalSizeBytes: Long,
     val isInstalledOnDevice: Boolean,
-    val installedVersionName: String? = null
+    val installedVersionName: String? = null,
+    val splitDetails: List<SplitApkEntryInfo> = emptyList(),
+    val isAbiCompatible: Boolean = true,
+    val isMinSdkCompatible: Boolean = true
 )
 
 /**
@@ -167,6 +184,9 @@ class AppPackageRepository(
         val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode
         else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
         val installed = getPackageInfoCompat(pkgInfo.packageName, includeDetails = false)
+        val minSdkVal = appInfo?.minSdkVersion ?: 0
+        val abiCompat = abis.isEmpty() || abis.any { it in Build.SUPPORTED_ABIS }
+        val sdkCompat = minSdkVal == 0 || minSdkVal <= Build.VERSION.SDK_INT
         return PackageInspectResult(
             file = file,
             bundleType = "APK",
@@ -174,7 +194,7 @@ class AppPackageRepository(
             packageName = pkgInfo.packageName,
             versionName = pkgInfo.versionName ?: "—",
             versionCode = vCode,
-            minSdk = appInfo?.minSdkVersion ?: 0,
+            minSdk = minSdkVal,
             targetSdk = appInfo?.targetSdkVersion ?: 0,
             permissions = pkgInfo.requestedPermissions?.toList().orEmpty(),
             abis = abis,
@@ -183,7 +203,10 @@ class AppPackageRepository(
             obbEntries = emptyList(),
             totalSizeBytes = file.length(),
             isInstalledOnDevice = installed != null,
-            installedVersionName = installed?.versionName
+            installedVersionName = installed?.versionName,
+            splitDetails = listOf(SplitApkEntryInfo(file.name, file.length(), isBase = true)),
+            isAbiCompatible = abiCompat,
+            isMinSdkCompatible = sdkCompat
         )
     }
 
@@ -200,12 +223,32 @@ class AppPackageRepository(
         val obbs = mutableListOf<String>()
         var certSha256 = "—"
 
+        val splitDetailsList = mutableListOf<SplitApkEntryInfo>()
         ZipFile(file).use { zf ->
             val entries = zf.entries().asSequence().toList()
             for (e in entries) {
                 val n = e.name
                 when {
-                    n.endsWith(".apk", ignoreCase = true) -> splits.add(n)
+                    n.endsWith(".apk", ignoreCase = true) -> {
+                        splits.add(n)
+                        val lower = n.substringAfterLast('/').lowercase(Locale.ROOT)
+                        val isBase = lower == "base.apk" ||
+                            (lower != "config.apk" && !lower.startsWith("split_") && !lower.startsWith("config."))
+                        splitDetailsList.add(
+                            SplitApkEntryInfo(
+                                entryName = n,
+                                sizeBytes = e.size.coerceAtLeast(0L),
+                                isBase = isBase
+                            )
+                        )
+                        // Collect ABI hints from split filenames (e.g. split_config.arm64_v8a.apk)
+                        when {
+                            lower.contains("arm64_v8a") || lower.contains("arm64-v8a") -> abis.add("arm64-v8a")
+                            lower.contains("armeabi_v7a") || lower.contains("armeabi-v7a") -> abis.add("armeabi-v7a")
+                            lower.contains("x86_64") -> abis.add("x86_64")
+                            lower.contains("x86") -> abis.add("x86")
+                        }
+                    }
                     n.endsWith(".obb", ignoreCase = true) -> obbs.add(n)
                     n.equals("manifest.json", ignoreCase = true) || n.equals("info.json", ignoreCase = true) -> {
                         val txt = runCatching { zf.getInputStream(e).bufferedReader().readText() }.getOrNull()
@@ -216,8 +259,8 @@ class AppPackageRepository(
                                 appName = obj.optString("name", obj.optString("app_name", appName))
                                 versionName = obj.optString("version_name", obj.optString("release_version", versionName))
                                 versionCode = obj.optLong("version_code", obj.optLong("versioncode", versionCode))
-                                minSdk = obj.optInt("min_sdk_version", minSdk)
-                                targetSdk = obj.optInt("target_sdk_version", targetSdk)
+                                minSdk = obj.optInt("min_sdk_version", obj.optInt("min_api", minSdk))
+                                targetSdk = obj.optInt("target_sdk_version", obj.optInt("target_api", targetSdk))
                                 val permArr = obj.optJSONArray("permissions")
                                 if (permArr != null) {
                                     for (i in 0 until permArr.length()) {
@@ -260,6 +303,9 @@ class AppPackageRepository(
             }
         }
 
+        val sortedAbis = abis.sorted()
+        val abiCompat = sortedAbis.isEmpty() || sortedAbis.any { it in Build.SUPPORTED_ABIS }
+        val sdkCompat = minSdk == 0 || minSdk <= Build.VERSION.SDK_INT
         val installed = if (pkgName != "Unknown") getPackageInfoCompat(pkgName, includeDetails = false) else null
         return PackageInspectResult(
             file = file,
@@ -271,14 +317,67 @@ class AppPackageRepository(
             minSdk = minSdk,
             targetSdk = targetSdk,
             permissions = permissions.sorted(),
-            abis = abis.sorted(),
+            abis = sortedAbis,
             certSha256 = certSha256,
             splitApkEntries = splits.sorted(),
             obbEntries = obbs.sorted(),
             totalSizeBytes = file.length(),
             isInstalledOnDevice = installed != null,
-            installedVersionName = installed?.versionName
+            installedVersionName = installed?.versionName,
+            splitDetails = splitDetailsList.sortedWith(compareByDescending<SplitApkEntryInfo> { it.isBase }.thenBy { it.entryName }),
+            isAbiCompatible = abiCompat,
+            isMinSdkCompatible = sdkCompat
         )
+    }
+
+    /**
+     * Play Creator Program-compliant split-bundle extractor for `.apkm`, `.xapk`, and `.apks`.
+     * Safely unpacks all `.apk` splits and `.obb` assets (with strict Zip-Slip path guards) so
+     * users can inspect, verify, or hand them off via zero-permission `Intent.ACTION_VIEW`.
+     */
+    suspend fun extractAndVerifySplitBundle(
+        bundleFile: File,
+        outputDir: File
+    ): Result<ExtractedSplitBundleResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(bundleFile.exists() && bundleFile.isFile) { "Bundle file not found" }
+            outputDir.mkdirs()
+            val canonicalOut = outputDir.canonicalPath + File.separator
+            val extractedApks = mutableListOf<File>()
+            val extractedObbs = mutableListOf<File>()
+            val buffer = ByteArray(64 * 1024)
+
+            ZipFile(bundleFile).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    val lower = entry.name.lowercase(Locale.ROOT)
+                    if (!lower.endsWith(".apk") && !lower.endsWith(".obb")) continue
+                    val safeLeaf = entry.name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val target = File(outputDir, safeLeaf)
+                    if (!target.canonicalPath.startsWith(canonicalOut)) {
+                        throw SecurityException("Blocked unsafe archive entry: ${entry.name}")
+                    }
+                    zf.getInputStream(entry).use { inp ->
+                        BufferedOutputStream(FileOutputStream(target), 64 * 1024).use { out ->
+                            while (true) {
+                                val read = inp.read(buffer)
+                                if (read <= 0) break
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    if (lower.endsWith(".apk")) extractedApks.add(target)
+                    else extractedObbs.add(target)
+                }
+            }
+            ExtractedSplitBundleResult(
+                outputDir = outputDir,
+                extractedApks = extractedApks.sortedBy { it.name.lowercase(Locale.ROOT) },
+                extractedObbs = extractedObbs.sortedBy { it.name.lowercase(Locale.ROOT) }
+            )
+        }
     }
 
     /**

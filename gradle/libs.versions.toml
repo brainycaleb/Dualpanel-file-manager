@@ -54,6 +54,8 @@ jgit = "6.10.0.202406032230-r"
 smali = "3.0.9"
 apksig = "8.7.3"
 bouncycastle = "1.79"
+ffmpegKit = "6.1.1"
+smartException = "0.2.1"
 
 
 [libraries]
@@ -131,6 +133,8 @@ smali-dexlib2 = { group = "com.android.tools.smali", name = "smali-dexlib2", ver
 apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
 bouncycastle-bcpkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-bcprov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+ffmpeg-kit-android = { group = "com.moizhassan.ffmpeg", name = "ffmpeg-kit-16kb", version.ref = "ffmpegKit" }
+smart-exception-java = { group = "com.arthenica", name = "smart-exception-java", version.ref = "smartException" }
 
 
 [plugins]

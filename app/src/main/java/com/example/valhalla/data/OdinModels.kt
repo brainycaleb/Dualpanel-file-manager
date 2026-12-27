@@ -10,11 +10,11 @@ enum class OdinSlotType(
     val description: String,
     val sortOrder: Int
 ) {
-    BL("BL", "Bootloader", "sboot, param, abl, xbl, tz", 0),
-    AP("AP", "AP / System", "boot, super, recovery, vendor_boot", 1),
-    CP("CP", "CP / Modem", "modem, modem_debug, radio", 2),
+    BL("BL", "Bootloader", "sboot, param, abl, xbl, tz (.tar/.img/.bin)", 0),
+    AP("AP", "AP / System", "boot, init_boot, recovery (TWRP/Magisk), vbmeta, super", 1),
+    CP("CP", "CP / Modem", "modem, modem_debug, radio (.tar/.bin/.img)", 2),
     CSC("CSC", "CSC / Region", "cache, omr, prism, optics (HOME_CSC keeps data)", 3),
-    USERDATA("USERDATA", "USERDATA", "carrier / userdata image", 4)
+    USERDATA("USERDATA", "USERDATA", "carrier / userdata / custom image", 4)
 }
 
 enum class OdinBannerState(val label: String) {
@@ -50,6 +50,7 @@ enum class Md5Status {
     CHECKING,
     VERIFIED,
     UNSIGNED_TAR,
+    RAW_IMAGE,
     MISMATCH,
     SKIPPED,
     ERROR
@@ -62,9 +63,16 @@ data class FirmwareEntry(
     val cleanPartitionName: String,
     val sizeBytes: Long,
     val isLz4: Boolean,
+    val isRawImage: Boolean = false,
     val matchedPitId: Int? = null,
-    val matchedPitName: String? = null
-)
+    val matchedPitName: String? = null,
+    val targetPitOverrideId: Int? = null,
+    val targetPitOverrideName: String? = null
+) {
+    val effectivePitId: Int? get() = targetPitOverrideId ?: matchedPitId
+    val effectivePitName: String? get() = targetPitOverrideName ?: matchedPitName
+    val hasManualOverride: Boolean get() = targetPitOverrideId != null
+}
 
 @Immutable
 data class FirmwareSlotState(
@@ -75,6 +83,7 @@ data class FirmwareSlotState(
     val fileName: String? = null,
     val sizeBytes: Long = 0L,
     val isHomeCsc: Boolean = false,
+    val isRawImage: Boolean = false,
     val md5Status: Md5Status = Md5Status.PENDING,
     val expectedMd5: String? = null,
     val computedMd5: String? = null,
@@ -86,6 +95,7 @@ data class FirmwareSlotState(
     val hasValidChecksum: Boolean
         get() = md5Status == Md5Status.VERIFIED ||
             md5Status == Md5Status.UNSIGNED_TAR ||
+            md5Status == Md5Status.RAW_IMAGE ||
             md5Status == Md5Status.SKIPPED
 }
 
@@ -123,17 +133,118 @@ data class PitTable(
     val entries: List<PitEntry>,
     val rawBytes: ByteArray
 ) {
+    fun findMatchForEntry(entry: FirmwareEntry): PitEntry? {
+        val overrideId = entry.targetPitOverrideId
+        if (overrideId != null) {
+            entries.firstOrNull { it.identifier == overrideId }?.let { return it }
+            val overrideName = entry.targetPitOverrideName
+            if (!overrideName.isNullOrBlank()) {
+                entries.firstOrNull { it.partitionName.equals(overrideName, ignoreCase = true) }?.let { return it }
+            }
+        }
+        return findMatchForFilename(entry.entryName)
+    }
+
     fun findMatchForFilename(entryName: String): PitEntry? {
         val base = entryName.substringAfterLast('/')
         val noLz4 = base.removeSuffix(".lz4").removeSuffix(".LZ4")
         val stem = noLz4.substringBefore('.')
-        return entries.firstOrNull { it.flashFilename.equals(base, ignoreCase = true) }
+        val lower = noLz4.lowercase(java.util.Locale.ROOT)
+
+        // 1. Exact flash filename or partition name match (stock firmware standard)
+        val exact = entries.firstOrNull { it.flashFilename.equals(base, ignoreCase = true) }
             ?: entries.firstOrNull { it.flashFilename.equals(noLz4, ignoreCase = true) }
             ?: entries.firstOrNull {
                 val f = it.flashFilename.removeSuffix(".lz4")
                 f.equals(noLz4, ignoreCase = true)
             }
             ?: entries.firstOrNull { it.partitionName.equals(stem, ignoreCase = true) }
+        if (exact != null) return exact
+
+        // 2. Smart alias matching for custom recoveries, patched boots, vbmeta, dtbo, GSIs, etc.
+        fun matchPartition(vararg candidates: String): PitEntry? {
+            for (cand in candidates) {
+                entries.firstOrNull { it.partitionName.equals(cand, ignoreCase = true) }?.let { return it }
+            }
+            return null
+        }
+
+        return when {
+            lower.contains("orangefox") || lower.contains("ofox") ||
+                lower.contains("twrp") || lower.contains("pbrp") ||
+                lower.contains("skyhawk") || lower.contains("shrp") ||
+                lower.contains("pitchblack") || lower.startsWith("recovery") ||
+                lower.contains("_recovery") || lower.contains("-recovery") ->
+                matchPartition("RECOVERY", "VENDOR_BOOT", "BOOT")
+
+            lower.contains("init_boot") || lower.contains("initboot") ->
+                matchPartition("INIT_BOOT", "BOOT")
+
+            lower.contains("vendor_boot") || lower.contains("vendorboot") ->
+                matchPartition("VENDOR_BOOT", "BOOT")
+
+            lower.contains("magisk_patched") || lower.contains("kernelsu") ||
+                lower.contains("ksu_patched") || lower.contains("apatch") ->
+                // Check explicit hints inside patched filename first
+                when {
+                    lower.contains("recovery") -> matchPartition("RECOVERY", "INIT_BOOT", "BOOT")
+                    lower.contains("init") -> matchPartition("INIT_BOOT", "BOOT")
+                    else -> matchPartition("BOOT", "INIT_BOOT", "RECOVERY")
+                }
+
+            lower.startsWith("vbmeta_system") || lower.contains("vbmeta-system") ->
+                matchPartition("VBMETA_SYSTEM", "VBMETA")
+
+            lower.startsWith("vbmeta_vendor") || lower.contains("vbmeta-vendor") ->
+                matchPartition("VBMETA_VENDOR", "VBMETA")
+
+            lower.contains("vbmeta") ->
+                matchPartition("VBMETA")
+
+            lower.contains("dtbo") ->
+                matchPartition("DTBO")
+
+            lower.startsWith("boot") || lower.contains("_boot") || lower.contains("-boot") ->
+                matchPartition("BOOT", "INIT_BOOT")
+
+            lower.contains("super") ->
+                matchPartition("SUPER")
+
+            lower.contains("system_ext") ->
+                matchPartition("SYSTEM_EXT", "SYSTEM")
+
+            lower.contains("system") || lower.contains("gsi") ->
+                matchPartition("SYSTEM", "SUPER")
+
+            lower.contains("vendor") ->
+                matchPartition("VENDOR", "SUPER")
+
+            lower.contains("product") ->
+                matchPartition("PRODUCT", "SUPER")
+
+            lower.contains("odm") ->
+                matchPartition("ODM", "SUPER")
+
+            lower.contains("userdata") ->
+                matchPartition("USERDATA")
+
+            lower.contains("modem") || lower.contains("non-hlos") || lower.contains("cp_modem") ->
+                matchPartition("RADIO", "MODEM", "CP_DEBUG")
+
+            lower.contains("cache") ->
+                matchPartition("CACHE")
+
+            lower.contains("optics") ->
+                matchPartition("OPTICS")
+
+            lower.contains("prism") ->
+                matchPartition("PRISM")
+
+            lower.contains("param") ->
+                matchPartition("PARAM", "UP_PARAM")
+
+            else -> null
+        }
     }
 
     override fun equals(other: Any?): Boolean {
@@ -190,6 +301,7 @@ data class OdinOptions(
     val flashLock: Boolean = false,
     val tFlash: Boolean = false,
     val skipMd5Check: Boolean = false,
+    val allowMd5MismatchBypass: Boolean = false,
     val nativeLz4Stream: Boolean = true,
     val dryRunOnly: Boolean = false
 )
@@ -227,7 +339,17 @@ data class OdinUiState(
     val showConfirmFlashDialog: Boolean = false,
     val hasDismissedSafetyNotice: Boolean = false,
     val usbHostSupported: Boolean = true,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    // Advanced Mod ("God-Mode") state
+    val advancedModEnabled: Boolean = false,
+    val showAdvancedModSheet: Boolean = false,
+    val showAdvancedModEnableConfirm: Boolean = false,
+    val advancedImageName: String? = null,
+    val advancedImagePath: String? = null,
+    val advancedImageUri: Uri? = null,
+    val advancedImageSizeBytes: Long = 0L,
+    val advancedTargetPit: PitEntry? = null,
+    val showConfirmAdvancedImgFlash: Boolean = false
 ) {
     val activePort: OdinPortSlot?
         get() = ports.firstOrNull { it.index == selectedPortIndex && it.status != PortConnectionStatus.EMPTY }

@@ -3,7 +3,7 @@ package com.example.data
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 
 enum class PaneId {
     LEFT,

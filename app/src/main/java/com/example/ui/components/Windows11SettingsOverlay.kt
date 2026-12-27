@@ -598,29 +598,34 @@ private fun SettingsDetailContent(
                 Win11SettingsCategory.PERSONALIZATION -> {
                     SettingsSectionCard(title = "Theme Mode & Backdrop") {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Win11ThemeChoiceChip(
                                 label = "System",
                                 icon = Icons.Rounded.SettingsBrightness,
                                 selected = preferences.themeMode == ThemeMode.SYSTEM,
-                                onClick = { onSetTheme(ThemeMode.SYSTEM) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSetTheme(ThemeMode.SYSTEM) }
                             )
                             Win11ThemeChoiceChip(
                                 label = "Light",
                                 icon = Icons.Rounded.LightMode,
                                 selected = preferences.themeMode == ThemeMode.LIGHT,
-                                onClick = { onSetTheme(ThemeMode.LIGHT) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSetTheme(ThemeMode.LIGHT) }
                             )
                             Win11ThemeChoiceChip(
                                 label = "Dark",
                                 icon = Icons.Rounded.DarkMode,
                                 selected = preferences.themeMode == ThemeMode.DARK,
-                                onClick = { onSetTheme(ThemeMode.DARK) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { onSetTheme(ThemeMode.DARK) }
+                            )
+                            Win11ThemeChoiceChip(
+                                label = "AMOLED",
+                                icon = Icons.Rounded.DarkMode,
+                                selected = preferences.themeMode == ThemeMode.AMOLED,
+                                onClick = { onSetTheme(ThemeMode.AMOLED) }
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))

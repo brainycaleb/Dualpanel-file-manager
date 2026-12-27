@@ -52,6 +52,16 @@ val InkMutedDark = Color(0xFF94A3B8)
 val OutlineDark = Color(0xFF334155)
 val OutlineSubtleDark = Color(0xFF1E293B)
 
+// Precision Commander — AMOLED True Black Palette
+val CanvasAmoled = Color(0xFF000000)
+val SurfaceAmoled = Color(0xFF000000)
+val SurfaceVariantAmoled = Color(0xFF0A0A0D)
+val SurfaceContainerHighAmoled = Color(0xFF121216)
+val InkAmoled = Color(0xFFF8FAFC)
+val InkMutedAmoled = Color(0xFF94A3B8)
+val OutlineAmoled = Color(0xFF27272E)
+val OutlineSubtleAmoled = Color(0xFF16161B)
+
 // Semantic file category tints
 val CategoryFolderLight = Color(0xFF2563EB)
 val CategoryFolderDark = Color(0xFF60A5FA)

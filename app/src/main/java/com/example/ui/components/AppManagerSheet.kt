@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.FileClassifier
+import com.example.data.apk.ExtractedSplitBundleResult
 import com.example.data.apk.InstalledAppInfo
 import com.example.data.apk.PackageInspectResult
 import java.io.File
@@ -295,6 +296,8 @@ fun PackageInspectorSheet(
     result: PackageInspectResult,
     oppositePaneLabel: String,
     onExtractBundle: (Boolean) -> Unit,
+    onPrepareSplitBundle: ((onReady: (ExtractedSplitBundleResult) -> Unit) -> Unit)? = null,
+    onOpenExtractedApk: ((File) -> Unit)? = null,
     onInspectArchiveEntries: () -> Unit,
     onOpenWithAndroid: () -> Unit,
     onOpenInstalledAppInfo: (String) -> Unit,
@@ -302,6 +305,10 @@ fun PackageInspectorSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isSplitBundle = result.bundleType != "APK"
+    var stagedBundle by remember(result.file.absolutePath) { mutableStateOf<ExtractedSplitBundleResult?>(null) }
+    var isStaging by remember(result.file.absolutePath) { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -338,7 +345,18 @@ fun PackageInspectorSheet(
                     Text("SDKs: Min API ${result.minSdk} • Target API ${result.targetSdk}", style = MaterialTheme.typography.bodySmall)
                     Text("Total Size: ${FileClassifier.formatBytes(result.totalSizeBytes)}", style = MaterialTheme.typography.bodySmall)
                     if (result.abis.isNotEmpty()) {
-                        Text("Native ABIs: ${result.abis.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Native ABIs: ${result.abis.joinToString(", ")} • ${if (result.isAbiCompatible) "Compatible" else "ABI mismatch"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (result.isAbiCompatible) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (result.minSdk > 0) {
+                        Text(
+                            "Android API Compatibility: ${if (result.isMinSdkCompatible) "Supported on this device" else "Requires API ${result.minSdk}+"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (result.isMinSdkCompatible) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                        )
                     }
                     if (result.isInstalledOnDevice) {
                         Text(
@@ -356,22 +374,63 @@ fun PackageInspectorSheet(
                 }
             }
 
+            if (isSplitBundle) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Split Bundle (${result.bundleType}) — Creator Program Safe Handoff",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "Direct in-app package installation is disabled for Play Creator Program compliance. Use \"Prepare Splits\" to verify & unpack every APK/OBB safely, then open with Android or your preferred split-bundle installer via system handoff.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Primary actions
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (result.bundleType == "APK") {
+                Button(
+                    onClick = onOpenWithAndroid,
+                    modifier = Modifier.testTag("pkg_open_external_apk")
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isSplitBundle) "Open Bundle Externally" else "Open With System")
+                }
+                if (isSplitBundle && onPrepareSplitBundle != null) {
                     Button(
-                        onClick = onOpenWithAndroid,
-                        modifier = Modifier.testTag("pkg_open_external_apk")
+                        enabled = !isStaging,
+                        onClick = {
+                            isStaging = true
+                            onPrepareSplitBundle { extracted ->
+                                isStaging = false
+                                stagedBundle = extracted
+                            }
+                        },
+                        modifier = Modifier.testTag("pkg_prepare_splits_btn")
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                        if (isStaging) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Unarchive, null, Modifier.size(16.dp))
+                        }
                         Spacer(Modifier.width(6.dp))
-                        Text("Open With System")
+                        Text(if (stagedBundle != null) "Re-stage Splits" else "Prepare Splits")
                     }
                 }
-                Button(onClick = { onExtractBundle(true) }) {
+                OutlinedButton(onClick = { onExtractBundle(true) }) {
                     Icon(Icons.Rounded.Unarchive, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Extract → $oppositePaneLabel")
@@ -400,7 +459,68 @@ fun PackageInspectorSheet(
                 }
             }
 
-            if (result.splitApkEntries.isNotEmpty()) {
+            stagedBundle?.let { staged ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Staged ${staged.extractedApks.size} APK split(s)" +
+                                (if (staged.extractedObbs.isNotEmpty()) " + ${staged.extractedObbs.size} OBB(s)" else ""),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            staged.outputDir.absolutePath,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        staged.extractedApks.forEach { apkFile ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${apkFile.name} (${FileClassifier.formatBytes(apkFile.length())})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (onOpenExtractedApk != null) {
+                                    TextButton(onClick = { onOpenExtractedApk(apkFile) }) {
+                                        Text("Open")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (result.splitDetails.isNotEmpty()) {
+                Text(
+                    "Split APKs (${result.splitDetails.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                result.splitDetails.take(30).forEach { entry ->
+                    val tag = if (entry.isBase) "BASE" else "SPLIT"
+                    val sizeLabel = if (entry.sizeBytes > 0) " • ${FileClassifier.formatBytes(entry.sizeBytes)}" else ""
+                    Text(
+                        "• [$tag] ${entry.entryName}$sizeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            } else if (result.splitApkEntries.isNotEmpty()) {
                 Text(
                     "Split APKs (${result.splitApkEntries.size})",
                     style = MaterialTheme.typography.titleSmall,

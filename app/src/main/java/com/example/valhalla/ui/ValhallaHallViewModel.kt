@@ -10,10 +10,19 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BackendType
+import com.example.data.FileNode
+import com.example.data.FileSystemRepository
+import com.example.data.PreferencesRepository
+import com.example.data.RootShellManager
+import com.example.data.StorageLocation
 import com.example.data.ops.OperationLog
+import com.example.data.trash.BookmarksRepository
+import kotlinx.coroutines.flow.first
 import com.example.valhalla.data.FirmwarePackageParser
 import com.example.valhalla.data.FirmwareSlotState
 import com.example.valhalla.data.Md5Status
@@ -45,6 +54,11 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 class ValhallaHallViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val rootShell = RootShellManager()
+    private val paneVaultRepo = FileSystemRepository(application.applicationContext, rootShell)
+    private val prefsRepo = PreferencesRepository(application.applicationContext)
+    private val bookmarksRepo = BookmarksRepository(application.applicationContext)
 
     private val _state = MutableStateFlow(
         OdinUiState(
@@ -196,18 +210,236 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
             if (name.endsWith(".pit", ignoreCase = true)) {
                 loadPitFromUri(uri)
                 loadedCount++
-            } else {
-                val detected = FirmwarePackageParser.detectSlotFromFilename(name)
-                if (detected != null) {
-                    analyzeAndStoreSlot(detected, uri = uri, localFile = null)
-                    loadedCount++
-                } else {
-                    addOsmLog("Skipped unrecognized archive: $name", OdinLogKind.WARN)
+            } else if (FirmwarePackageParser.isFirmwareArchiveName(name)) {
+                val detected = FirmwarePackageParser.detectSlotFromFilename(name) ?: OdinSlotType.AP
+                if (FirmwarePackageParser.detectSlotFromFilename(name) == null) {
+                    addOsmLog("Custom package '$name' routed to AP slot — verify target partition in Files tab.", OdinLogKind.WARN)
                 }
+                analyzeAndStoreSlot(detected, uri = uri, localFile = null)
+                loadedCount++
+            } else {
+                addOsmLog("Skipped unsupported file: $name", OdinLogKind.WARN)
             }
         }
         if (loadedCount == 0) {
-            addOsmLog("No matching BL_/AP_/CP_/CSC_/USERDATA_/.pit files found.", OdinLogKind.WARN)
+            addOsmLog("No supported .tar/.tar.md5/.tar.gz/.tar.xz/.img/.bin/.lz4/.pit files found.", OdinLogKind.WARN)
+        }
+    }
+
+    suspend fun loadPaneVaultPickerRoots(preferBackups: Boolean): PaneVaultPickerData =
+        withContext(Dispatchers.IO) {
+            val prefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrNull()
+            val safBookmarks = prefs?.safBookmarks.orEmpty()
+            val rootEnabled = prefs?.rootModeEnabled == true
+            val showHidden = prefs?.showHiddenFiles ?: true
+
+            val baseLocations = paneVaultRepo.buildStorageLocations(
+                safBookmarks = safBookmarks,
+                rootGranted = rootEnabled
+            )
+            val result = mutableListOf<StorageLocation>()
+            val seen = HashSet<String>()
+
+            val backupsDir = File(getApplication<Application>().filesDir, "DPF/Backups").apply { mkdirs() }
+            if (preferBackups) {
+                result.add(
+                    StorageLocation(
+                        id = "valhalla_backups",
+                        label = "Backups",
+                        subtitle = "DPF/Backups",
+                        path = backupsDir.absolutePath,
+                        backend = BackendType.LOCAL
+                    )
+                )
+                seen.add("${BackendType.LOCAL}:${backupsDir.absolutePath}")
+            }
+
+            val downloadsDir = runCatching {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            }.getOrNull()
+            if (downloadsDir != null && downloadsDir.exists() && seen.add("${BackendType.LOCAL}:${downloadsDir.absolutePath}")) {
+                result.add(
+                    StorageLocation(
+                        id = "device_downloads",
+                        label = "Download",
+                        subtitle = downloadsDir.absolutePath,
+                        path = downloadsDir.absolutePath,
+                        backend = BackendType.LOCAL
+                    )
+                )
+            }
+
+            if (!preferBackups && seen.add("${BackendType.LOCAL}:${backupsDir.absolutePath}")) {
+                result.add(
+                    StorageLocation(
+                        id = "valhalla_backups",
+                        label = "Backups",
+                        subtitle = "DPF/Backups",
+                        path = backupsDir.absolutePath,
+                        backend = BackendType.LOCAL
+                    )
+                )
+            }
+
+            baseLocations.forEach { loc ->
+                if (seen.add("${loc.backend}:${loc.path}")) {
+                    result.add(loc)
+                }
+            }
+
+            val pinned = runCatching { bookmarksRepo.loadBookmarks() }.getOrDefault(emptyList())
+            pinned.forEach { bm ->
+                val uri = bm.uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                if (seen.add("${bm.backend}:${bm.path}")) {
+                    result.add(
+                        StorageLocation(
+                            id = "bookmark:${bm.id}",
+                            label = bm.label,
+                            subtitle = bm.path,
+                            path = bm.path,
+                            uri = uri,
+                            backend = bm.backend,
+                            isRemovableOrSaf = bm.backend == BackendType.SAF
+                        )
+                    )
+                }
+            }
+
+            PaneVaultPickerData(
+                locations = result,
+                showHiddenDefault = showHidden,
+                rootEnabled = rootEnabled
+            )
+        }
+
+    suspend fun listPaneVaultDirectory(
+        path: String,
+        uri: Uri?,
+        backend: BackendType,
+        rootEnabled: Boolean
+    ): Result<List<FileNode>> = paneVaultRepo.listDirectory(
+        path = path,
+        uri = uri,
+        backend = backend,
+        rootEnabled = rootEnabled
+    )
+
+    private suspend fun stageRootNodeToCache(node: FileNode): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cacheDir = File(getApplication<Application>().cacheDir, "valhalla_staged").apply { mkdirs() }
+            val safeName = node.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "staged.bin" }
+            val outFile = File(cacheDir, "${node.path.hashCode().toUInt()}_$safeName")
+            val res = rootShell.execRoot(
+                "cp -f ${rootShell.escapeArg(node.path)} ${rootShell.escapeArg(outFile.absolutePath)} && chmod 644 ${rootShell.escapeArg(outFile.absolutePath)}"
+            )
+            if (!res.isSuccess || !outFile.exists()) {
+                error(res.stderr.ifBlank { "Failed reading root-protected file: ${node.name}" })
+            }
+            outFile
+        }
+    }
+
+    fun loadSlotFromNode(slot: OdinSlotType, node: FileNode) {
+        when (node.backend) {
+            BackendType.LOCAL -> loadSlotFromFile(slot, File(node.path))
+            BackendType.SAF -> {
+                val uri = node.uri ?: run {
+                    addOsmLog("Missing URI for ${node.name}", OdinLogKind.ERROR)
+                    return
+                }
+                loadSlotFromUri(slot, uri)
+            }
+            BackendType.ROOT -> {
+                addOsmLog("Staging ${node.name} from root storage via Pane Vault…", OdinLogKind.OSM)
+                viewModelScope.launch {
+                    stageRootNodeToCache(node).fold(
+                        onSuccess = { staged -> loadSlotFromFile(slot, staged) },
+                        onFailure = { err -> addOsmLog("Failed staging ${node.name}: ${err.message}", OdinLogKind.ERROR) }
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoLoadFirmwareNodes(nodes: List<FileNode>) {
+        var loadedCount = 0
+        nodes.forEach { node ->
+            if (node.name.endsWith(".pit", ignoreCase = true)) {
+                loadPitFromNode(node)
+                loadedCount++
+            } else if (FirmwarePackageParser.isFirmwareArchiveName(node.name)) {
+                val detected = FirmwarePackageParser.detectSlotFromFilename(node.name) ?: OdinSlotType.AP
+                if (FirmwarePackageParser.detectSlotFromFilename(node.name) == null) {
+                    addOsmLog("Custom file '${node.name}' routed to AP slot — verify target partition in Files tab.", OdinLogKind.WARN)
+                }
+                loadSlotFromNode(detected, node)
+                loadedCount++
+            } else {
+                addOsmLog("Skipped unsupported file: ${node.name}", OdinLogKind.WARN)
+            }
+        }
+        if (loadedCount == 0) {
+            addOsmLog("No supported .tar/.tar.md5/.tar.gz/.tar.xz/.img/.bin/.lz4/.pit files found.", OdinLogKind.WARN)
+        }
+    }
+
+    fun loadPitFromNode(node: FileNode) {
+        when (node.backend) {
+            BackendType.LOCAL -> loadPitFromFile(File(node.path))
+            BackendType.SAF -> {
+                val uri = node.uri ?: run {
+                    addOsmLog("PIT load failed: missing URI for ${node.name}", OdinLogKind.ERROR)
+                    return
+                }
+                loadPitFromUri(uri)
+            }
+            BackendType.ROOT -> {
+                viewModelScope.launch(Dispatchers.IO) {
+                    stageRootNodeToCache(node).fold(
+                        onSuccess = { staged -> loadPitFromFile(staged) },
+                        onFailure = { err -> addOsmLog("PIT load failed: ${err.message}", OdinLogKind.ERROR) }
+                    )
+                }
+            }
+        }
+    }
+
+    fun prepareRestoreImageFromNode(
+        pitEntry: PitEntry,
+        node: FileNode,
+        onReady: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        when (node.backend) {
+            BackendType.LOCAL -> {
+                val file = File(node.path)
+                if (!file.exists() || file.length() <= 0L) {
+                    onError("Selected partition backup image is empty or missing.")
+                    return
+                }
+                addOsmLog("Selected restore image: ${file.name} (${file.length()} bytes)", OdinLogKind.OSM)
+                onReady(file)
+            }
+            BackendType.SAF -> {
+                val uri = node.uri ?: run {
+                    onError("Unable to access mounted SAF file: ${node.name}")
+                    return
+                }
+                prepareRestoreImageFromUri(pitEntry, uri, onReady, onError)
+            }
+            BackendType.ROOT -> {
+                viewModelScope.launch {
+                    stageRootNodeToCache(node).fold(
+                        onSuccess = { staged ->
+                            addOsmLog("Staged root restore image: ${staged.name} (${staged.length()} bytes)", OdinLogKind.OSM)
+                            onReady(staged)
+                        },
+                        onFailure = { err ->
+                            onError(err.message ?: "Failed staging root restore image")
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -221,9 +453,37 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
         analyzeAndStoreSlot(detected, uri = null, localFile = file)
     }
 
+    fun loadInitialUri(uri: Uri) {
+        val name = FirmwarePackageParser.resolveDisplayName(getApplication(), uri)
+        if (name.endsWith(".pit", ignoreCase = true)) {
+            loadPitFromUri(uri)
+            return
+        }
+        val detected = FirmwarePackageParser.detectSlotFromFilename(name) ?: OdinSlotType.AP
+        analyzeAndStoreSlot(detected, uri = uri, localFile = null)
+    }
+
     private fun analyzeAndStoreSlot(slot: OdinSlotType, uri: Uri?, localFile: File?) {
         val ctx = getApplication<Application>()
-        val skipMd5 = _state.value.options.skipMd5Check
+        val targetName = localFile?.name ?: uri?.let { FirmwarePackageParser.resolveDisplayName(ctx, it) }.orEmpty()
+        val isCustomFormat = FirmwarePackageParser.isRawImageName(targetName) ||
+            FirmwarePackageParser.isCompressedTarName(targetName)
+        if (isCustomFormat && !_state.value.advancedModEnabled) {
+            addOsmLog(
+                "Blocked '$targetName' in official Odin mode. Enable 'Advanced Mod' to flash raw .img/.bin/.lz4 or compressed custom archives.",
+                OdinLogKind.WARN
+            )
+            _state.update {
+                it.copy(
+                    showAdvancedModEnableConfirm = true,
+                    banner = OdinBannerState.IDLE,
+                    bannerSubtext = "ADV REQ"
+                )
+            }
+            return
+        }
+
+        val skipMd5 = _state.value.advancedModEnabled && _state.value.options.skipMd5Check
         _state.update { st ->
             val cur = st.slots[slot] ?: FirmwareSlotState(slot)
             st.copy(
@@ -233,7 +493,7 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
                 slots = st.slots + (slot to cur.copy(
                     uri = uri,
                     localPath = localFile?.absolutePath,
-                    fileName = localFile?.name ?: uri?.let { FirmwarePackageParser.resolveDisplayName(ctx, it) },
+                    fileName = targetName,
                     isBusy = true,
                     md5Status = Md5Status.CHECKING,
                     error = null
@@ -267,15 +527,24 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
                 onSuccess = { analyzed ->
                     when (analyzed.md5Status) {
                         Md5Status.VERIFIED -> addOsmLog("Checking MD5 finished Sucessfully.. (${analyzed.fileName})", OdinLogKind.SUCCESS)
-                        Md5Status.UNSIGNED_TAR -> addOsmLog("Loaded unsigned TAR: ${analyzed.fileName} (${analyzed.entries.size} entries)", OdinLogKind.OSM)
+                        Md5Status.UNSIGNED_TAR -> addOsmLog("Loaded unsigned/custom archive: ${analyzed.fileName} (${analyzed.entries.size} entries)", OdinLogKind.OSM)
+                        Md5Status.RAW_IMAGE -> {
+                            val matchInfo = analyzed.entries.firstOrNull()?.matchedPitName?.let { " -> $it" }
+                                ?: " (set target partition in Files tab after loading PIT)"
+                            addOsmLog("Loaded raw image: ${analyzed.fileName}$matchInfo", OdinLogKind.OSM)
+                        }
                         Md5Status.SKIPPED -> addOsmLog("MD5 check skipped for ${analyzed.fileName}", OdinLogKind.WARN)
-                        Md5Status.MISMATCH -> addOsmLog("MD5 hash value is invalid! (${analyzed.fileName})", OdinLogKind.ERROR)
+                        Md5Status.MISMATCH -> addOsmLog(
+                            "MD5 hash value is invalid! (${analyzed.fileName}) — if intentionally modified, enable 'Skip MD5 Check' in Options and reload.",
+                            OdinLogKind.ERROR
+                        )
                         else -> Unit
                     }
                     if (analyzed.isHomeCsc) {
                         addOsmLog("Detected HOME_CSC — user data will be preserved.", OdinLogKind.OSM)
                     }
-                    addOsmLog("Leave CS.. (${analyzed.entries.size} partition image(s) mapped)", OdinLogKind.OSM)
+                    val mappedCount = analyzed.entries.count { it.effectivePitId != null }
+                    addOsmLog("Leave CS.. (${mappedCount}/${analyzed.entries.size} partition image(s) mapped)", OdinLogKind.OSM)
                     _state.update { st ->
                         st.copy(
                             banner = if (analyzed.md5Status == Md5Status.MISMATCH) OdinBannerState.FAIL else OdinBannerState.IDLE,
@@ -290,6 +559,7 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
                                 fileName = analyzed.fileName,
                                 sizeBytes = analyzed.sizeBytes,
                                 isHomeCsc = analyzed.isHomeCsc,
+                                isRawImage = analyzed.isRawImage,
                                 md5Status = analyzed.md5Status,
                                 expectedMd5 = analyzed.expectedMd5,
                                 computedMd5 = analyzed.computedMd5,
@@ -372,17 +642,56 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
     private fun applyPitTable(pit: PitTable) {
         addOsmLog("PIT loaded: ${pit.sourceLabel} (${pit.entryCount} partitions)", OdinLogKind.SUCCESS)
         _state.update { st ->
-            // Re-map loaded firmware entries against the newly acquired PIT table
+            // Re-map loaded firmware entries against the newly acquired PIT table while preserving valid overrides
             val updatedSlots = st.slots.mapValues { (_, slotState) ->
                 slotState.copy(
                     entries = slotState.entries.map { entry ->
                         val m = pit.findMatchForFilename(entry.entryName)
-                        entry.copy(matchedPitId = m?.identifier, matchedPitName = m?.partitionName)
+                        val keepOverride = entry.targetPitOverrideId != null &&
+                            pit.entries.any { it.identifier == entry.targetPitOverrideId }
+                        entry.copy(
+                            matchedPitId = m?.identifier,
+                            matchedPitName = m?.partitionName,
+                            targetPitOverrideId = if (keepOverride) entry.targetPitOverrideId else null,
+                            targetPitOverrideName = if (keepOverride) entry.targetPitOverrideName else null
+                        )
                     }
                 )
             }
             st.copy(pitTable = pit, pitFileName = pit.sourceLabel, slots = updatedSlots)
         }
+    }
+
+    fun setEntryTargetPit(slot: OdinSlotType, entryName: String, pitEntry: PitEntry) {
+        _state.update { st ->
+            val slotState = st.slots[slot] ?: return@update st
+            val updatedEntries = slotState.entries.map { entry ->
+                if (entry.entryName == entryName) {
+                    entry.copy(
+                        targetPitOverrideId = pitEntry.identifier,
+                        targetPitOverrideName = pitEntry.partitionName.ifBlank { "PART_${pitEntry.identifier}" }
+                    )
+                } else entry
+            }
+            st.copy(slots = st.slots + (slot to slotState.copy(entries = updatedEntries)))
+        }
+        addOsmLog(
+            "Target override set: $entryName -> ${pitEntry.partitionName.ifBlank { "PART_${pitEntry.identifier}" }} (ID:${pitEntry.identifier})",
+            OdinLogKind.WARN
+        )
+    }
+
+    fun clearEntryTargetPit(slot: OdinSlotType, entryName: String) {
+        _state.update { st ->
+            val slotState = st.slots[slot] ?: return@update st
+            val updatedEntries = slotState.entries.map { entry ->
+                if (entry.entryName == entryName) {
+                    entry.copy(targetPitOverrideId = null, targetPitOverrideName = null)
+                } else entry
+            }
+            st.copy(slots = st.slots + (slot to slotState.copy(entries = updatedEntries)))
+        }
+        addOsmLog("Cleared manual target override for $entryName (reverted to auto PIT mapping).", OdinLogKind.OSM)
     }
 
     fun backupPartition(pitEntry: PitEntry, onResult: (String) -> Unit) {
@@ -562,9 +871,19 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
         }
         val badMd5 = st.selectedSlots.firstOrNull { it.md5Status == Md5Status.MISMATCH }
         if (badMd5 != null) {
-            addOsmLog("Blocked: ${badMd5.slot.code} failed MD5 integrity check!", OdinLogKind.ERROR)
-            _state.update { it.copy(banner = OdinBannerState.FAIL, bannerSubtext = "MD5 ERR") }
-            return
+            if (st.advancedModEnabled && st.options.allowMd5MismatchBypass) {
+                addOsmLog(
+                    "Advanced Mod: bypassing MD5 mismatch on ${badMd5.slot.code} (${badMd5.fileName}). Proceed with caution!",
+                    OdinLogKind.WARN
+                )
+            } else {
+                addOsmLog(
+                    "Blocked: ${badMd5.slot.code} failed MD5 integrity check! Enable 'Advanced Mod' > 'Bypass MD5 Mismatch' to force.",
+                    OdinLogKind.ERROR
+                )
+                _state.update { it.copy(banner = OdinBannerState.FAIL, bannerSubtext = "MD5 ERR") }
+                return
+            }
         }
         val port = st.activePort
         if (port?.usbDevice == null) {
@@ -672,6 +991,282 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
         }
         addOsmLog("Session reset — all firmware slots cleared.", OdinLogKind.OSM)
         scanUsbDevices(requestPermissionIfNeeded = false)
+    }
+
+    // ---- Advanced Mod ("God-Mode") Controls ----
+
+    fun openAdvancedModSheet() {
+        _state.update { it.copy(showAdvancedModSheet = true) }
+    }
+
+    fun dismissAdvancedModSheet() {
+        _state.update { it.copy(showAdvancedModSheet = false) }
+    }
+
+    fun requestToggleAdvancedMod(enable: Boolean) {
+        if (enable && !_state.value.advancedModEnabled) {
+            _state.update { it.copy(showAdvancedModEnableConfirm = true) }
+        } else if (!enable && _state.value.advancedModEnabled) {
+            _state.update { st ->
+                st.copy(
+                    advancedModEnabled = false,
+                    showAdvancedModEnableConfirm = false,
+                    showConfirmAdvancedImgFlash = false,
+                    options = st.options.copy(
+                        skipMd5Check = false,
+                        allowMd5MismatchBypass = false,
+                        rePartition = false,
+                        nandErase = false,
+                        flashLock = false,
+                        tFlash = false
+                    )
+                )
+            }
+            addOsmLog("Advanced Mod disabled — returned to Official Odin safety rules.", OdinLogKind.OSM)
+        }
+    }
+
+    fun confirmEnableAdvancedMod() {
+        _state.update {
+            it.copy(
+                advancedModEnabled = true,
+                showAdvancedModEnableConfirm = false,
+                showAdvancedModSheet = true
+            )
+        }
+        addOsmLog(
+            "ADVANCED MOD ENABLED — custom .IMG flashing, MD5 bypass, manual PIT overrides, and restricted options unlocked.",
+            OdinLogKind.WARN
+        )
+    }
+
+    fun dismissAdvancedModEnableConfirm() {
+        _state.update { it.copy(showAdvancedModEnableConfirm = false) }
+    }
+
+    fun setAdvancedImageFromNode(node: FileNode) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolvedFile: File?
+            val resolvedUri: Uri?
+            var displayName = node.name
+            var sizeBytes = node.sizeBytes
+            when (node.backend) {
+                BackendType.LOCAL -> {
+                    val f = File(node.path)
+                    resolvedFile = f
+                    resolvedUri = null
+                    sizeBytes = f.length()
+                    displayName = f.name
+                }
+                BackendType.SAF -> {
+                    val u = node.uri ?: run {
+                        addOsmLog("Missing URI for ${node.name}", OdinLogKind.ERROR)
+                        return@launch
+                    }
+                    resolvedFile = null
+                    resolvedUri = u
+                    displayName = FirmwarePackageParser.resolveDisplayName(ctx, u)
+                    val s = FirmwarePackageParser.resolveFileSize(ctx, u)
+                    if (s > 0L) sizeBytes = s
+                }
+                BackendType.ROOT -> {
+                    addOsmLog("Staging ${node.name} from root storage via Pane Vault…", OdinLogKind.OSM)
+                    val staged = stageRootNodeToCache(node).getOrElse { err ->
+                        addOsmLog("Failed staging ${node.name}: ${err.message}", OdinLogKind.ERROR)
+                        return@launch
+                    }
+                    resolvedFile = staged
+                    resolvedUri = null
+                    displayName = staged.name
+                    sizeBytes = staged.length()
+                }
+            }
+            val autoTarget = _state.value.pitTable?.findMatchForFilename(displayName)
+            _state.update { st ->
+                st.copy(
+                    advancedImageName = displayName,
+                    advancedImagePath = resolvedFile?.absolutePath,
+                    advancedImageUri = resolvedUri,
+                    advancedImageSizeBytes = sizeBytes,
+                    advancedTargetPit = autoTarget ?: st.advancedTargetPit
+                )
+            }
+            val targetHint = autoTarget?.let { " (auto-matched -> ${it.partitionName})" }
+                ?: " (pick target partition)"
+            addOsmLog("Advanced Mod staged image: $displayName$targetHint", OdinLogKind.OSM)
+        }
+    }
+
+    fun setAdvancedTargetPit(entry: PitEntry) {
+        _state.update { it.copy(advancedTargetPit = entry) }
+        addOsmLog(
+            "Advanced Mod target partition: ${entry.partitionName.ifBlank { "PART_${entry.identifier}" }} (ID:${entry.identifier})",
+            OdinLogKind.OSM
+        )
+    }
+
+    fun clearAdvancedImageSelection() {
+        _state.update {
+            it.copy(
+                advancedImageName = null,
+                advancedImagePath = null,
+                advancedImageUri = null,
+                advancedImageSizeBytes = 0L,
+                advancedTargetPit = null,
+                showConfirmAdvancedImgFlash = false
+            )
+        }
+    }
+
+    fun queueAdvancedImageToApSlot() {
+        val st = _state.value
+        val name = st.advancedImageName ?: run {
+            addOsmLog("Select a .IMG file first.", OdinLogKind.WARN)
+            return
+        }
+        val target = st.advancedTargetPit
+        val localFile = st.advancedImagePath?.let { File(it) }
+        val uri = st.advancedImageUri
+        _state.update { it.copy(showAdvancedModSheet = false) }
+        analyzeAndStoreSlot(OdinSlotType.AP, uri = uri, localFile = localFile)
+        if (target != null) {
+            viewModelScope.launch {
+                // Apply manual target override once analysis populates the AP slot entry
+                kotlinx.coroutines.delay(250L)
+                setEntryTargetPit(OdinSlotType.AP, name, target)
+            }
+        }
+    }
+
+    fun requestFlashAdvancedImage() {
+        val st = _state.value
+        if (st.isFlashing) return
+        if (st.advancedImageName.isNullOrBlank()) {
+            addOsmLog("Select an .IMG / .BIN partition image first.", OdinLogKind.WARN)
+            return
+        }
+        if (st.advancedTargetPit == null) {
+            addOsmLog("Select a target PIT partition before flashing.", OdinLogKind.WARN)
+            return
+        }
+        val port = st.activePort
+        if (port?.usbDevice == null) {
+            addOsmLog("No Samsung device connected in Download Mode via USB OTG.", OdinLogKind.ERROR)
+            return
+        }
+        if (port.status == PortConnectionStatus.NEEDS_PERMISSION) {
+            addOsmLog("Grant USB OTG permission first to communicate with device.", OdinLogKind.WARN)
+            OdinProtocolEngine.requestPermission(getApplication(), port.usbDevice)
+            return
+        }
+        _state.update { it.copy(showConfirmAdvancedImgFlash = true) }
+    }
+
+    fun dismissConfirmAdvancedImgFlash() {
+        _state.update { it.copy(showConfirmAdvancedImgFlash = false) }
+    }
+
+    fun confirmAndFlashAdvancedImage(onResult: (String) -> Unit) {
+        val st = _state.value
+        val dev = st.activePort?.usbDevice ?: return
+        val pitEntry = st.advancedTargetPit ?: return
+        val imageName = st.advancedImageName ?: return
+        val ctx = getApplication<Application>()
+
+        _state.update {
+            it.copy(
+                showConfirmAdvancedImgFlash = false,
+                showAdvancedModSheet = false,
+                isFlashing = true,
+                activeTab = 0,
+                banner = OdinBannerState.FLASHING,
+                bannerSubtext = if (st.options.dryRunOnly) "DRY-RUN" else "IMG FLASH",
+                progress = OdinFlashProgress(active = true, phaseLabel = "STAGE", currentFile = imageName)
+            )
+        }
+
+        flashJob?.cancel()
+        flashJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val sourceFile = when {
+                    !st.advancedImagePath.isNullOrBlank() -> File(st.advancedImagePath)
+                    st.advancedImageUri != null -> {
+                        val safe = imageName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "adv_image.img" }
+                        val cacheFile = File(ctx.cacheDir, "adv_flash_$safe")
+                        ctx.contentResolver.openInputStream(st.advancedImageUri)?.use { input ->
+                            cacheFile.outputStream().use { out -> input.copyTo(out) }
+                        } ?: error("Unable to open image stream for $imageName")
+                        cacheFile
+                    }
+                    else -> error("No image source available")
+                }
+
+                OdinProtocolEngine.restoreSinglePartition(
+                    context = ctx,
+                    device = dev,
+                    pitEntry = pitEntry,
+                    sourceFile = sourceFile,
+                    dryRunOnly = st.options.dryRunOnly,
+                    autoReboot = st.options.autoReboot,
+                    onLog = { msg, kind -> addPortLog(msg, kind) },
+                    onProgress = { prog -> _state.update { it.copy(progress = prog) } }
+                ).fold(
+                    onSuccess = {
+                        val targetLabel = pitEntry.partitionName.ifBlank { "PART_${pitEntry.identifier}" }
+                        _state.update {
+                            it.copy(
+                                isFlashing = false,
+                                banner = OdinBannerState.PASS,
+                                bannerSubtext = if (st.options.dryRunOnly) "DRY-RUN" else "FLASHED",
+                                progress = it.progress.copy(active = false, fraction = 1f)
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            onResult(
+                                if (st.options.dryRunOnly) "Dry-run OK for $imageName -> $targetLabel"
+                                else "Flashed $imageName -> $targetLabel!"
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        addPortLog("FAIL! ${err.message ?: "Direct image flash failed"}", OdinLogKind.ERROR)
+                        _state.update {
+                            it.copy(
+                                isFlashing = false,
+                                banner = OdinBannerState.FAIL,
+                                bannerSubtext = "IMG ERR",
+                                progress = it.progress.copy(active = false)
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            onResult("Flash failed: ${err.message}")
+                        }
+                    }
+                )
+            } catch (_: CancellationException) {
+                addPortLog("Direct image flash aborted by user.", OdinLogKind.WARN)
+                _state.update {
+                    it.copy(
+                        isFlashing = false,
+                        banner = OdinBannerState.FAIL,
+                        bannerSubtext = "ABORT",
+                        progress = OdinFlashProgress()
+                    )
+                }
+            } catch (err: Exception) {
+                addPortLog("FAIL! ${err.message ?: "Failed staging image"}", OdinLogKind.ERROR)
+                _state.update {
+                    it.copy(
+                        isFlashing = false,
+                        banner = OdinBannerState.FAIL,
+                        bannerSubtext = "STAGE ERR",
+                        progress = OdinFlashProgress()
+                    )
+                }
+                withContext(Dispatchers.Main) { onResult("Error: ${err.message}") }
+            }
+        }
     }
 
     fun exportLogAsPlainText(): String = buildString {

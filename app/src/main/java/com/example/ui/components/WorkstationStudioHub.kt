@@ -1,9 +1,6 @@
 package com.example.ui.components
 
-import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -131,42 +128,14 @@ fun WorkstationStudioHub(
         }.getOrDefault(emptyList())
     }
 
-    val openStorageFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            isStagingFile = true
-            val staged = withContext(Dispatchers.IO) {
-                runCatching {
-                    val displayName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                        ?.takeIf { it.isNotBlank() }
-                        ?: uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null }
-                        ?: "studio_input.bin"
-                    val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val cacheDir = File(context.cacheDir, "workstation_inputs").apply { mkdirs() }
-                    val out = File(cacheDir, safeName)
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        out.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    out.takeIf { it.exists() && it.length() > 0L }
-                }.getOrNull()
-            }
-            isStagingFile = false
-            if (staged != null) {
-                activeFile = staged
-                when (staged.extension.lowercase()) {
-                    "apk", "dex" -> if (activeTab != WorkstationStudioTab.APK_SIGNER) activeTab = WorkstationStudioTab.DEX_SMALI
-                    "smali" -> activeTab = WorkstationStudioTab.SMALI_EDITOR
-                    "db", "sqlite", "sqlite3" -> activeTab = WorkstationStudioTab.DATABASE
-                    "log", "txt" -> activeTab = WorkstationStudioTab.LOGCAT
-                    "img", "bin" -> activeTab = WorkstationStudioTab.FIRMWARE
-                }
-            } else {
-                onNotify("Failed to load selected file for Studio")
-            }
-        }
+    var activeBrowserExts by remember { mutableStateOf<List<String>?>(null) }
+    var activeBrowserTitle by remember { mutableStateOf("Select File for Studio") }
+    var showStudioBrowser by remember { mutableStateOf(false) }
+
+    fun openStudioPicker(title: String, exts: List<String>?) {
+        activeBrowserTitle = title
+        activeBrowserExts = exts
+        showStudioBrowser = true
     }
 
     BackHandler(enabled = !launchSmaliEditor, onBack = onDismiss)
@@ -296,7 +265,7 @@ fun WorkstationStudioHub(
                                 description = "Pick an .apk or .dex file from storage or select one in the active folder to inspect classes, disassemble bytecode, and edit Smali.",
                                 isLoading = isStagingFile,
                                 quickFiles = dexMatches,
-                                onPickFromStorage = { openStorageFileLauncher.launch(arrayOf("*/*")) },
+                                onPickFromStorage = { openStudioPicker("Select APK or DEX", listOf("apk", "dex")) },
                                 onSelectQuickFile = { activeFile = it }
                             )
                         }
@@ -316,7 +285,7 @@ fun WorkstationStudioHub(
                     WorkstationStudioTab.SMALI_EDITOR -> {
                         SmaliLauncherPanel(
                             file = activeFile?.takeIf { it.isFile && it.extension.equals("smali", true) },
-                            onPickFile = { openStorageFileLauncher.launch(arrayOf("*/*")) },
+                            onPickFile = { openStudioPicker("Select Smali File", listOf("smali")) },
                             onOpenEditor = { launchSmaliEditor = true }
                         )
                     }
@@ -348,7 +317,7 @@ fun WorkstationStudioHub(
                                 description = "Load any .db, .sqlite, or .sqlite3 file to inspect schemas, edit rows safely, or execute SQL queries.",
                                 isLoading = isStagingFile,
                                 quickFiles = dbMatches,
-                                onPickFromStorage = { openStorageFileLauncher.launch(arrayOf("*/*")) },
+                                onPickFromStorage = { openStudioPicker("Select SQLite Database", listOf("db", "sqlite", "sqlite3")) },
                                 onSelectQuickFile = { activeFile = it }
                             )
                         }
@@ -382,7 +351,7 @@ fun WorkstationStudioHub(
                                 description = "Load a .img, .bin, .pit, or .tar firmware file to inspect partition headers, magic signatures, and cryptographic checksums.",
                                 isLoading = isStagingFile,
                                 quickFiles = fwMatches,
-                                onPickFromStorage = { openStorageFileLauncher.launch(arrayOf("*/*")) },
+                                onPickFromStorage = { openStudioPicker("Select Firmware / Image", listOf("img", "bin", "pit", "tar")) },
                                 onSelectQuickFile = { activeFile = it }
                             )
                         }
@@ -390,6 +359,39 @@ fun WorkstationStudioHub(
                 }
             }
         }
+    }
+
+    if (showStudioBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = activeBrowserTitle,
+            subtitle = "Browse PaneVault storage directly",
+            extensionFilter = activeBrowserExts,
+            filterLabel = "Matching Files",
+            initialFolderPath = initialDir.absolutePath,
+            onFilesSelected = { nodes ->
+                showStudioBrowser = false
+                val pickedNode = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    isStagingFile = true
+                    val staged = stagePaneVaultNodeToFile(context, pickedNode, "workstation_inputs")
+                    isStagingFile = false
+                    if (staged != null) {
+                        activeFile = staged
+                        when (staged.extension.lowercase()) {
+                            "apk", "dex" -> if (activeTab != WorkstationStudioTab.APK_SIGNER) activeTab = WorkstationStudioTab.DEX_SMALI
+                            "smali" -> activeTab = WorkstationStudioTab.SMALI_EDITOR
+                            "db", "sqlite", "sqlite3" -> activeTab = WorkstationStudioTab.DATABASE
+                            "log", "txt" -> activeTab = WorkstationStudioTab.LOGCAT
+                            "img", "bin", "pit", "tar" -> activeTab = WorkstationStudioTab.FIRMWARE
+                        }
+                    } else {
+                        onNotify("Failed to load selected file for Studio")
+                    }
+                }
+            },
+            onDismiss = { showStudioBrowser = false }
+        )
     }
 }
 

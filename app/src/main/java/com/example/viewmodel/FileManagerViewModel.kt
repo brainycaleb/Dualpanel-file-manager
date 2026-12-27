@@ -424,7 +424,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val status = rootShell.checkAvailability()
             _rootStatus.value = status
             val currentPrefs = prefsRepo.preferencesFlow.first()
+            if (currentPrefs.activeCustomThemeId == "ios_27_glassy") {
+                prefsRepo.setActiveCustomThemeId("")
+            }
             OperatingModeManager.setMode(currentPrefs.operatingMode)
+            OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), currentPrefs.operatingMode)
             syncLoggerConfigFromPrefs(currentPrefs)
             if (currentPrefs.rootModeEnabled && status.availability != RootAvailability.AVAILABLE) {
                 prefsRepo.setRootModeEnabled(false)
@@ -639,6 +643,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setOperatingMode(mode: PaneVaultMode) {
         OperatingModeManager.setMode(mode)
+        OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), mode)
         OperationLog.action("Settings", "Operating mode switched", target = mode.name)
         viewModelScope.launch {
             prefsRepo.setOperatingMode(mode)
@@ -1454,6 +1459,31 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 safTreeUri = if (location.backend == BackendType.SAF) location.uri else null
             )
         }
+    }
+
+    fun navigateHome(paneId: PaneId) {
+        val locs = currentLocations()
+        val targetId = if (paneId == PaneId.LEFT) "dpf_root" else "app_media"
+        val homeLoc = locs.firstOrNull { it.id == targetId }
+            ?: if (paneId == PaneId.LEFT) {
+                StorageLocation(
+                    id = "dpf_root",
+                    label = "DPF",
+                    subtitle = "PaneVault Workspace",
+                    path = repository.dpfDir.absolutePath,
+                    backend = BackendType.LOCAL
+                )
+            } else {
+                StorageLocation(
+                    id = "app_media",
+                    label = "Media Files",
+                    subtitle = "App Media",
+                    path = repository.mediaDir.absolutePath,
+                    backend = BackendType.LOCAL
+                )
+            }
+        paneFlow(paneId).update { it.copy(searchQuery = "", isSearchVisible = false, selectedIds = emptySet()) }
+        navigateToLocation(paneId, homeLoc)
     }
 
     fun refreshPane(paneId: PaneId) {
@@ -4596,6 +4626,35 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openApkExternally(file: File) {
         _events.tryEmit(UiEvent.LaunchIntent(appPackageRepository.openExternalFileViewIntent(file), "Open Package"))
+    }
+
+    fun prepareSplitBundle(
+        result: com.example.data.apk.PackageInspectResult,
+        onReady: (com.example.data.apk.ExtractedSplitBundleResult) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val safeDirName = "${result.appName}_v${result.versionName}_splits"
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .ifBlank { "bundle_splits" }
+            val outDir = File(File(repository.archivesDir, "ExtractedBundles"), safeDirName)
+            appPackageRepository.extractAndVerifySplitBundle(result.file, outDir).fold(
+                onSuccess = { extracted ->
+                    refreshBoth()
+                    _events.tryEmit(
+                        UiEvent.Snackbar(
+                            "Prepared ${extracted.extractedApks.size} APK split(s) in ${outDir.name}"
+                        )
+                    )
+                    onReady(extracted)
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed to extract split bundle"
+                    _events.tryEmit(UiEvent.Snackbar(msg, isError = true))
+                    onError(msg)
+                }
+            )
+        }
     }
 
     fun clearAppCacheRoot(app: InstalledAppInfo) {

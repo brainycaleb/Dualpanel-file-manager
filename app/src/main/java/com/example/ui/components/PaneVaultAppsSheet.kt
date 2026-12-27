@@ -235,7 +235,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureTextEditorEnabled) {
+            if (preferences.featureTextEditorEnabled && operatingMode.allowsCodeIde()) {
                 add(
                     AppHubItem(
                         id = "app_editor",
@@ -289,7 +289,7 @@ fun PaneVaultAppsSheet(
             )
 
             // Power-User & Storage Tools
-            if (preferences.featureAppManagerEnabled) {
+            if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_apps",
@@ -302,7 +302,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureArchiveStudioEnabled) {
+            if (operatingMode.allowsArchiveStudio() && preferences.featureArchiveStudioEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_archive",
@@ -315,29 +315,33 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            add(
-                AppHubItem(
-                    id = "tool_compare",
-                    title = "Folder Compare",
-                    subtitle = "Compare Pane A vs Pane B diffs",
-                    category = AppHubCategory.POWER,
-                    icon = Icons.Rounded.CompareArrows,
-                    accent = tertiary,
-                    onClick = callbacks.onOpenPaneCompare
+            if (operatingMode.allowsFolderCompare()) {
+                add(
+                    AppHubItem(
+                        id = "tool_compare",
+                        title = "Folder Compare",
+                        subtitle = "Compare Pane A vs Pane B diffs",
+                        category = AppHubCategory.POWER,
+                        icon = Icons.Rounded.CompareArrows,
+                        accent = tertiary,
+                        onClick = callbacks.onOpenPaneCompare
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "tool_rename",
-                    title = "Batch Rename",
-                    subtitle = "Regex, numbering & preview",
-                    category = AppHubCategory.POWER,
-                    icon = Icons.Rounded.DriveFileRenameOutline,
-                    accent = primary,
-                    onClick = callbacks.onOpenBatchRename
+            }
+            if (operatingMode.allowsBatchRename()) {
+                add(
+                    AppHubItem(
+                        id = "tool_rename",
+                        title = "Batch Rename",
+                        subtitle = "Regex, numbering & preview",
+                        category = AppHubCategory.POWER,
+                        icon = Icons.Rounded.DriveFileRenameOutline,
+                        accent = primary,
+                        onClick = callbacks.onOpenBatchRename
+                    )
                 )
-            )
-            if (preferences.featureRemoteStorageEnabled) {
+            }
+            if (operatingMode.allowsRemoteDrives() && preferences.featureRemoteStorageEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_remote",
@@ -350,7 +354,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureDiskMapEnabled) {
+            if (operatingMode.allowsDiskMap() && preferences.featureDiskMapEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_diskmap",
@@ -363,7 +367,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureAdvancedSearchEnabled) {
+            if (operatingMode.allowsAdvancedSearch() && preferences.featureAdvancedSearchEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_search",
@@ -376,7 +380,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureDuplicateFinderEnabled) {
+            if (operatingMode.allowsDuplicateFinder() && preferences.featureDuplicateFinderEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_dupes",
@@ -389,7 +393,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureOperationQueueEnabled) {
+            if (operatingMode.allowsOperationCenter() && preferences.featureOperationQueueEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_ops",
@@ -402,7 +406,7 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            if (preferences.featureAddonsEnabled) {
+            if (operatingMode.allowsAddons() && preferences.featureAddonsEnabled) {
                 add(
                     AppHubItem(
                         id = "tool_addons",
@@ -417,84 +421,98 @@ fun PaneVaultAppsSheet(
             }
 
             // Developer Workstation Apps
-            add(
-                AppHubItem(
-                    id = "ws_hub",
-                    title = "Workstation Hub",
-                    subtitle = "All engineering tools in one suite",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.DeveloperMode,
-                    accent = primary,
-                    onClick = { callbacks.onOpenWorkstationHub(WorkstationStudioTab.GIT) }
+            if (operatingMode.allowsWorkstationHub()) {
+                add(
+                    AppHubItem(
+                        id = "ws_hub",
+                        title = "Workstation Hub",
+                        subtitle = "All engineering tools in one suite",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.DeveloperMode,
+                        accent = primary,
+                        onClick = { callbacks.onOpenWorkstationHub(WorkstationStudioTab.GIT) }
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_git",
-                    title = "Git Client",
-                    subtitle = "Branches, commits, diff & sync",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.AccountTree,
-                    accent = secondary,
-                    onClick = callbacks.onOpenGit
+            }
+            if (operatingMode.allowsGit()) {
+                add(
+                    AppHubItem(
+                        id = "ws_git",
+                        title = "Git Client",
+                        subtitle = "Branches, commits, diff & sync",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.AccountTree,
+                        accent = secondary,
+                        onClick = callbacks.onOpenGit
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_dex",
-                    title = "DEX / Smali Studio",
-                    subtitle = "Decompile & rebuild APK / DEX",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.Android,
-                    accent = tertiary,
-                    onClick = callbacks.onOpenDexSmali
+            }
+            if (operatingMode.allowsDexSmali()) {
+                add(
+                    AppHubItem(
+                        id = "ws_dex",
+                        title = "DEX / Smali Studio",
+                        subtitle = "Decompile & rebuild APK / DEX",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Android,
+                        accent = tertiary,
+                        onClick = callbacks.onOpenDexSmali
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_signer",
-                    title = "APK Signer",
-                    subtitle = "Sign v1/v2/v3, keys & verify",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.Security,
-                    accent = primary,
-                    onClick = callbacks.onOpenApkSigner
+            }
+            if (operatingMode.allowsApkSigner()) {
+                add(
+                    AppHubItem(
+                        id = "ws_signer",
+                        title = "APK Signer",
+                        subtitle = "Sign v1/v2/v3, keys & verify",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Security,
+                        accent = primary,
+                        onClick = callbacks.onOpenApkSigner
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_smali",
-                    title = "Smali Editor",
-                    subtitle = "Syntax check, outline & opcodes",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.Code,
-                    accent = secondary,
-                    onClick = callbacks.onOpenSmaliEditor
+            }
+            if (operatingMode.allowsSmaliEditor()) {
+                add(
+                    AppHubItem(
+                        id = "ws_smali",
+                        title = "Smali Editor",
+                        subtitle = "Syntax check, outline & opcodes",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Code,
+                        accent = secondary,
+                        onClick = callbacks.onOpenSmaliEditor
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_sqlite",
-                    title = "SQLite Browser",
-                    subtitle = "Inspect tables, edit & run SQL",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.Storage,
-                    accent = tertiary,
-                    onClick = callbacks.onOpenSqlite
+            }
+            if (operatingMode.allowsSqlite()) {
+                add(
+                    AppHubItem(
+                        id = "ws_sqlite",
+                        title = "SQLite Browser",
+                        subtitle = "Inspect tables, edit & run SQL",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Storage,
+                        accent = tertiary,
+                        onClick = callbacks.onOpenSqlite
+                    )
                 )
-            )
-            add(
-                AppHubItem(
-                    id = "ws_logcat",
-                    title = "Logcat Analyzer",
-                    subtitle = "Live logs, errors & issue finder",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.BugReport,
-                    accent = errorColor,
-                    onClick = callbacks.onOpenLogcat
+            }
+            if (operatingMode.allowsLogcat()) {
+                add(
+                    AppHubItem(
+                        id = "ws_logcat",
+                        title = "Logcat Analyzer",
+                        subtitle = "Live logs, errors & issue finder",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.BugReport,
+                        accent = errorColor,
+                        onClick = callbacks.onOpenLogcat
+                    )
                 )
-            )
-            if (preferences.featureHexEditorEnabled) {
+            }
+            if (operatingMode.allowsHexEditor() && preferences.featureHexEditorEnabled) {
                 add(
                     AppHubItem(
                         id = "ws_hex",
@@ -507,21 +525,23 @@ fun PaneVaultAppsSheet(
                     )
                 )
             }
-            add(
-                AppHubItem(
-                    id = "ws_valhalla",
-                    title = "Valhalla Hall",
-                    subtitle = "Samsung Odin3 USB OTG flasher",
-                    category = AppHubCategory.WORKSTATION,
-                    icon = Icons.Rounded.Usb,
-                    accent = Color(0xFF0284C7),
-                    badge = "OTG",
-                    onClick = callbacks.onOpenValhallaHall
+            if (operatingMode.allowsValhallaHall()) {
+                add(
+                    AppHubItem(
+                        id = "ws_valhalla",
+                        title = "Valhalla Hall",
+                        subtitle = "Samsung Odin3 USB OTG flasher",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Usb,
+                        accent = Color(0xFF0284C7),
+                        badge = "OTG",
+                        onClick = callbacks.onOpenValhallaHall
+                    )
                 )
-            )
+            }
 
             // System & Preferences
-            if (preferences.featureCommandPaletteEnabled) {
+            if (operatingMode.allowsCommandPalette() && preferences.featureCommandPaletteEnabled) {
                 add(
                     AppHubItem(
                         id = "sys_cmd",
@@ -546,7 +566,7 @@ fun PaneVaultAppsSheet(
                     onClick = callbacks.onOpenModeSelector
                 )
             )
-            if (preferences.featureDesktopShortcutsEnabled) {
+            if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                 add(
                     AppHubItem(
                         id = "sys_keys",
@@ -594,14 +614,23 @@ fun PaneVaultAppsSheet(
             }
     }
 
-    val quickLocations = remember(rootGranted) {
+    val availableCategories = remember(allApps) {
+        AppHubCategory.entries.filter { cat ->
+            cat == AppHubCategory.ALL || allApps.any { it.category == cat }
+        }
+    }
+    if (selectedCategory !in availableCategories) {
+        selectedCategory = AppHubCategory.ALL
+    }
+
+    val quickLocations = remember(rootGranted, operatingMode) {
         buildList {
             add(Triple("internal_shared", "Internal", Icons.Rounded.PhoneAndroid))
             add(Triple("app_docs", "Documents", Icons.Rounded.Description))
             add(Triple("app_media", "Media", Icons.Rounded.PhotoLibrary))
             add(Triple("app_archives", "Archives", Icons.Rounded.FolderZip))
             add(Triple("dpf_root", "DPF", Icons.Rounded.Dashboard))
-            if (rootGranted) {
+            if (rootGranted && operatingMode.allowsRootExplorer()) {
                 add(Triple("system_root", "System /", Icons.Rounded.Security))
             }
         }
@@ -692,7 +721,7 @@ fun PaneVaultAppsSheet(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AppHubCategory.entries.forEach { cat ->
+                availableCategories.forEach { cat ->
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },

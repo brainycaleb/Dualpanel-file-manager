@@ -98,6 +98,7 @@ import com.example.data.FileClassifier
 import com.example.data.FileNode
 import com.example.data.OpenAsMode
 import com.example.data.PaneId
+import com.example.data.PaneVaultMode
 import com.example.ui.theme.LocalPaneVaultStyle
 import java.util.Locale
 
@@ -118,6 +119,7 @@ fun ItemContextMenuSheet(
     oppositeLabel: String,
     clipboard: ClipboardState?,
     rootActive: Boolean,
+    operatingMode: PaneVaultMode = PaneVaultMode.WORKSTATION,
     onOpen: () -> Unit,
     onViewAs: (OpenAsMode) -> Unit,
     onHexEdit: () -> Unit,
@@ -359,11 +361,15 @@ fun ItemContextMenuSheet(
                                 CompactMenuRow(Icons.Rounded.Code, OpenAsMode.TEXT_CODE.label) {
                                     onDismiss(); onViewAs(OpenAsMode.TEXT_CODE)
                                 }
-                                CompactMenuRow(Icons.Rounded.DataObject, OpenAsMode.HEX.label) {
-                                    onDismiss(); onViewAs(OpenAsMode.HEX)
+                                if (operatingMode.allowsHexEditor()) {
+                                    CompactMenuRow(Icons.Rounded.DataObject, OpenAsMode.HEX.label) {
+                                        onDismiss(); onViewAs(OpenAsMode.HEX)
+                                    }
                                 }
-                                CompactMenuRow(Icons.Rounded.Archive, OpenAsMode.ARCHIVE.label) {
-                                    onDismiss(); onViewAs(OpenAsMode.ARCHIVE)
+                                if (operatingMode.allowsArchiveStudio()) {
+                                    CompactMenuRow(Icons.Rounded.Archive, OpenAsMode.ARCHIVE.label) {
+                                        onDismiss(); onViewAs(OpenAsMode.ARCHIVE)
+                                    }
                                 }
                                 CompactMenuRow(Icons.Rounded.Image, OpenAsMode.IMAGE.label) {
                                     onDismiss(); onViewAs(OpenAsMode.IMAGE)
@@ -377,8 +383,10 @@ fun ItemContextMenuSheet(
                                 CompactMenuRow(Icons.Rounded.PictureAsPdf, OpenAsMode.PDF.label) {
                                     onDismiss(); onViewAs(OpenAsMode.PDF)
                                 }
-                                CompactMenuRow(Icons.Rounded.Android, OpenAsMode.APK_PACKAGE.label) {
-                                    onDismiss(); onViewAs(OpenAsMode.APK_PACKAGE)
+                                if (operatingMode.allowsAppManager()) {
+                                    CompactMenuRow(Icons.Rounded.Android, OpenAsMode.APK_PACKAGE.label) {
+                                        onDismiss(); onViewAs(OpenAsMode.APK_PACKAGE)
+                                    }
                                 }
                                 CompactMenuRow(Icons.AutoMirrored.Rounded.OpenInNew, OpenAsMode.EXTERNAL.label) {
                                     onDismiss(); onViewAs(OpenAsMode.EXTERNAL)
@@ -386,13 +394,15 @@ fun ItemContextMenuSheet(
                             }
                         }
 
-                        CompactMenuRow(
-                            icon = Icons.Rounded.DataObject,
-                            label = "Edit in Hex Editor",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            onClick = { onDismiss(); onHexEdit() },
-                            tag = "ctx_hex_edit_btn"
-                        )
+                        if (operatingMode.allowsHexEditor()) {
+                            CompactMenuRow(
+                                icon = Icons.Rounded.DataObject,
+                                label = "Edit in Hex Editor",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                onClick = { onDismiss(); onHexEdit() },
+                                tag = "ctx_hex_edit_btn"
+                            )
+                        }
                     }
 
                     CompactMenuRow(
@@ -446,7 +456,7 @@ fun ItemContextMenuSheet(
 
                     // Archive submenu / actions
                     val isArch = !node.isDirectory && (node.category == FileCategory.ARCHIVE || FileClassifier.isArchiveFileName(node.name))
-                    if (isArch || !node.isVirtualArchiveEntry) {
+                    if (operatingMode.allowsArchiveStudio() && (isArch || !node.isVirtualArchiveEntry)) {
                         CompactMenuRow(
                             icon = Icons.Rounded.FolderZip,
                             label = if (isArch) "Archive & ISO Options" else "Compress / Archive",
@@ -491,10 +501,12 @@ fun ItemContextMenuSheet(
                     val lowerExt = node.extension.lowercase(Locale.ROOT)
                     when {
                         node.category == FileCategory.APK || lowerExt == "dex" -> {
-                            if (node.category == FileCategory.APK) {
+                            if (node.category == FileCategory.APK && operatingMode.allowsAppManager()) {
                                 CompactMenuRow(Icons.Rounded.Android, "Inspect Package & Install") {
                                     onDismiss(); onInspectPackage()
                                 }
+                            }
+                            if (node.category == FileCategory.APK && operatingMode.allowsApkSigner()) {
                                 CompactMenuRow(
                                     icon = Icons.Rounded.Security,
                                     label = "Sign / Verify APK",
@@ -504,43 +516,51 @@ fun ItemContextMenuSheet(
                                     onDismiss(); onOpenApkSigner()
                                 }
                             }
-                            CompactMenuRow(
-                                icon = Icons.Rounded.DeveloperMode,
-                                label = "Decompile DEX / Smali",
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                tag = "ctx_dex_smali_btn"
-                            ) {
-                                onDismiss(); onOpenDexSmali()
+                            if (operatingMode.allowsDexSmali()) {
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.DeveloperMode,
+                                    label = "Decompile DEX / Smali",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_dex_smali_btn"
+                                ) {
+                                    onDismiss(); onOpenDexSmali()
+                                }
                             }
                         }
                         lowerExt == "smali" -> {
-                            CompactMenuRow(
-                                icon = Icons.Rounded.Code,
-                                label = "Open in Smali Editor",
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                tag = "ctx_smali_editor_btn"
-                            ) {
-                                onDismiss(); onOpenSmaliEditor()
+                            if (operatingMode.allowsSmaliEditor()) {
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.Code,
+                                    label = "Open in Smali Editor",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_smali_editor_btn"
+                                ) {
+                                    onDismiss(); onOpenSmaliEditor()
+                                }
                             }
                         }
                         lowerExt == "db" || lowerExt == "sqlite" || lowerExt == "sqlite3" -> {
-                            CompactMenuRow(
-                                icon = Icons.Rounded.Storage,
-                                label = "Browse & Edit SQLite",
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                tag = "ctx_sqlite_browser_btn"
-                            ) {
-                                onDismiss(); onOpenSqlite()
+                            if (operatingMode.allowsSqlite()) {
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.Storage,
+                                    label = "Browse & Edit SQLite",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_sqlite_browser_btn"
+                                ) {
+                                    onDismiss(); onOpenSqlite()
+                                }
                             }
                         }
                         lowerExt == "log" || lowerExt == "txt" -> {
-                            CompactMenuRow(
-                                icon = Icons.Rounded.BugReport,
-                                label = "Analyze in Logcat Viewer",
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                tag = "ctx_logcat_viewer_btn"
-                            ) {
-                                onDismiss(); onOpenLogcat()
+                            if (operatingMode.allowsLogcat()) {
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.BugReport,
+                                    label = "Analyze in Logcat Viewer",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_logcat_viewer_btn"
+                                ) {
+                                    onDismiss(); onOpenLogcat()
+                                }
                             }
                         }
                         node.category == FileCategory.AUDIO -> {
@@ -571,18 +591,20 @@ fun ItemContextMenuSheet(
                             CompactMenuRow(Icons.Rounded.PlayArrow, "Play Audio in Folder") {
                                 onDismiss(); onPlayFolderAudio()
                             }
-                            CompactMenuRow(
-                                icon = Icons.Rounded.AccountTree,
-                                label = "Open in Git Client",
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                tag = "ctx_git_client_btn"
-                            ) {
-                                onDismiss(); onOpenGitClient()
+                            if (operatingMode.allowsGit()) {
+                                CompactMenuRow(
+                                    icon = Icons.Rounded.AccountTree,
+                                    label = "Open in Git Client",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tag = "ctx_git_client_btn"
+                                ) {
+                                    onDismiss(); onOpenGitClient()
+                                }
                             }
                         }
                     }
 
-                    if (!node.isVirtualArchiveEntry) {
+                    if (operatingMode.allowsWorkstationHub() && !node.isVirtualArchiveEntry) {
                         CompactMenuRow(
                             icon = Icons.Rounded.DeveloperMode,
                             label = "Open in Workstation Studio",
@@ -606,31 +628,39 @@ fun ItemContextMenuSheet(
                         label = if (rootActive) "Details, Hashes & CHMOD" else "Details & Hashes (CRC/MD5/SHA)",
                         onClick = { onDismiss(); onFullProperties() }
                     )
-                    CompactMenuRow(
-                        icon = Icons.Rounded.Build,
-                        label = "Pane Tools",
-                        trailingIcon = if (activeSubmenu == ContextSubmenu.PANE_TOOLS) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        highlighted = activeSubmenu == ContextSubmenu.PANE_TOOLS,
-                        onClick = {
-                            activeSubmenu = if (activeSubmenu == ContextSubmenu.PANE_TOOLS) ContextSubmenu.NONE else ContextSubmenu.PANE_TOOLS
-                        },
-                        tag = "ctx_pane_tools_btn"
-                    )
-                    AnimatedVisibility(visible = activeSubmenu == ContextSubmenu.PANE_TOOLS) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp)
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                        ) {
-                            CompactMenuRow(Icons.Rounded.PieChart, "Disk Map Space Analyzer") {
-                                onDismiss(); onOpenDiskMap()
-                            }
-                            CompactMenuRow(Icons.Rounded.ManageSearch, "Advanced Search…") {
-                                onDismiss(); onOpenAdvancedSearch()
-                            }
-                            CompactMenuRow(Icons.Rounded.FilterNone, "Duplicate Finder & Fixer") {
-                                onDismiss(); onOpenDuplicateFinder()
+                    if (operatingMode.allowsDiskMap() || operatingMode.allowsAdvancedSearch() || operatingMode.allowsDuplicateFinder()) {
+                        CompactMenuRow(
+                            icon = Icons.Rounded.Build,
+                            label = "Pane Tools",
+                            trailingIcon = if (activeSubmenu == ContextSubmenu.PANE_TOOLS) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            highlighted = activeSubmenu == ContextSubmenu.PANE_TOOLS,
+                            onClick = {
+                                activeSubmenu = if (activeSubmenu == ContextSubmenu.PANE_TOOLS) ContextSubmenu.NONE else ContextSubmenu.PANE_TOOLS
+                            },
+                            tag = "ctx_pane_tools_btn"
+                        )
+                        AnimatedVisibility(visible = activeSubmenu == ContextSubmenu.PANE_TOOLS) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            ) {
+                                if (operatingMode.allowsDiskMap()) {
+                                    CompactMenuRow(Icons.Rounded.PieChart, "Disk Map Space Analyzer") {
+                                        onDismiss(); onOpenDiskMap()
+                                    }
+                                }
+                                if (operatingMode.allowsAdvancedSearch()) {
+                                    CompactMenuRow(Icons.Rounded.ManageSearch, "Advanced Search…") {
+                                        onDismiss(); onOpenAdvancedSearch()
+                                    }
+                                }
+                                if (operatingMode.allowsDuplicateFinder()) {
+                                    CompactMenuRow(Icons.Rounded.FilterNone, "Duplicate Finder & Fixer") {
+                                        onDismiss(); onOpenDuplicateFinder()
+                                    }
+                                }
                             }
                         }
                     }

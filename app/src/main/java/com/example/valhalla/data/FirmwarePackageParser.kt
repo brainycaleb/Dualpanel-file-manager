@@ -7,6 +7,8 @@ import com.example.data.ops.OperationLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -19,6 +21,7 @@ data class AnalyzedFirmware(
     val fileName: String,
     val sizeBytes: Long,
     val isHomeCsc: Boolean,
+    val isRawImage: Boolean = false,
     val md5Status: Md5Status,
     val expectedMd5: String?,
     val computedMd5: String?,
@@ -26,22 +29,46 @@ data class AnalyzedFirmware(
 )
 
 /**
- * Inspects and verifies official Samsung firmware archives (.tar / .tar.md5) using
- * streaming Apache Commons Compress TAR parsing and trailer MD5 verification.
+ * Inspects and verifies Samsung firmware archives (.tar / .tar.md5 / .tar.gz / .tar.xz) as well
+ * as standalone custom or patched partition images (.img / .img.lz4 / .bin / .lz4 / .ext4 / .mbn / .elf).
  */
 object FirmwarePackageParser {
 
     private val MD5_TRAILER_REGEX = Regex("""^([0-9a-fA-F]{32})\s{1,2}\*?(.+)$""")
     private const val TRAILER_SCAN_BYTES = 512L
 
+    private val RAW_IMAGE_EXTENSIONS = listOf(
+        ".img.lz4", ".bin.lz4", ".ext4.lz4",
+        ".img", ".bin", ".lz4", ".ext4", ".mbn", ".elf", ".raw"
+    )
+
     fun detectSlotFromFilename(fileName: String): OdinSlotType? {
         val upper = fileName.uppercase(Locale.ROOT)
+        val lower = fileName.lowercase(Locale.ROOT)
         return when {
-            upper.startsWith("BL_") || upper.contains("_BL_") || upper.contains("BOOTLOADER") -> OdinSlotType.BL
-            upper.startsWith("AP_") || upper.startsWith("PDA_") || upper.contains("_AP_") -> OdinSlotType.AP
-            upper.startsWith("CP_") || upper.startsWith("PHONE_") || upper.startsWith("MODEM_") -> OdinSlotType.CP
-            upper.startsWith("HOME_CSC_") || upper.startsWith("CSC_") || upper.contains("_CSC_") -> OdinSlotType.CSC
-            upper.startsWith("USERDATA_") || upper.contains("_USERDATA_") -> OdinSlotType.USERDATA
+            upper.startsWith("BL_") || upper.contains("_BL_") || upper.contains("BOOTLOADER") ||
+                lower.startsWith("sboot") || lower.startsWith("abl.") || lower.startsWith("xbl.") ||
+                lower.startsWith("param.") || lower.startsWith("up_param") -> OdinSlotType.BL
+
+            upper.startsWith("AP_") || upper.startsWith("PDA_") || upper.contains("_AP_") ||
+                lower.contains("twrp") || lower.contains("orangefox") || lower.contains("ofox") ||
+                lower.contains("pbrp") || lower.contains("skyhawk") || lower.contains("shrp") ||
+                lower.contains("pitchblack") || lower.contains("magisk") || lower.contains("kernelsu") ||
+                lower.contains("ksu") || lower.contains("apatch") || lower.contains("recovery") ||
+                lower.contains("init_boot") || lower.contains("vendor_boot") || lower.contains("vbmeta") ||
+                lower.contains("dtbo") || lower.startsWith("boot") || lower.contains("_boot") ||
+                lower.contains("-boot") || lower.contains("super") || lower.contains("system") ||
+                lower.contains("vendor") || lower.contains("product") || lower.contains("odm") ||
+                lower.contains("gsi") -> OdinSlotType.AP
+
+            upper.startsWith("CP_") || upper.startsWith("PHONE_") || upper.startsWith("MODEM_") ||
+                lower.contains("modem") || lower.contains("non-hlos") || lower.contains("radio") -> OdinSlotType.CP
+
+            upper.startsWith("HOME_CSC_") || upper.startsWith("CSC_") || upper.contains("_CSC_") ||
+                lower.contains("optics") || lower.contains("prism") || lower.contains("cache") -> OdinSlotType.CSC
+
+            upper.startsWith("USERDATA_") || upper.contains("_USERDATA_") || lower.contains("userdata") -> OdinSlotType.USERDATA
+
             else -> null
         }
     }
@@ -49,9 +76,43 @@ object FirmwarePackageParser {
     fun isHomeCscFile(fileName: String): Boolean =
         fileName.uppercase(Locale.ROOT).startsWith("HOME_CSC_")
 
+    fun isRawImageName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        if (isTarArchiveName(lower)) return false
+        return RAW_IMAGE_EXTENSIONS.any { lower.endsWith(it) }
+    }
+
+    fun isTarArchiveName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        return lower.endsWith(".tar.md5") ||
+            lower.endsWith(".tar") ||
+            lower.endsWith(".tar.gz") ||
+            lower.endsWith(".tgz") ||
+            lower.endsWith(".tar.xz") ||
+            lower.endsWith(".txz")
+    }
+
+    fun isCompressedTarName(fileName: String): Boolean {
+        val lower = fileName.lowercase(Locale.ROOT)
+        return lower.endsWith(".tar.gz") ||
+            lower.endsWith(".tgz") ||
+            lower.endsWith(".tar.xz") ||
+            lower.endsWith(".txz")
+    }
+
     fun isFirmwareArchiveName(fileName: String): Boolean {
         val lower = fileName.lowercase(Locale.ROOT)
-        return lower.endsWith(".tar.md5") || lower.endsWith(".tar") || lower.endsWith(".pit")
+        return isTarArchiveName(lower) || isRawImageName(lower) || lower.endsWith(".pit")
+    }
+
+    private fun wrapTarStream(fileName: String, raw: InputStream): TarArchiveInputStream {
+        val lower = fileName.lowercase(Locale.ROOT)
+        val decompressed: InputStream = when {
+            lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> GzipCompressorInputStream(raw)
+            lower.endsWith(".tar.xz") || lower.endsWith(".txz") -> XZCompressorInputStream(raw)
+            else -> raw
+        }
+        return TarArchiveInputStream(decompressed)
     }
 
     fun resolveDisplayName(context: Context, uri: Uri): String {
@@ -96,9 +157,21 @@ object FirmwarePackageParser {
         runCatching {
             val fileName = localFile?.name ?: uri?.let { resolveDisplayName(context, it) }
                 ?: error("No firmware file selected")
+            val lowerName = fileName.lowercase(Locale.ROOT)
+            if (lowerName.endsWith(".zip")) {
+                error(
+                    "Recovery-flashable .zip ROMs (like LineageOS or crDroid) cannot be flashed directly in Odin Download Mode. " +
+                        "Flash a custom recovery (TWRP/OrangeFox) first and install the .zip from recovery, or extract any .tar/.img inside Pane Vault."
+                )
+            }
+            if (lowerName.endsWith(".pit")) {
+                error("Use the PIT tab ('Load .pit') to load partition table files.")
+            }
+
             val totalSize = localFile?.length() ?: uri?.let { resolveFileSize(context, it) } ?: 0L
-            val isMd5File = fileName.endsWith(".tar.md5", ignoreCase = true)
+            val isMd5File = lowerName.endsWith(".tar.md5")
             val isHomeCsc = isHomeCscFile(fileName)
+            val isRaw = isRawImageName(fileName)
 
             val openStream: () -> InputStream = {
                 when {
@@ -112,11 +185,45 @@ object FirmwarePackageParser {
                 }
             }
 
-            // 1. Inspect TAR entries
+            // 1. Standalone raw partition image (.img, .img.lz4, .bin, .lz4, .ext4, .mbn, .elf, .raw)
+            if (isRaw) {
+                onStatus("Raw image detected: $fileName")
+                val isLz4 = lowerName.endsWith(".lz4")
+                val cleanName = fileName.removeSuffix(".lz4").removeSuffix(".LZ4")
+                val pitMatch = pitTable?.findMatchForFilename(fileName)
+                val singleEntry = FirmwareEntry(
+                    slot = slot,
+                    entryName = fileName,
+                    cleanPartitionName = cleanName,
+                    sizeBytes = totalSize.coerceAtLeast(0L),
+                    isLz4 = isLz4,
+                    isRawImage = true,
+                    matchedPitId = pitMatch?.identifier,
+                    matchedPitName = pitMatch?.partitionName
+                )
+                OperationLog.info(
+                    "Valhalla",
+                    "Analyzed raw ${slot.code} image: $fileName",
+                    detail = "size=${totalSize}B lz4=$isLz4 pitMatch=${pitMatch?.partitionName ?: "pending"}"
+                )
+                return@runCatching AnalyzedFirmware(
+                    slot = slot,
+                    fileName = fileName,
+                    sizeBytes = totalSize,
+                    isHomeCsc = false,
+                    isRawImage = true,
+                    md5Status = Md5Status.RAW_IMAGE,
+                    expectedMd5 = null,
+                    computedMd5 = null,
+                    entries = listOf(singleEntry)
+                )
+            }
+
+            // 2. Inspect TAR / .tar.md5 / .tar.gz / .tar.xz entries
             onStatus("File analysis.. ($fileName)")
             val entries = mutableListOf<FirmwareEntry>()
             openStream().use { raw ->
-                TarArchiveInputStream(raw).use { tar ->
+                wrapTarStream(fileName, raw).use { tar ->
                     while (true) {
                         val entry = tar.nextEntry ?: break
                         if (entry.isDirectory) continue
@@ -131,6 +238,7 @@ object FirmwarePackageParser {
                             cleanPartitionName = cleanName,
                             sizeBytes = entry.size.coerceAtLeast(0L),
                             isLz4 = isLz4,
+                            isRawImage = false,
                             matchedPitId = pitMatch?.identifier,
                             matchedPitName = pitMatch?.partitionName
                         )
@@ -139,7 +247,7 @@ object FirmwarePackageParser {
             }
             require(entries.isNotEmpty()) { "No flashable partition entries found in $fileName" }
 
-            // 2. Verify MD5 trailer if .tar.md5 and not skipped
+            // 3. Verify MD5 trailer if .tar.md5 and not skipped
             var md5Status: Md5Status
             var expectedMd5: String? = null
             var computedMd5: String? = null
@@ -178,6 +286,7 @@ object FirmwarePackageParser {
                 fileName = fileName,
                 sizeBytes = totalSize,
                 isHomeCsc = isHomeCsc,
+                isRawImage = false,
                 md5Status = md5Status,
                 expectedMd5 = expectedMd5,
                 computedMd5 = computedMd5,
@@ -282,17 +391,19 @@ object FirmwarePackageParser {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    fun openRawImageStream(context: Context, slot: FirmwareSlotState): InputStream = when {
+        !slot.localPath.isNullOrBlank() -> BufferedInputStream(FileInputStream(File(slot.localPath)), 128 * 1024)
+        slot.uri != null -> BufferedInputStream(
+            context.contentResolver.openInputStream(slot.uri)
+                ?: error("Unable to open ${slot.fileName}"),
+            128 * 1024
+        )
+        else -> error("Slot ${slot.slot.code} has no file")
+    }
+
     fun openTarStream(context: Context, slot: FirmwareSlotState): TarArchiveInputStream {
-        val raw = when {
-            !slot.localPath.isNullOrBlank() -> BufferedInputStream(FileInputStream(File(slot.localPath)), 128 * 1024)
-            slot.uri != null -> BufferedInputStream(
-                context.contentResolver.openInputStream(slot.uri)
-                    ?: error("Unable to open ${slot.fileName}"),
-                128 * 1024
-            )
-            else -> error("Slot ${slot.slot.code} has no file")
-        }
-        return TarArchiveInputStream(raw)
+        val raw = openRawImageStream(context, slot)
+        return wrapTarStream(slot.fileName.orEmpty(), raw)
     }
 
     fun readPitFile(context: Context, uri: Uri? = null, localFile: File? = null): Result<PitTable> = runCatching {

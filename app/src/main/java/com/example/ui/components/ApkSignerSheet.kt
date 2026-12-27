@@ -2,8 +2,6 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -116,42 +114,8 @@ fun ApkSignerSheet(
     var signResult by remember { mutableStateOf<ApkSignResult?>(null) }
     var verifyReport by remember { mutableStateOf<ApkVerificationReport?>(null) }
 
-    fun copyUriToTemp(uri: Uri, fallbackName: String): File? = runCatching {
-        val safeName = fallbackName.replace("/", "_").replace("\\", "_").ifBlank { "import_${System.currentTimeMillis()}" }
-        val dir = File(context.cacheDir, "apk_signer_imports").apply { mkdirs() }
-        val dst = File(dir, safeName)
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Could not open selected document.")
-        input.use { stream ->
-            FileOutputStream(dst).use { out -> stream.copyTo(out) }
-        }
-        dst
-    }.onFailure { err ->
-        OperationLog.error("APK_SIGNER", "Failed importing URI $fallbackName", throwable = err, detail = err.message)
-        statusMsg = "Could not import file: ${err.message ?: "unknown error"}" to true
-    }.getOrNull()
-
-    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.endsWith(".apk", true) }
-            ?: "selected_${System.currentTimeMillis() % 10000}.apk"
-        copyUriToTemp(uri, name)?.let { picked ->
-            apkFile = picked
-            outputFileName = "${picked.nameWithoutExtension}_signed.apk"
-            verifyReport = null
-            statusMsg = "Selected ${picked.name}" to false
-        }
-    }
-
-    val keystorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "imported_key.p12"
-        copyUriToTemp(uri, name)?.let { picked ->
-            keystoreFile = picked
-            aliases = emptyList()
-            statusMsg = "Loaded keystore ${picked.name}" to false
-        }
-    }
+    var showApkBrowser by remember { mutableStateOf(false) }
+    var showKeystoreBrowser by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeTab, apkFile) {
         val target = apkFile
@@ -266,7 +230,7 @@ fun ApkSignerSheet(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    OutlinedButton(onClick = { apkPicker.launch(arrayOf("*/*")) }) {
+                                    OutlinedButton(onClick = { showApkBrowser = true }) {
                                         Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Pick APK File")
@@ -296,7 +260,7 @@ fun ApkSignerSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { keystorePicker.launch(arrayOf("*/*")) }) {
+                                        OutlinedButton(onClick = { showKeystoreBrowser = true }) {
                                             Icon(Icons.Rounded.Key, null, Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text("Pick Keystore")
@@ -523,7 +487,7 @@ fun ApkSignerSheet(
                     ) {
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { apkPicker.launch(arrayOf("*/*")) }) {
+                                OutlinedButton(onClick = { showApkBrowser = true }) {
                                     Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Pick APK")
@@ -606,5 +570,64 @@ fun ApkSignerSheet(
                 }
             }
         }
+    }
+
+    if (showApkBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Select APK File",
+            subtitle = "Browse PaneVault storage directly",
+            extensionFilter = listOf("apk"),
+            filterLabel = "APK Files",
+            initialFolderPath = defaultDir.absolutePath,
+            onFilesSelected = { nodes ->
+                showApkBrowser = false
+                val pickedNode = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    isBusy = true
+                    val staged = stagePaneVaultNodeToFile(context, pickedNode, "apk_signer_imports")
+                    isBusy = false
+                    if (staged != null) {
+                        apkFile = staged
+                        outputFileName = "${staged.nameWithoutExtension}_signed.apk"
+                        verifyReport = null
+                        statusMsg = "Selected ${staged.name}" to false
+                    } else {
+                        OperationLog.error("APK_SIGNER", "Failed staging ${pickedNode.name}")
+                        statusMsg = "Could not open ${pickedNode.name}" to true
+                    }
+                }
+            },
+            onDismiss = { showApkBrowser = false }
+        )
+    }
+
+    if (showKeystoreBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Select Keystore File",
+            subtitle = "Choose a .p12 / .jks / .keystore / .bks file",
+            extensionFilter = listOf("p12", "pfx", "jks", "keystore", "bks"),
+            filterLabel = "Keystores",
+            initialFolderPath = defaultDir.absolutePath,
+            onFilesSelected = { nodes ->
+                showKeystoreBrowser = false
+                val pickedNode = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    isBusy = true
+                    val staged = stagePaneVaultNodeToFile(context, pickedNode, "apk_signer_imports")
+                    isBusy = false
+                    if (staged != null) {
+                        keystoreFile = staged
+                        aliases = emptyList()
+                        statusMsg = "Loaded keystore ${staged.name}" to false
+                    } else {
+                        OperationLog.error("APK_SIGNER", "Failed staging keystore ${pickedNode.name}")
+                        statusMsg = "Could not open ${pickedNode.name}" to true
+                    }
+                }
+            },
+            onDismiss = { showKeystoreBrowser = false }
+        )
     }
 }

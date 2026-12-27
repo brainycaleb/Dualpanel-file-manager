@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
-    versionCode = 15
-    versionName = "15.0"
+    // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 19)
+    versionCode = 19
+    versionName = "19.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -136,6 +137,8 @@ dependencies {
   implementation(libs.androidx.media3.transformer)
   implementation(libs.androidx.media3.effect)
   implementation(libs.androidx.media3.muxer)
+  implementation(libs.ffmpeg.kit.android)
+  implementation(libs.smart.exception.java)
   implementation(libs.androidx.exifinterface)
   implementation(libs.mp3agic)
   implementation(libs.commons.compress)

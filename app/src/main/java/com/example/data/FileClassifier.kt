@@ -16,7 +16,7 @@ object FileClassifier {
         "zip", "zipx", "jar", "war", "ear", "tar", "tgz", "tbz", "tbz2", "txz", "tlz", "taz",
         "gz", "gzip", "bz2", "bzip2", "xz", "lzma", "7z", "rar", "cbr", "cbz",
         "ar", "deb", "cpio", "br", "z", "lz4", "sz", "snappy", "epub", "pvaddon", "pvtheme", "z01",
-        "iso", "img", "apk", "apkm", "xapk", "apks", "aab"
+        "iso", "img", "apk", "apkm", "xapk", "apks", "aab", "pit"
     )
     private val pureArchiveExts = archiveExts - setOf("apk", "apkm", "xapk", "apks", "aab")
     private val apkBundleExts = setOf("apk", "apkm", "xapk", "apks", "aab")

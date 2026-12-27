@@ -9,7 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.theme.PaneVaultTheme
+import com.example.ui.theme.PaneVaultSyncedTheme
 import com.example.valhalla.ui.ValhallaHallScreen
 import com.example.valhalla.ui.ValhallaHallViewModel
 import java.io.File
@@ -24,7 +24,7 @@ class ValhallaHallActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            PaneVaultTheme {
+            PaneVaultSyncedTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
                 ValhallaHallScreen(
                     state = state,
@@ -51,11 +51,19 @@ class ValhallaHallActivity : ComponentActivity() {
             val file = File(initialPath)
             if (file.exists() && file.isFile) {
                 viewModel.loadInitialFile(file)
+                return
+            }
+        }
+        val initialUriStr = intent.getStringExtra(EXTRA_INITIAL_FILE_URI)
+        if (!initialUriStr.isNullOrBlank()) {
+            runCatching { android.net.Uri.parse(initialUriStr) }.getOrNull()?.let { uri ->
+                viewModel.loadInitialUri(uri)
             }
         }
     }
 
     companion object {
         const val EXTRA_INITIAL_FILE_PATH = "com.example.valhalla.EXTRA_INITIAL_FILE_PATH"
+        const val EXTRA_INITIAL_FILE_URI = "com.example.valhalla.EXTRA_INITIAL_FILE_URI"
     }
 }

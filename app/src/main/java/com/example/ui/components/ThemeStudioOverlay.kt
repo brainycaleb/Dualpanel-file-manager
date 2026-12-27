@@ -224,9 +224,9 @@ fun ThemeStudioOverlay(
     var tab by remember { mutableIntStateOf(0) }
     var draft by remember {
         mutableStateOf(
-            CustomThemeSpec.ios27Glassy().copy(
-                id = "my_glass_${System.currentTimeMillis() % 10000}",
-                name = "My Glass Theme",
+            CustomThemeSpec.amoledBlack().copy(
+                id = "my_theme_${System.currentTimeMillis() % 10000}",
+                name = "My Custom Theme",
                 author = "User",
                 isBuiltIn = false
             )
@@ -337,7 +337,7 @@ fun ThemeStudioOverlay(
                             ) {
                                 Button(
                                     onClick = {
-                                        draft = CustomThemeSpec.ios27Glassy().copy(
+                                        draft = CustomThemeSpec.amoledBlack().copy(
                                             id = "custom_${System.currentTimeMillis() % 100000}",
                                             name = "My Custom Theme",
                                             author = "User",
@@ -375,13 +375,16 @@ fun ThemeStudioOverlay(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
                                     Triple(ThemeMode.SYSTEM, "System", Icons.Rounded.Palette),
                                     Triple(ThemeMode.LIGHT, "Light", Icons.Rounded.LightMode),
-                                    Triple(ThemeMode.DARK, "Dark", Icons.Rounded.DarkMode)
+                                    Triple(ThemeMode.DARK, "Dark", Icons.Rounded.DarkMode),
+                                    Triple(ThemeMode.AMOLED, "AMOLED", Icons.Rounded.DarkMode)
                                 ).forEach { (mode, label, icon) ->
                                     val selected = activeCustomThemeId.isBlank() && currentThemeMode == mode
                                     FilterChip(
@@ -389,7 +392,7 @@ fun ThemeStudioOverlay(
                                         onClick = { onSelectBuiltInMode(mode) },
                                         label = { Text(label, maxLines = 1) },
                                         leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.testTag("theme_mode_chip_${mode.name.lowercase(Locale.ROOT)}")
                                     )
                                 }
                             }
@@ -754,7 +757,7 @@ private fun ThemeCreatorEditor(
                     FilterChip(
                         selected = draft.backgroundMode == CustomThemeSpec.BG_MODE_IMAGE,
                         onClick = {
-                            val ref = draft.backgroundImageRef.ifBlank { CustomThemeSpec.BG_BUILTIN_IOS27 }
+                            val ref = draft.backgroundImageRef.ifBlank { CustomThemeSpec.BG_BUILTIN_STUDIO }
                             onDraftChange(draft.copy(backgroundMode = CustomThemeSpec.BG_MODE_IMAGE, backgroundImageRef = ref))
                         },
                         label = { Text("Image Wallpaper") },
@@ -769,11 +772,6 @@ private fun ThemeCreatorEditor(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FilterChip(
-                            selected = draft.backgroundImageRef == CustomThemeSpec.BG_BUILTIN_IOS27,
-                            onClick = { onDraftChange(draft.copy(backgroundImageRef = CustomThemeSpec.BG_BUILTIN_IOS27)) },
-                            label = { Text("iOS 27 Glass") }
-                        )
                         FilterChip(
                             selected = draft.backgroundImageRef == CustomThemeSpec.BG_BUILTIN_STUDIO,
                             onClick = { onDraftChange(draft.copy(backgroundImageRef = CustomThemeSpec.BG_BUILTIN_STUDIO)) },

@@ -27,7 +27,8 @@ class ThemeRepository(private val context: Context) {
         private const val MAX_WALLPAPER_EMBED_BYTES = 1500L * 1024L // 1.5 MB embed cap
         private const val MAX_WALLPAPER_COPY_BYTES = 12L * 1024L * 1024L // 12 MB local copy cap
         private val ID_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,80}$")
-        private const val SEED_MARKER = ".panevault_themes_seeded_v3"
+        private const val SEED_MARKER = ".panevault_themes_seeded_v4"
+        private const val LEGACY_REMOVED_THEME_ID = "ios_27_glassy"
 
         fun isThemeFileName(name: String): Boolean =
             name.lowercase(Locale.ROOT).endsWith(EXTENSION)
@@ -43,6 +44,10 @@ class ThemeRepository(private val context: Context) {
         get() = File(installedThemesDir, "wallpapers").apply { mkdirs() }
 
     suspend fun ensureStarterThemes() = withContext(Dispatchers.IO) {
+        // Purge removed legacy iOS 27 theme files if present from earlier installs
+        File(installedThemesDir, "$LEGACY_REMOVED_THEME_ID$EXTENSION").takeIf { it.exists() }?.delete()
+        File(workspaceThemesDir, "ios_27_glassy$EXTENSION").takeIf { it.exists() }?.delete()
+
         val marker = File(installedThemesDir, SEED_MARKER)
         if (marker.exists()) return@withContext
 
@@ -61,13 +66,14 @@ class ThemeRepository(private val context: Context) {
         } ?: return@withContext emptyList()
 
         files.mapNotNull { file ->
+            if (file.nameWithoutExtension == LEGACY_REMOVED_THEME_ID) return@mapNotNull null
             if (file.length() > MAX_THEME_FILE_BYTES) return@mapNotNull null
             runCatching {
                 val builtIn = file.nameWithoutExtension in builtInIds()
                 parseThemeJson(file.readText(Charsets.UTF_8), isBuiltIn = builtIn)
             }.getOrNull()
         }.sortedWith(
-            compareByDescending<CustomThemeSpec> { it.id == "ios_27_glassy" }
+            compareByDescending<CustomThemeSpec> { it.id == "amoled_black" }
                 .thenBy { !it.isBuiltIn }
                 .thenBy { it.name.lowercase(Locale.ROOT) }
         )
@@ -106,7 +112,7 @@ class ThemeRepository(private val context: Context) {
         }
     }
 
-    private fun buildPortableJson(spec: CustomThemeSpec): String {
+    fun buildPortableJson(spec: CustomThemeSpec): String {
         val embedBase64 = if (
             spec.backgroundMode == CustomThemeSpec.BG_MODE_IMAGE &&
             spec.backgroundImageRef.isNotBlank() &&
@@ -355,7 +361,7 @@ class ThemeRepository(private val context: Context) {
     private fun builtInIds(): Set<String> = buildStarterThemes().map { it.id }.toSet()
 
     private fun buildStarterThemes(): List<CustomThemeSpec> = listOf(
-        CustomThemeSpec.ios27Glassy(),
+        CustomThemeSpec.amoledBlack(),
         CustomThemeSpec(
             id = "cobalt_vault",
             name = "Cobalt Vault",

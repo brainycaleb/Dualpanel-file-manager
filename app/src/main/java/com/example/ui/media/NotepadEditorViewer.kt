@@ -2,8 +2,10 @@ package com.example.ui.media
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.PaneVaultBrowserMode
+import com.example.ui.components.PaneVaultFileBrowserDialog
+import com.example.ui.components.resolvePaneVaultNodeToUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -146,13 +148,8 @@ fun TextCodeEditorViewer(
 ) {
     BackHandler(onBack = onClose)
 
-    val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onOpenUri?.invoke(uri)
-        }
-    }
+    val context = LocalContext.current
+    var showOpenBrowser by remember { mutableStateOf(false) }
     var languageOverrides by remember { mutableStateOf<Map<String, SupportedCodeLanguage>>(emptyMap()) }
     var showLanguagePickerDialog by remember { mutableStateOf(false) }
     var languageDialogCreatesNewFile by remember { mutableStateOf(false) }
@@ -516,7 +513,7 @@ fun TextCodeEditorViewer(
                         if (onOpenFileNode != null && workspaceFiles.isNotEmpty()) {
                             showOpenFileDialog = true
                         } else {
-                            openDocumentLauncher.launch(arrayOf("*/*"))
+                            showOpenBrowser = true
                         }
                     },
                     leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1080,7 +1077,7 @@ fun TextCodeEditorViewer(
                         Button(
                             onClick = {
                                 showOpenFileDialog = false
-                                openDocumentLauncher.launch(arrayOf("*/*"))
+                                showOpenBrowser = true
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1142,6 +1139,27 @@ fun TextCodeEditorViewer(
             confirmButton = {
                 TextButton(onClick = { showOpenFileDialog = false }) { Text("Close") }
             }
+        )
+    }
+
+    if (showOpenBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Open File in Text IDE",
+            subtitle = "Browse PaneVault storage directly",
+            initialFolderPath = java.io.File(node.path).parent,
+            onFilesSelected = { nodes ->
+                showOpenBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                if (onOpenFileNode != null) {
+                    onOpenFileNode(picked)
+                } else {
+                    scope.launch {
+                        resolvePaneVaultNodeToUri(context, picked)?.let { uri -> onOpenUri?.invoke(uri) }
+                    }
+                }
+            },
+            onDismiss = { showOpenBrowser = false }
         )
     }
 }

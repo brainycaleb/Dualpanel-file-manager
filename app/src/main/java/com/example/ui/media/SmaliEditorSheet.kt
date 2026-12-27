@@ -444,7 +444,7 @@ fun SmaliEditorSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(if (ext.isDark) Color(0xFF0F172A) else Color(0xFFF8FAFC))
+                    .background(MaterialTheme.colorScheme.background)
             ) {
                 Row(
                     modifier = Modifier
@@ -462,7 +462,7 @@ fun SmaliEditorSheet(
                     Box(
                         modifier = Modifier
                             .width(gutterWidth)
-                            .background(if (ext.isDark) Color(0xFF1E293B).copy(alpha = 0.55f) else Color(0xFFE2E8F0).copy(alpha = 0.6f))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                             .padding(horizontal = 6.dp, vertical = 10.dp)
                     ) {
                         Text(

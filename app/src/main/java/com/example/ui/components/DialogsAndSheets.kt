@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -965,29 +966,34 @@ fun SettingsSheet(
             Text("Appearance", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ThemeChoiceChip(
                     label = "System",
                     icon = Icons.Rounded.SettingsBrightness,
                     selected = preferences.themeMode == ThemeMode.SYSTEM,
-                    onClick = { onSetTheme(ThemeMode.SYSTEM) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSetTheme(ThemeMode.SYSTEM) }
                 )
                 ThemeChoiceChip(
                     label = "Light",
                     icon = Icons.Rounded.LightMode,
                     selected = preferences.themeMode == ThemeMode.LIGHT,
-                    onClick = { onSetTheme(ThemeMode.LIGHT) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSetTheme(ThemeMode.LIGHT) }
                 )
                 ThemeChoiceChip(
                     label = "Dark",
                     icon = Icons.Rounded.DarkMode,
                     selected = preferences.themeMode == ThemeMode.DARK,
-                    onClick = { onSetTheme(ThemeMode.DARK) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSetTheme(ThemeMode.DARK) }
+                )
+                ThemeChoiceChip(
+                    label = "AMOLED",
+                    icon = Icons.Rounded.DarkMode,
+                    selected = preferences.themeMode == ThemeMode.AMOLED,
+                    onClick = { onSetTheme(ThemeMode.AMOLED) }
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))

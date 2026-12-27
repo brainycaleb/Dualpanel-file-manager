@@ -395,91 +395,164 @@ object OdinProtocolEngine {
                 onLog("Firmware update start..", OdinLogKind.PORT)
                 onBanner(OdinBannerState.FLASHING, if (options.dryRunOnly) "DRY-RUN" else "FLASHING")
 
-                // 4. Stream every TAR entry from each selected slot
+                // 4. Stream every raw image or TAR entry from each selected slot
+                val hasCustomOrRaw = orderedSlots.any {
+                    it.isRawImage || it.md5Status == Md5Status.RAW_IMAGE || it.md5Status == Md5Status.UNSIGNED_TAR
+                }
+                if (hasCustomOrRaw) {
+                    onLog(
+                        "Custom/unsigned image(s) queued — target Samsung bootloader must be UNLOCKED.",
+                        OdinLogKind.WARN
+                    )
+                }
+
                 var globalTransferred = 0L
                 val ioBuf = ByteArray(packetSize)
 
+                suspend fun streamPartition(
+                    slot: FirmwareSlotState,
+                    entryName: String,
+                    entrySize: Long,
+                    pitMatch: PitEntry,
+                    manualOverride: Boolean,
+                    sourceStream: InputStream
+                ) {
+                    if (entrySize > 0xFFFFFFFFL) {
+                        error("$entryName exceeds 4 GiB Odin Loke partition transfer limit ($entrySize bytes)")
+                    }
+                    val overrideTag = if (manualOverride) " [manual override]" else ""
+                    onLog(
+                        "$entryName -> ${pitMatch.partitionName} (ID:${pitMatch.identifier})$overrideTag",
+                        OdinLogKind.PORT
+                    )
+
+                    val destination = if (
+                        pitMatch.partitionName.contains("modem", ignoreCase = true) ||
+                        pitMatch.partitionName.equals("RADIO", ignoreCase = true) ||
+                        entryName.contains("modem", ignoreCase = true) ||
+                        (slot.slot == OdinSlotType.CP && !manualOverride)
+                    ) DEST_MODEM else DEST_PHONE
+
+                    if (!options.dryRunOnly) {
+                        transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_FLASH)
+                        transport.readResponse()
+                        transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_PART_INFO, entrySize.toInt())
+                        transport.readResponse()
+                    }
+
+                    var entrySent = 0L
+                    var lastUiUpdate = 0L
+                    while (entrySent < entrySize) {
+                        currentCoroutineContext().ensureActive()
+                        val want = minOf(ioBuf.size.toLong(), entrySize - entrySent).toInt()
+                        val read = sourceStream.read(ioBuf, 0, want)
+                        if (read <= 0) break
+                        if (!options.dryRunOnly) {
+                            transport.writeRaw(ioBuf, read, DATA_TIMEOUT_MS)
+                        }
+                        entrySent += read
+                        globalTransferred += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiUpdate >= 100L || entrySent >= entrySize) {
+                            lastUiUpdate = now
+                            val elapsedMs = (now - startedAt).coerceAtLeast(1L)
+                            val speedMbps = (globalTransferred / (1024f * 1024f)) / (elapsedMs / 1000f)
+                            onProgress(
+                                OdinFlashProgress(
+                                    active = true,
+                                    phaseLabel = if (options.dryRunOnly) "VERIFYING" else slot.slot.code,
+                                    currentFile = entryName,
+                                    fraction = (globalTransferred.toFloat() / totalPayloadBytes).coerceIn(0f, 1f),
+                                    bytesTransferred = globalTransferred,
+                                    totalBytes = totalPayloadBytes,
+                                    speedMbps = speedMbps,
+                                    elapsedMs = elapsedMs
+                                )
+                            )
+                        }
+                    }
+
+                    if (!options.dryRunOnly) {
+                        val isLast = (globalTransferred >= totalPayloadBytes)
+                        transport.sendControl(
+                            PKT_FILE_TRANSFER,
+                            TRANSFER_END_PART,
+                            destination,
+                            entrySent.toInt(),
+                            0, // unknown1
+                            pitMatch.deviceType,
+                            pitMatch.identifier,
+                            if (isLast) 1 else 0
+                        )
+                        val (resp, code) = transport.readResponse()
+                        if (code < 0) {
+                            error("Device rejected partition $entryName (resp=$resp, code=$code)")
+                        }
+                    }
+                }
+
                 for (slot in orderedSlots) {
                     currentCoroutineContext().ensureActive()
-                    onLog("SingleDownload. [${slot.slot.code}] ${slot.fileName}", OdinLogKind.PORT)
-                    FirmwarePackageParser.openTarStream(context, slot).use { tar ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val entry = tar.nextEntry ?: break
-                            if (entry.isDirectory) continue
-                            val entryName = entry.name.substringAfterLast('/').trim()
-                            if (entryName.isBlank()) continue
-                            val entrySize = entry.size.coerceAtLeast(0L)
-                            val pitMatch = activePit.findMatchForFilename(entryName)
-                            if (pitMatch == null) {
-                                onLog("SKIP (no PIT mapping): $entryName", OdinLogKind.WARN)
-                                continue
-                            }
+                    val slotEntriesByName = slot.entries.associateBy { it.entryName }
 
+                    if (slot.isRawImage) {
+                        val rawEntry = slot.entries.firstOrNull()
+                        val entryName = rawEntry?.entryName ?: slot.fileName ?: "${slot.slot.code}.img"
+                        val entrySize = (rawEntry?.sizeBytes ?: 0L).let { if (it > 0L) it else slot.sizeBytes }
+                        val pitMatch = if (rawEntry != null) {
+                            activePit.findMatchForEntry(rawEntry)
+                        } else {
+                            activePit.findMatchForFilename(entryName)
+                        }
+                        onLog("RawImageDownload. [${slot.slot.code}] $entryName", OdinLogKind.PORT)
+                        if (pitMatch == null) {
                             onLog(
-                                "$entryName -> ${pitMatch.partitionName} (ID:${pitMatch.identifier})",
-                                OdinLogKind.PORT
+                                "SKIP (no PIT mapping): $entryName — set a target partition in the Files tab first.",
+                                OdinLogKind.WARN
                             )
-
-                            val destination = if (slot.slot == OdinSlotType.CP ||
-                                entryName.contains("modem", ignoreCase = true)
-                            ) DEST_MODEM else DEST_PHONE
-
-                            if (!options.dryRunOnly) {
-                                transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_FLASH)
-                                transport.readResponse()
-                                transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_PART_INFO, entrySize.toInt())
-                                transport.readResponse()
-                            }
-
-                            var entrySent = 0L
-                            var lastUiUpdate = 0L
-                            while (entrySent < entrySize) {
+                            continue
+                        }
+                        FirmwarePackageParser.openRawImageStream(context, slot).use { rawStream ->
+                            streamPartition(
+                                slot = slot,
+                                entryName = entryName,
+                                entrySize = entrySize,
+                                pitMatch = pitMatch,
+                                manualOverride = rawEntry?.hasManualOverride == true,
+                                sourceStream = rawStream
+                            )
+                        }
+                    } else {
+                        onLog("SingleDownload. [${slot.slot.code}] ${slot.fileName}", OdinLogKind.PORT)
+                        FirmwarePackageParser.openTarStream(context, slot).use { tar ->
+                            while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val want = minOf(ioBuf.size.toLong(), entrySize - entrySent).toInt()
-                                val read = tar.read(ioBuf, 0, want)
-                                if (read <= 0) break
-                                if (!options.dryRunOnly) {
-                                    transport.writeRaw(ioBuf, read, DATA_TIMEOUT_MS)
+                                val entry = tar.nextEntry ?: break
+                                if (entry.isDirectory) continue
+                                val entryName = entry.name.substringAfterLast('/').trim()
+                                if (entryName.isBlank()) continue
+                                val entrySize = entry.size.coerceAtLeast(0L)
+                                val parsedEntry = slotEntriesByName[entryName]
+                                val pitMatch = if (parsedEntry != null) {
+                                    activePit.findMatchForEntry(parsedEntry)
+                                } else {
+                                    activePit.findMatchForFilename(entryName)
                                 }
-                                entrySent += read
-                                globalTransferred += read
-                                val now = System.currentTimeMillis()
-                                if (now - lastUiUpdate >= 100L || entrySent >= entrySize) {
-                                    lastUiUpdate = now
-                                    val elapsedMs = (now - startedAt).coerceAtLeast(1L)
-                                    val speedMbps = (globalTransferred / (1024f * 1024f)) / (elapsedMs / 1000f)
-                                    onProgress(
-                                        OdinFlashProgress(
-                                            active = true,
-                                            phaseLabel = if (options.dryRunOnly) "VERIFYING" else slot.slot.code,
-                                            currentFile = entryName,
-                                            fraction = (globalTransferred.toFloat() / totalPayloadBytes).coerceIn(0f, 1f),
-                                            bytesTransferred = globalTransferred,
-                                            totalBytes = totalPayloadBytes,
-                                            speedMbps = speedMbps,
-                                            elapsedMs = elapsedMs
-                                        )
+                                if (pitMatch == null) {
+                                    onLog(
+                                        "SKIP (no PIT mapping): $entryName — set a target partition in the Files tab if custom.",
+                                        OdinLogKind.WARN
                                     )
+                                    continue
                                 }
-                            }
-
-                            if (!options.dryRunOnly) {
-                                val isLast = (globalTransferred >= totalPayloadBytes)
-                                transport.sendControl(
-                                    PKT_FILE_TRANSFER,
-                                    TRANSFER_END_PART,
-                                    destination,
-                                    entrySent.toInt(),
-                                    0, // unknown1
-                                    pitMatch.deviceType,
-                                    pitMatch.identifier,
-                                    if (isLast) 1 else 0
+                                streamPartition(
+                                    slot = slot,
+                                    entryName = entryName,
+                                    entrySize = entrySize,
+                                    pitMatch = pitMatch,
+                                    manualOverride = parsedEntry?.hasManualOverride == true,
+                                    sourceStream = tar
                                 )
-                                val (resp, code) = transport.readResponse()
-                                if (code < 0) {
-                                    error("Device rejected partition $entryName (resp=$resp, code=$code)")
-                                }
                             }
                         }
                     }
@@ -608,21 +681,39 @@ object OdinProtocolEngine {
         device: UsbDevice,
         pitEntry: PitEntry,
         sourceFile: java.io.File,
+        dryRunOnly: Boolean = false,
+        autoReboot: Boolean = false,
         onLog: (String, OdinLogKind) -> Unit,
         onProgress: (OdinFlashProgress) -> Unit
     ): Result<Unit> = runCatching {
         val startedAt = System.currentTimeMillis()
         val size = sourceFile.length()
-        onLog("Restore partition: ${pitEntry.partitionName} (ID:${pitEntry.identifier}) from ${sourceFile.name} (${size}B)", OdinLogKind.PORT)
+        require(size > 0L) { "Selected image file is empty: ${sourceFile.name}" }
+        if (size > 0xFFFFFFFFL) {
+            error("${sourceFile.name} exceeds 4 GiB Odin Loke partition transfer limit ($size bytes)")
+        }
+        val targetLabel = pitEntry.partitionName.ifBlank { "PART_${pitEntry.identifier}" }
+        val destination = if (
+            targetLabel.contains("modem", ignoreCase = true) ||
+            targetLabel.equals("RADIO", ignoreCase = true)
+        ) DEST_MODEM else DEST_PHONE
+        val modeLabel = if (dryRunOnly) "DRY-RUN IMG" else "FLASH IMG"
+
+        onLog(
+            "$modeLabel: ${sourceFile.name} (${size}B) -> $targetLabel (ID:${pitEntry.identifier})",
+            OdinLogKind.PORT
+        )
         openTransport(context, device).use { transport ->
             transport.sendHandshake()
             transport.sendControl(PKT_SESSION, SESSION_BEGIN, 0x05)
             transport.readResponse()
 
-            transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_FLASH)
-            transport.readResponse()
-            transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_PART_INFO, size.toInt())
-            transport.readResponse()
+            if (!dryRunOnly) {
+                transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_FLASH)
+                transport.readResponse()
+                transport.sendControl(PKT_FILE_TRANSFER, TRANSFER_PART_INFO, size.toInt())
+                transport.readResponse()
+            }
 
             java.io.FileInputStream(sourceFile).use { fis ->
                 val buf = ByteArray(64 * 1024)
@@ -633,18 +724,20 @@ object OdinProtocolEngine {
                     val want = minOf(buf.size.toLong(), size - sent).toInt()
                     val read = fis.read(buf, 0, want)
                     if (read <= 0) break
-                    transport.writeRaw(buf, read, DATA_TIMEOUT_MS)
+                    if (!dryRunOnly) {
+                        transport.writeRaw(buf, read, DATA_TIMEOUT_MS)
+                    }
                     sent += read
                     val now = System.currentTimeMillis()
-                    if (now - lastUi >= 100L) {
+                    if (now - lastUi >= 100L || sent >= size) {
                         lastUi = now
                         val elapsed = (now - startedAt).coerceAtLeast(1L)
                         val speed = (sent / (1024f * 1024f)) / (elapsed / 1000f)
                         onProgress(
                             OdinFlashProgress(
                                 active = true,
-                                phaseLabel = "RESTORE",
-                                currentFile = pitEntry.partitionName,
+                                phaseLabel = if (dryRunOnly) "DRY-RUN" else "IMG FLASH",
+                                currentFile = "$targetLabel ← ${sourceFile.name}",
                                 fraction = (sent.toFloat() / size).coerceIn(0f, 1f),
                                 bytesTransferred = sent,
                                 totalBytes = size,
@@ -656,25 +749,40 @@ object OdinProtocolEngine {
                 }
             }
 
-            transport.sendControl(
-                PKT_FILE_TRANSFER,
-                TRANSFER_END_PART,
-                DEST_PHONE,
-                size.toInt(),
-                0,
-                pitEntry.deviceType,
-                pitEntry.identifier,
-                1
-            )
-            val (_, code) = transport.readResponse()
-            if (code < 0) {
-                error("Device rejected partition restoration for ${pitEntry.partitionName} (code=$code)")
+            if (!dryRunOnly) {
+                transport.sendControl(
+                    PKT_FILE_TRANSFER,
+                    TRANSFER_END_PART,
+                    destination,
+                    size.toInt(),
+                    0,
+                    pitEntry.deviceType,
+                    pitEntry.identifier,
+                    1
+                )
+                val (_, code) = transport.readResponse()
+                if (code < 0) {
+                    error("Device rejected image flash to $targetLabel (code=$code)")
+                }
             }
 
             transport.sendControl(PKT_END_SESSION, END_SESSION)
             runCatching { transport.readResponse() }
-            onLog("Partition restored successfully: ${pitEntry.partitionName}", OdinLogKind.SUCCESS)
-            OperationLog.info("Valhalla", "Restored partition ${pitEntry.partitionName}", detail = "bytes=$size")
+            if (autoReboot && !dryRunOnly) {
+                onLog("Removed!! Rebooting device..", OdinLogKind.PORT)
+                transport.sendControl(PKT_END_SESSION, END_REBOOT)
+                runCatching { transport.readResponse() }
+            }
+            onLog(
+                if (dryRunOnly) "Dry-run completed for $targetLabel. Zero bytes written."
+                else "Direct image flash succeeded: ${sourceFile.name} -> $targetLabel",
+                OdinLogKind.SUCCESS
+            )
+            OperationLog.info(
+                "Valhalla",
+                if (dryRunOnly) "Dry-run IMG verified ($targetLabel)" else "Flashed IMG to $targetLabel",
+                detail = "file=${sourceFile.name} bytes=$size"
+            )
         }
     }
 }

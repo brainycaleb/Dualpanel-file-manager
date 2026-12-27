@@ -2,8 +2,12 @@ package com.example.ui.media
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import com.example.ui.components.PaneVaultBrowserMode
+import com.example.ui.components.PaneVaultFileBrowserDialog
+import com.example.ui.components.resolvePaneVaultNodeToUri
+import com.example.ui.components.writeBytesToPaneVaultTarget
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -124,13 +128,9 @@ fun HexEditorViewer(
 ) {
     BackHandler(onBack = onClose)
 
-    val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onOpenUri?.invoke(uri)
-        }
-    }
+    val context = LocalContext.current
+    var showOpenBrowser by remember { mutableStateOf(false) }
+    var showSaveCopyBrowser by remember { mutableStateOf(false) }
     var bytesPendingSaveCopy by remember { mutableStateOf<ByteArray?>(null) }
     var showOpenSourcePicker by remember { mutableStateOf(false) }
 
@@ -172,18 +172,6 @@ fun HexEditorViewer(
 
     val effectiveReadOnly = isReadOnly || isTruncated || isPagedMode
     val isDirty = remember(bytes, originalBytes) { !bytes.contentEquals(originalBytes) }
-    val saveCopyLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        val payload = bytesPendingSaveCopy
-        bytesPendingSaveCopy = null
-        if (uri != null && payload != null && onSaveCopyToUri != null) {
-            isSaving = true
-            onSaveCopyToUri(uri, payload) { _ ->
-                isSaving = false
-            }
-        }
-    }
 
     fun loadWindowAt(targetOffset: Long) {
         if (!canPageRandomAccess) return
@@ -517,7 +505,7 @@ fun HexEditorViewer(
                                     if (onOpenFileNode != null && workspaceFiles.isNotEmpty()) {
                                         showOpenSourcePicker = true
                                     } else {
-                                        openDocumentLauncher.launch(arrayOf("*/*"))
+                                        showOpenBrowser = true
                                     }
                                 },
                                 modifier = Modifier.testTag("hex_open_file_btn")
@@ -595,7 +583,7 @@ fun HexEditorViewer(
                         if (onOpenUri != null) {
                             FilterChip(
                                 selected = false,
-                                onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                                onClick = { showOpenBrowser = true },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
@@ -608,7 +596,7 @@ fun HexEditorViewer(
                                 selected = false,
                                 onClick = {
                                     bytesPendingSaveCopy = bytes.copyOf()
-                                    saveCopyLauncher.launch(node.name.ifBlank { "edited.bin" })
+                                    showSaveCopyBrowser = true
                                 },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -776,7 +764,7 @@ fun HexEditorViewer(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             if (onOpenUri != null) {
-                                Button(onClick = { openDocumentLauncher.launch(arrayOf("*/*")) }) {
+                                Button(onClick = { showOpenBrowser = true }) {
                                     Text("Load File from Storage")
                                 }
                             }
@@ -795,7 +783,7 @@ fun HexEditorViewer(
                                 }
                             }
                             if (onOpenUri != null) {
-                                TextButton(onClick = { openDocumentLauncher.launch(arrayOf("*/*")) }) {
+                                TextButton(onClick = { showOpenBrowser = true }) {
                                     Text("Load User File from Storage")
                                 }
                             }
@@ -1117,7 +1105,7 @@ fun HexEditorViewer(
                         Button(
                             onClick = {
                                 showOpenSourcePicker = false
-                                openDocumentLauncher.launch(arrayOf("*/*"))
+                                showOpenBrowser = true
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1179,6 +1167,66 @@ fun HexEditorViewer(
             },
             confirmButton = {
                 TextButton(onClick = { showOpenSourcePicker = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showOpenBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Open File in Hex Editor",
+            subtitle = "Browse PaneVault storage directly",
+            initialFolderPath = File(node.path).parent,
+            onFilesSelected = { nodes ->
+                showOpenBrowser = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                if (onOpenFileNode != null) {
+                    onOpenFileNode(picked)
+                } else {
+                    scope.launch {
+                        resolvePaneVaultNodeToUri(context, picked)?.let { uri -> onOpenUri?.invoke(uri) }
+                    }
+                }
+            },
+            onDismiss = { showOpenBrowser = false }
+        )
+    }
+
+    if (showSaveCopyBrowser) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.SAVE_AS,
+            title = "Save Binary Copy As",
+            subtitle = "Save directly via PaneVault",
+            defaultSaveFileName = node.name.ifBlank { "edited.bin" },
+            initialFolderPath = File(node.path).parent,
+            onSaveTargetSelected = { dirPath, dirUri, dirBackend, fileName ->
+                showSaveCopyBrowser = false
+                val payload = bytesPendingSaveCopy ?: return@PaneVaultFileBrowserDialog
+                bytesPendingSaveCopy = null
+                isSaving = true
+                scope.launch {
+                    writeBytesToPaneVaultTarget(
+                        context = context,
+                        dirPath = dirPath,
+                        dirUri = dirUri,
+                        dirBackend = dirBackend,
+                        fileName = fileName,
+                        bytes = payload,
+                        mimeType = "application/octet-stream"
+                    ).fold(
+                        onSuccess = { saved ->
+                            Toast.makeText(context, "Saved copy to $saved", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_LONG).show()
+                        }
+                    )
+                    isSaving = false
+                }
+            },
+            onDismiss = {
+                showSaveCopyBrowser = false
+                bytesPendingSaveCopy = null
             }
         )
     }

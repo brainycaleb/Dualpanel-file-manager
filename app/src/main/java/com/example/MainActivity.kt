@@ -52,8 +52,9 @@ class MainActivity : ComponentActivity() {
             val activeCustomTheme by viewModel.activeCustomTheme.collectAsStateWithLifecycle()
             val installedFonts by viewModel.installedFonts.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
+            val amoledBlack = activeCustomTheme == null && preferences.themeMode == ThemeMode.AMOLED
             val darkTheme = activeCustomTheme?.isDark ?: when (preferences.themeMode) {
-                ThemeMode.DARK -> true
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> systemDark
             }
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
             PaneVaultTheme(
                 darkTheme = darkTheme,
+                amoledBlack = amoledBlack,
                 customTheme = activeCustomTheme,
                 uiFontFamily = uiFontFamily,
                 monoFontFamily = monoFontFamily,
