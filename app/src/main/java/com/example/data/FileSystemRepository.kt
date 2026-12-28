@@ -354,7 +354,7 @@ class FileSystemRepository(
         val extStat = runCatching { StatFs(extRoot.absolutePath) }.getOrNull()
         val allFilesOk = isAllFilesAccessGranted()
 
-        // 1. Internal Storage & any mounted external storage medium (SD / USB OTG)
+        // 1. Internal Storage & always-visible Root right next to it (greyed out read-only until Root is granted)
         list.add(
             StorageLocation(
                 id = "internal_shared",
@@ -364,6 +364,15 @@ class FileSystemRepository(
                 backend = BackendType.LOCAL,
                 totalBytes = extStat?.totalBytes ?: total,
                 freeBytes = extStat?.availableBytes ?: free
+            )
+        )
+        list.add(
+            StorageLocation(
+                id = "system_root",
+                label = "Root",
+                subtitle = if (rootGranted) "Elevated superuser access (R/W)" else "Read-only browse • Acquire Root to unlock",
+                path = "/",
+                backend = BackendType.ROOT
             )
         )
         list.addAll(storageMonitor.enumerateExternalStorageLocations())
@@ -419,19 +428,6 @@ class FileSystemRepository(
                 freeBytes = free
             )
         )
-
-        // 5. System (ONLY show if root access has been granted)
-        if (rootGranted) {
-            list.add(
-                StorageLocation(
-                    id = "system_root",
-                    label = "System / (SU Root)",
-                    subtitle = "Elevated superuser access",
-                    path = "/",
-                    backend = BackendType.ROOT
-                )
-            )
-        }
 
         safBookmarks.forEach { (uriStr, label) ->
             val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@forEach
@@ -564,6 +560,7 @@ class FileSystemRepository(
         when {
             backend == BackendType.SAF && uri != null -> listSafDirectory(uri)
             backend == BackendType.ROOT && rootEnabled -> rootShell.listDirectory(path)
+            backend == BackendType.ROOT -> listLocalDirectory(path, asLockedRoot = true)
             else -> {
                 val localRes = listLocalDirectory(path)
                 if (localRes.isFailure && rootEnabled) {
@@ -657,11 +654,14 @@ class FileSystemRepository(
         }
     }
 
-    private fun listLocalDirectory(path: String): Result<List<FileNode>> {
+    private fun listLocalDirectory(path: String, asLockedRoot: Boolean = false): Result<List<FileNode>> {
         val dir = File(path)
         if (!dir.exists()) return Result.failure(IllegalStateException("Directory does not exist: $path"))
         val files = dir.listFiles()
         if (files == null || (!dir.canRead() && files.isEmpty())) {
+            if (asLockedRoot) {
+                return Result.failure(IllegalStateException("Permission denied — acquire Root access to browse this folder"))
+            }
             val docFile = runCatching { DocumentFile.fromFile(dir) }.getOrNull()
             if (docFile != null && docFile.canRead()) {
                 val docChildren = docFile.listFiles()
@@ -692,7 +692,20 @@ class FileSystemRepository(
             }
             return Result.failure(IllegalStateException("Cannot read external storage or OTG path. Please mount this folder via SAF folder picker (+) for full access."))
         }
-        return Result.success(files.map { fileNodeFromLocal(it) })
+        return Result.success(
+            files.map { file ->
+                val node = fileNodeFromLocal(file)
+                if (asLockedRoot) {
+                    node.copy(
+                        id = "root:${node.path}",
+                        isWritable = false,
+                        backend = BackendType.ROOT
+                    )
+                } else {
+                    node
+                }
+            }
+        )
     }
 
     private fun listSafDirectory(uri: Uri): Result<List<FileNode>> {

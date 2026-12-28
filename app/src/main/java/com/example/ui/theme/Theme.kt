@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -14,10 +15,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -73,6 +76,8 @@ data class PaneVaultVisualStyle(
     val backgroundImageRef: String = "",
     val backgroundScrimAlpha: Float = 0.25f,
     val backgroundBlurDp: Dp = 0.dp,
+    val ambientVignetteAlpha: Float = 0f,
+    val warmTintAlpha: Float = 0f,
     val glassBorderColor: Color = Color.White.copy(alpha = 0.30f),
     val cornerRadius: Dp = 12.dp,
     val monoFontFamily: FontFamily = JetBrainsMonoFontFamily,
@@ -116,6 +121,8 @@ fun resolveWallpaperModel(imageRef: String): Any? {
     return when (imageRef) {
         "" -> null
         CustomThemeSpec.BG_BUILTIN_STUDIO -> R.drawable.sample_studio_landscape_1798106314624
+        CustomThemeSpec.BG_BUILTIN_PARCHMENT -> R.drawable.img_parchment_study_1798448352266
+        CustomThemeSpec.BG_BUILTIN_DARK_WOOD -> R.drawable.img_dark_wood_study_1798451668833
         else -> File(imageRef).takeIf { it.exists() && it.isFile }
     }
 }
@@ -161,6 +168,28 @@ fun ThemedWallpaperBackdrop(
                 )
             )
     )
+    if (style.warmTintAlpha > 0.005f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFD99A4E).copy(alpha = style.warmTintAlpha.coerceIn(0f, 0.35f)))
+        )
+    }
+    if (style.ambientVignetteAlpha > 0.01f) {
+        val v = style.ambientVignetteAlpha.coerceIn(0f, 0.65f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = v * 0.55f),
+                        0.32f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = v * 0.72f)
+                    )
+                )
+        )
+    }
 }
 
 private val DarkColorScheme = darkColorScheme(
@@ -255,6 +284,70 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = OutlineSubtleLight
 )
 
+private val ParchmentColorScheme = lightColorScheme(
+    primary = WalnutPrimary,
+    onPrimary = Color(0xFFFBF4E6),
+    primaryContainer = WalnutContainer,
+    onPrimaryContainer = OnWalnutContainer,
+    secondary = BookClothSage,
+    onSecondary = Color(0xFFF4F6EE),
+    secondaryContainer = BookClothSageContainer,
+    onSecondaryContainer = OnBookClothSageContainer,
+    tertiary = BrassTertiary,
+    onTertiary = Color(0xFFFBF5E7),
+    tertiaryContainer = BrassContainer,
+    onTertiaryContainer = OnBrassContainer,
+    error = WaxSealError,
+    onError = Color(0xFFFCF2F0),
+    errorContainer = WaxSealContainer,
+    onErrorContainer = OnWaxSealContainer,
+    background = CanvasParchment,
+    onBackground = InkSepia,
+    surface = SurfaceVellum,
+    onSurface = InkSepia,
+    surfaceVariant = SurfaceLinen,
+    onSurfaceVariant = InkSepiaMuted,
+    surfaceContainerLowest = Color(0xFFFDF8EC),
+    surfaceContainerLow = SurfaceVellum,
+    surfaceContainer = SurfaceLinen,
+    surfaceContainerHigh = SurfaceWalnutBlotter,
+    surfaceContainerHighest = Color(0xFFD0B992),
+    outline = OutlineOak,
+    outlineVariant = OutlineOakSubtle
+)
+
+private val DarkWoodColorScheme = darkColorScheme(
+    primary = BrassPrimaryDark,
+    onPrimary = OnBrassDark,
+    primaryContainer = MahoganyContainerDark,
+    onPrimaryContainer = OnMahoganyContainerDark,
+    secondary = SageSecondaryDark,
+    onSecondary = OnSageDark,
+    secondaryContainer = SageContainerDark,
+    onSecondaryContainer = OnSageContainerDark,
+    tertiary = CopperTertiaryDark,
+    onTertiary = OnCopperDark,
+    tertiaryContainer = CopperContainerDark,
+    onTertiaryContainer = OnCopperContainerDark,
+    error = GarnetErrorDark,
+    onError = OnGarnetDark,
+    errorContainer = GarnetContainerDark,
+    onErrorContainer = OnGarnetContainerDark,
+    background = CanvasDarkWood,
+    onBackground = InkCreamParchment,
+    surface = SurfaceEspresso,
+    onSurface = InkCreamParchment,
+    surfaceVariant = SurfaceWalnutDark,
+    onSurfaceVariant = InkTaupeMuted,
+    surfaceContainerLowest = Color(0xFF0E0906),
+    surfaceContainerLow = SurfaceEspresso,
+    surfaceContainer = SurfaceWalnutDark,
+    surfaceContainerHigh = SurfaceMahoganyHigh,
+    surfaceContainerHighest = Color(0xFF3E2E21),
+    outline = OutlineLeather,
+    outlineVariant = OutlineLeatherSubtle
+)
+
 fun contrastingInk(bg: Color): Color =
     if (bg.luminance() > 0.45f) Color(0xFF0B1220) else Color(0xFFF8FAFC)
 
@@ -300,6 +393,8 @@ private fun buildTypographyWithFonts(
 fun PaneVaultTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     amoledBlack: Boolean = false,
+    woodParchment: Boolean = false,
+    darkWood: Boolean = false,
     customTheme: CustomThemeSpec? = null,
     uiFontFamily: FontFamily? = null,
     monoFontFamily: FontFamily? = null,
@@ -307,12 +402,14 @@ fun PaneVaultTheme(
     fileListFontScale: Float = 1f,
     content: @Composable () -> Unit
 ) {
-    val effectiveDark = customTheme?.isDark ?: (darkTheme || amoledBlack)
+    val effectiveWoodParchment = customTheme == null && woodParchment && !darkWood
+    val effectiveDarkWood = customTheme == null && darkWood
     val effectiveAmoled = if (customTheme != null) {
         customTheme.isDark && customTheme.background.equals("#000000", ignoreCase = true)
     } else {
-        amoledBlack
+        amoledBlack && !effectiveWoodParchment && !effectiveDarkWood
     }
+    val effectiveDark = customTheme?.isDark ?: ((darkTheme || amoledBlack || effectiveDarkWood) && !effectiveWoodParchment)
     val colorScheme = if (customTheme != null) {
         val baseFallback = when {
             effectiveAmoled -> AmoledColorScheme
@@ -398,6 +495,10 @@ fun PaneVaultTheme(
                 outlineVariant = lerp(surface, outline, 0.45f)
             )
         }
+    } else if (effectiveDarkWood) {
+        DarkWoodColorScheme
+    } else if (effectiveWoodParchment) {
+        ParchmentColorScheme
     } else if (effectiveAmoled) {
         AmoledColorScheme
     } else if (darkTheme) {
@@ -443,6 +544,64 @@ fun PaneVaultTheme(
             badgeAccent = CustomThemeSpec.parseColorOrFallback(customTheme.badgeAccent, colorScheme.primary),
             isDark = effectiveDark,
             isAmoled = effectiveAmoled
+        )
+    } else if (effectiveDarkWood) {
+        PaneVaultExtendedColors(
+            activePaneBorder = BrassPrimaryDark,
+            activePaneHeader = MahoganyContainerDark,
+            inactivePaneHeader = SurfaceWalnutDark,
+            rootAccent = GarnetErrorDark,
+            rootContainer = GarnetContainerDark,
+            onRootContainer = OnGarnetContainerDark,
+            folderColor = CategoryFolderDarkWood,
+            imageColor = CategoryImageDarkWood,
+            videoColor = CategoryVideoDarkWood,
+            audioColor = CategoryAudioDarkWood,
+            archiveColor = CategoryArchiveDarkWood,
+            codeColor = CategoryCodeDarkWood,
+            pdfColor = CategoryPdfDarkWood,
+            systemColor = CategorySystemDarkWood,
+            treeLineColor = OutlineLeather,
+            workingFolderHighlight = BrassPrimaryDark,
+            contextMenuBg = SurfaceWalnutDark,
+            progressAccent = BrassPrimaryDark,
+            hexEditorBg = CanvasDarkWood,
+            hexEditorAccent = CategoryImageDarkWood,
+            diskMapTint = CategoryFolderDarkWood,
+            musicPlayerAccent = BrassPrimaryDark,
+            videoControlsAccent = CopperTertiaryDark,
+            badgeAccent = BrassPrimaryDark,
+            isDark = true,
+            isAmoled = false
+        )
+    } else if (effectiveWoodParchment) {
+        PaneVaultExtendedColors(
+            activePaneBorder = WalnutPrimary,
+            activePaneHeader = WalnutContainer,
+            inactivePaneHeader = SurfaceLinen,
+            rootAccent = WaxSealError,
+            rootContainer = WaxSealContainer,
+            onRootContainer = OnWaxSealContainer,
+            folderColor = CategoryFolderParchment,
+            imageColor = CategoryImageParchment,
+            videoColor = CategoryVideoParchment,
+            audioColor = CategoryAudioParchment,
+            archiveColor = CategoryArchiveParchment,
+            codeColor = CategoryCodeParchment,
+            pdfColor = CategoryPdfParchment,
+            systemColor = CategorySystemParchment,
+            treeLineColor = OutlineOak,
+            workingFolderHighlight = WalnutPrimary,
+            contextMenuBg = SurfaceVellum,
+            progressAccent = BrassTertiary,
+            hexEditorBg = SurfaceVellum,
+            hexEditorAccent = CategoryImageParchment,
+            diskMapTint = CategoryFolderParchment,
+            musicPlayerAccent = CategoryAudioParchment,
+            videoControlsAccent = WalnutPrimary,
+            badgeAccent = BrassTertiary,
+            isDark = false,
+            isAmoled = false
         )
     } else if (effectiveAmoled) {
         PaneVaultExtendedColors(
@@ -532,7 +691,8 @@ fun PaneVaultTheme(
         )
     }
 
-    val radius = (customTheme?.cornerRadiusDp ?: 12f).coerceIn(6f, 26f)
+    val isWoodFamily = effectiveWoodParchment || effectiveDarkWood
+    val radius = (customTheme?.cornerRadiusDp ?: if (isWoodFamily) 10f else 12f).coerceIn(6f, 26f)
     val dynamicShapes = remember(radius) {
         Shapes(
             small = RoundedCornerShape((radius * 0.65f).dp),
@@ -543,19 +703,64 @@ fun PaneVaultTheme(
     }
 
     val glassRimBase = CustomThemeSpec.parseColorOrFallback(
-        customTheme?.glassBorderHex ?: "#FFFFFF",
+        customTheme?.glassBorderHex ?: when {
+            effectiveDarkWood -> "#B58D54"
+            effectiveWoodParchment -> "#C4AE8B"
+            else -> "#FFFFFF"
+        },
         Color.White
     )
     val visualStyle = PaneVaultVisualStyle(
-        isGlassEnabled = customTheme?.glassEnabled ?: false,
-        surfaceAlpha = if (customTheme?.glassEnabled == true) customTheme.surfaceAlpha.coerceIn(0.20f, 1f) else 1f,
-        chromeAlpha = if (customTheme?.glassEnabled == true) customTheme.chromeAlpha.coerceIn(0.25f, 1f) else 1f,
-        headerAlpha = if (customTheme?.glassEnabled == true) customTheme.headerAlpha.coerceIn(0.25f, 1f) else 1f,
-        backgroundMode = customTheme?.backgroundMode ?: CustomThemeSpec.BG_MODE_COLOR,
-        backgroundImageRef = customTheme?.backgroundImageRef.orEmpty(),
-        backgroundScrimAlpha = customTheme?.backgroundScrimAlpha ?: 0.25f,
+        isGlassEnabled = customTheme?.glassEnabled ?: isWoodFamily,
+        surfaceAlpha = when {
+            customTheme?.glassEnabled == true -> customTheme.surfaceAlpha.coerceIn(0.20f, 1f)
+            effectiveDarkWood -> 0.80f
+            effectiveWoodParchment -> 0.84f
+            else -> 1f
+        },
+        chromeAlpha = when {
+            customTheme?.glassEnabled == true -> customTheme.chromeAlpha.coerceIn(0.25f, 1f)
+            effectiveDarkWood -> 0.88f
+            effectiveWoodParchment -> 0.90f
+            else -> 1f
+        },
+        headerAlpha = when {
+            customTheme?.glassEnabled == true -> customTheme.headerAlpha.coerceIn(0.25f, 1f)
+            effectiveDarkWood -> 0.86f
+            effectiveWoodParchment -> 0.88f
+            else -> 1f
+        },
+        backgroundMode = customTheme?.backgroundMode ?: if (isWoodFamily) CustomThemeSpec.BG_MODE_IMAGE else CustomThemeSpec.BG_MODE_COLOR,
+        backgroundImageRef = customTheme?.backgroundImageRef.orEmpty().ifBlank {
+            when {
+                effectiveDarkWood -> CustomThemeSpec.BG_BUILTIN_DARK_WOOD
+                effectiveWoodParchment -> CustomThemeSpec.BG_BUILTIN_PARCHMENT
+                else -> ""
+            }
+        },
+        backgroundScrimAlpha = customTheme?.backgroundScrimAlpha ?: when {
+            effectiveDarkWood -> 0.28f
+            effectiveWoodParchment -> 0.24f
+            else -> 0.25f
+        },
         backgroundBlurDp = (customTheme?.backgroundBlurDp ?: 0f).dp,
-        glassBorderColor = glassRimBase.copy(alpha = customTheme?.glassBorderAlpha ?: 0.34f),
+        ambientVignetteAlpha = customTheme?.ambientVignetteAlpha ?: when {
+            effectiveDarkWood -> 0.34f
+            effectiveWoodParchment -> 0.16f
+            else -> 0f
+        },
+        warmTintAlpha = customTheme?.warmTintAlpha ?: when {
+            effectiveDarkWood -> 0.08f
+            effectiveWoodParchment -> 0.06f
+            else -> 0f
+        },
+        glassBorderColor = glassRimBase.copy(
+            alpha = customTheme?.glassBorderAlpha ?: when {
+                effectiveDarkWood -> 0.34f
+                effectiveWoodParchment -> 0.42f
+                else -> 0.34f
+            }
+        ),
         cornerRadius = radius.dp,
         monoFontFamily = monoFontFamily ?: JetBrainsMonoFontFamily,
         uiFontScale = uiFontScale.coerceIn(0.8f, 1.45f),
@@ -566,12 +771,28 @@ fun PaneVaultTheme(
         buildTypographyWithFonts(uiFontFamily, monoFontFamily, uiFontScale)
     }
 
+    // Silky smooth crossfade when switching themes across primary surfaces and accents
+    val animBg by animateColorAsState(colorScheme.background, PaneVaultMotion.colorTween(260), label = "theme_bg")
+    val animSurface by animateColorAsState(colorScheme.surface, PaneVaultMotion.colorTween(260), label = "theme_surface")
+    val animSurfaceVar by animateColorAsState(colorScheme.surfaceVariant, PaneVaultMotion.colorTween(260), label = "theme_surface_var")
+    val animPrimary by animateColorAsState(colorScheme.primary, PaneVaultMotion.colorTween(260), label = "theme_primary")
+    val animPrimaryContainer by animateColorAsState(colorScheme.primaryContainer, PaneVaultMotion.colorTween(260), label = "theme_primary_c")
+    val animOnSurface by animateColorAsState(colorScheme.onSurface, PaneVaultMotion.colorTween(260), label = "theme_on_surface")
+    val animatedColorScheme = colorScheme.copy(
+        background = animBg,
+        surface = animSurface,
+        surfaceVariant = animSurfaceVar,
+        primary = animPrimary,
+        primaryContainer = animPrimaryContainer,
+        onSurface = animOnSurface
+    )
+
     CompositionLocalProvider(
         LocalPaneVaultColors provides extendedColors,
         LocalPaneVaultStyle provides visualStyle
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = animatedColorScheme,
             typography = dynamicTypography,
             shapes = dynamicShapes,
             content = content

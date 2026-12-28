@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
@@ -384,7 +385,9 @@ fun ThemeStudioOverlay(
                                     Triple(ThemeMode.SYSTEM, "System", Icons.Rounded.Palette),
                                     Triple(ThemeMode.LIGHT, "Light", Icons.Rounded.LightMode),
                                     Triple(ThemeMode.DARK, "Dark", Icons.Rounded.DarkMode),
-                                    Triple(ThemeMode.AMOLED, "AMOLED", Icons.Rounded.DarkMode)
+                                    Triple(ThemeMode.AMOLED, "AMOLED", Icons.Rounded.DarkMode),
+                                    Triple(ThemeMode.WOOD_PARCHMENT, "Parchment", Icons.Rounded.MenuBook),
+                                    Triple(ThemeMode.DARK_WOOD, "Dark Wood", Icons.Rounded.MenuBook)
                                 ).forEach { (mode, label, icon) ->
                                     val selected = activeCustomThemeId.isBlank() && currentThemeMode == mode
                                     FilterChip(
@@ -777,6 +780,16 @@ private fun ThemeCreatorEditor(
                             onClick = { onDraftChange(draft.copy(backgroundImageRef = CustomThemeSpec.BG_BUILTIN_STUDIO)) },
                             label = { Text("Twilight") }
                         )
+                        FilterChip(
+                            selected = draft.backgroundImageRef == CustomThemeSpec.BG_BUILTIN_PARCHMENT,
+                            onClick = { onDraftChange(draft.copy(backgroundImageRef = CustomThemeSpec.BG_BUILTIN_PARCHMENT)) },
+                            label = { Text("Parchment") }
+                        )
+                        FilterChip(
+                            selected = draft.backgroundImageRef == CustomThemeSpec.BG_BUILTIN_DARK_WOOD,
+                            onClick = { onDraftChange(draft.copy(backgroundImageRef = CustomThemeSpec.BG_BUILTIN_DARK_WOOD)) },
+                            label = { Text("Dark Wood") }
+                        )
                         OutlinedButton(
                             onClick = onPickBackgroundImage,
                             modifier = Modifier.heightIn(min = 48.dp)
@@ -799,6 +812,20 @@ private fun ThemeCreatorEditor(
                         value = draft.backgroundScrimAlpha,
                         range = 0f..0.85f,
                         onValueChange = { onDraftChange(draft.copy(backgroundScrimAlpha = it)) }
+                    )
+                    LabeledSlider(
+                        label = "Ambient Vignette",
+                        valueText = "${(draft.ambientVignetteAlpha * 100).toInt()}%",
+                        value = draft.ambientVignetteAlpha,
+                        range = 0f..0.65f,
+                        onValueChange = { onDraftChange(draft.copy(ambientVignetteAlpha = it)) }
+                    )
+                    LabeledSlider(
+                        label = "Warm Reading Tint",
+                        valueText = "${(draft.warmTintAlpha * 100).toInt()}%",
+                        value = draft.warmTintAlpha,
+                        range = 0f..0.35f,
+                        onValueChange = { onDraftChange(draft.copy(warmTintAlpha = it)) }
                     )
                 }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MediaTek Inc. VID = 0x0E8D (3725) -->
+    <!-- BootROM, PreLoader USB VCOM, DA / META VCOM -->
+    <usb-device vendor-id="3725" product-id="3" />    <!-- 0x0003 MTK USB Port (BROM) -->
+    <usb-device vendor-id="3725" product-id="8192" /> <!-- 0x2000 PreLoader USB VCOM -->
+    <usb-device vendor-id="3725" product-id="8193" /> <!-- 0x2001 PreLoader/DA VCOM -->
+    <usb-device vendor-id="3725" product-id="5" />    <!-- 0x0005 DA VCOM -->
+    <usb-device vendor-id="3725" product-id="35" />   <!-- 0x0023 META / DA -->
+    <usb-device vendor-id="3725" product-id="8198" /> <!-- 0x2006 DA USB -->
+    <usb-device vendor-id="3725" product-id="8199" /> <!-- 0x2007 DA USB -->
+    <usb-device vendor-id="3725" product-id="8202" /> <!-- 0x200A Composite -->
+    <usb-device vendor-id="3725" product-id="8220" /> <!-- 0x201C Composite -->
+</resources>

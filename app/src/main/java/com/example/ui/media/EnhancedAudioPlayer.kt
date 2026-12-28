@@ -58,8 +58,10 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
@@ -68,9 +70,12 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -1213,37 +1218,93 @@ fun EnhancedAudioPlayerViewer(
         }
     }
 
-    // Up Next Queue Sheet
+    // Up Next / Now Playing Queue Sheet (Premium Queue Manager)
+    var playlistTargetNodes by remember { mutableStateOf<List<FileNode>?>(null) }
+    var playlistTargetTitle by remember { mutableStateOf("Add to Music Playlist") }
     if (showQueueSheet) {
         ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Up Next (${state.queue.size})", style = MaterialTheme.typography.headlineSmall)
-                    Button(onClick = {
-                        showQueueSheet = false
-                        showAddToPlaylistSheet = true
-                    }) {
-                        Text("Save Track")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Now Playing Queue (${state.queue.size})", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                        Text(
+                            state.playlistLabel.ifBlank { "Active Queue" } + " • Track ${state.trackIndex + 1} of ${state.queue.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            playlistTargetNodes = state.queue
+                            playlistTargetTitle = "Save Queue (${state.queue.size} tracks)"
+                            showQueueSheet = false
+                            showAddToPlaylistSheet = true
+                        },
+                        modifier = Modifier.testTag("audio_save_queue_playlist_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Save Queue", maxLines = 1)
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { AudioPlaybackController.shuffleUpcoming() },
+                        enabled = state.trackIndex + 1 < state.queue.lastIndex,
+                        label = { Text("Shuffle Next", style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { AudioPlaybackController.dedupeQueue() },
+                        enabled = state.queue.size > 1,
+                        label = { Text("Dedupe", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { AudioPlaybackController.clearUpcoming() },
+                        enabled = state.trackIndex + 1 < state.queue.size,
+                        label = { Text("Clear Next", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            playlistTargetNodes = listOf(current)
+                            playlistTargetTitle = "Add \"${current.name.substringBeforeLast('.')}\""
+                            showQueueSheet = false
+                            showAddToPlaylistSheet = true
+                        },
+                        label = { Text("Save Current", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 380.dp)
                 ) {
                     itemsIndexed(state.queue, key = { idx, item -> "${idx}_${item.id}" }) { idx, item ->
                         val active = idx == state.trackIndex
+                        var rowMenuExpanded by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1256,7 +1317,7 @@ fun EnhancedAudioPlayerViewer(
                                     AudioPlaybackController.jumpTo(idx)
                                     showQueueSheet = false
                                 }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -1265,7 +1326,7 @@ fun EnhancedAudioPlayerViewer(
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     item.name.substringBeforeLast('.'),
@@ -1275,9 +1336,16 @@ fun EnhancedAudioPlayerViewer(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    FileClassifier.formatBytes(item.sizeBytes),
+                                    buildString {
+                                        if (active) append("Playing • ")
+                                        else if (idx == state.trackIndex + 1) append("Up Next • ")
+                                        append(
+                                            if (item.path.startsWith("http", ignoreCase = true)) "Stream"
+                                            else FileClassifier.formatBytes(item.sizeBytes)
+                                        )
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             if (idx > 0) {
@@ -1290,9 +1358,61 @@ fun EnhancedAudioPlayerViewer(
                                     Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                                 }
                             }
-                            if (state.queue.size > 1) {
-                                IconButton(onClick = { AudioPlaybackController.removeQueueItem(idx) }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                            Box {
+                                IconButton(onClick = { rowMenuExpanded = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Queue item actions", modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = rowMenuExpanded, onDismissRequest = { rowMenuExpanded = false }) {
+                                    if (!active) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play Now") },
+                                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                                            onClick = {
+                                                rowMenuExpanded = false
+                                                AudioPlaybackController.jumpTo(idx)
+                                                showQueueSheet = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Play Next") },
+                                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
+                                            onClick = {
+                                                rowMenuExpanded = false
+                                                AudioPlaybackController.moveToPlayNext(idx)
+                                            }
+                                        )
+                                    }
+                                    if (idx < state.queue.lastIndex) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play Last") },
+                                            leadingIcon = { Icon(Icons.Rounded.VerticalAlignBottom, contentDescription = null) },
+                                            onClick = {
+                                                rowMenuExpanded = false
+                                                AudioPlaybackController.moveToEndOfQueue(idx)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Add to Playlist…") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                                        onClick = {
+                                            rowMenuExpanded = false
+                                            playlistTargetNodes = listOf(item)
+                                            playlistTargetTitle = "Add \"${item.name.substringBeforeLast('.')}\""
+                                            showQueueSheet = false
+                                            showAddToPlaylistSheet = true
+                                        }
+                                    )
+                                    if (state.queue.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text("Remove from Queue") },
+                                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                rowMenuExpanded = false
+                                                AudioPlaybackController.removeQueueItem(idx)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1303,18 +1423,27 @@ fun EnhancedAudioPlayerViewer(
     }
 
     if (showAddToPlaylistSheet) {
+        val nodesToSave = playlistTargetNodes ?: listOf(current)
         AddToPlaylistSheet(
-            title = "Add to Music Playlist",
+            title = playlistTargetTitle,
             playlists = playlists,
             onSelectPlaylist = { pl ->
-                onAddNodesToPlaylist(pl.id, listOf(current))
+                onAddNodesToPlaylist(pl.id, nodesToSave)
+                playlistTargetNodes = null
+                playlistTargetTitle = "Add to Music Playlist"
                 showAddToPlaylistSheet = false
             },
             onCreateNew = { name ->
-                onCreatePlaylist(name, listOf(current))
+                onCreatePlaylist(name, nodesToSave)
+                playlistTargetNodes = null
+                playlistTargetTitle = "Add to Music Playlist"
                 showAddToPlaylistSheet = false
             },
-            onDismiss = { showAddToPlaylistSheet = false }
+            onDismiss = {
+                playlistTargetNodes = null
+                playlistTargetTitle = "Add to Music Playlist"
+                showAddToPlaylistSheet = false
+            }
         )
     }
 }

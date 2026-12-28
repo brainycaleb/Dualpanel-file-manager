@@ -138,6 +138,8 @@ data class AppHubCallbacks(
     val onOpenLogcat: () -> Unit,
     val onOpenHexEditor: () -> Unit,
     val onOpenValhallaHall: () -> Unit = {},
+    val onOpenSpFlashTool: () -> Unit = {},
+    val onOpenImager: () -> Unit = {},
     val onOpenCommandPalette: () -> Unit,
     val onOpenModeSelector: () -> Unit,
     val onOpenShortcuts: () -> Unit,
@@ -536,6 +538,34 @@ fun PaneVaultAppsSheet(
                         accent = Color(0xFF0284C7),
                         badge = "OTG",
                         onClick = callbacks.onOpenValhallaHall
+                    )
+                )
+            }
+            if (operatingMode.allowsSpFlashTool()) {
+                add(
+                    AppHubItem(
+                        id = "ws_sp_flash",
+                        title = "SP Flash Tool",
+                        subtitle = "MediaTek BROM / Preloader OTG flasher",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Memory,
+                        accent = Color(0xFF0D9488),
+                        badge = "MTK",
+                        onClick = callbacks.onOpenSpFlashTool
+                    )
+                )
+            }
+            if (operatingMode.allowsImager()) {
+                add(
+                    AppHubItem(
+                        id = "ws_imager",
+                        title = "Imager",
+                        subtitle = "Windows/Linux USB creator, repair & recovery",
+                        category = AppHubCategory.WORKSTATION,
+                        icon = Icons.Rounded.Usb,
+                        accent = Color(0xFF2563EB),
+                        badge = "OS",
+                        onClick = callbacks.onOpenImager
                     )
                 )
             }

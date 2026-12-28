@@ -56,6 +56,8 @@ data class CustomThemeSpec(
     val backgroundImageRef: String = "",        // "builtin:studio_landscape" or local file path
     val backgroundScrimAlpha: Float = 0.25f,    // 0.0..0.90 tint scrim over image background
     val backgroundBlurDp: Float = 0f,           // 0..28dp live blur (Android 12+)
+    val ambientVignetteAlpha: Float = 0f,       // 0.0..0.65 soft edge vignette over backdrop
+    val warmTintAlpha: Float = 0f,              // 0.0..0.35 gentle warm candle/sepia wash
     val glassEnabled: Boolean = false,
     val surfaceAlpha: Float = 1.0f,             // 0.20..1.00 pane/card opacity
     val chromeAlpha: Float = 1.0f,              // 0.25..1.00 top/bottom bars opacity
@@ -107,6 +109,8 @@ data class CustomThemeSpec(
             put("imageRef", if (embeddedWallpaperBase64 != null) "embedded:wallpaper" else backgroundImageRef)
             put("scrimAlpha", backgroundScrimAlpha.toDouble())
             put("blurDp", backgroundBlurDp.toDouble())
+            put("ambientVignetteAlpha", ambientVignetteAlpha.toDouble())
+            put("warmTintAlpha", warmTintAlpha.toDouble())
             if (embeddedWallpaperBase64 != null) {
                 put("embeddedBase64", embeddedWallpaperBase64)
             }
@@ -126,7 +130,7 @@ data class CustomThemeSpec(
         }
         return JSONObject().apply {
             put("format", "panevault-theme")
-            put("schemaVersion", 3)
+            put("schemaVersion", 4)
             put("id", id)
             put("name", name)
             put("author", author)
@@ -144,6 +148,8 @@ data class CustomThemeSpec(
         const val BG_MODE_COLOR = "color"
         const val BG_MODE_IMAGE = "image"
         const val BG_BUILTIN_STUDIO = "builtin:studio_landscape"
+        const val BG_BUILTIN_PARCHMENT = "builtin:parchment_study"
+        const val BG_BUILTIN_DARK_WOOD = "builtin:dark_wood_study"
 
         val HEX_REGEX = Regex("^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 

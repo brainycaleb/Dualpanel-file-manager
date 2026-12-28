@@ -47,6 +47,15 @@ import com.example.data.ThemeMode
 import com.example.data.TransferProgress
 import com.example.data.TreeRow
 import com.example.data.ViewerTarget
+import com.example.data.IncomingProcessTextRequest
+import com.example.data.IncomingShareMode
+import com.example.data.IncomingShareRequest
+import com.example.data.ebook.AnnotationEngine
+import com.example.data.ebook.BookRecord
+import com.example.data.ebook.IntelligenceEngine
+import com.example.data.ebook.LibraryEngine
+import com.example.data.ebook.ReadingEngine
+import com.example.data.ebook.SyncEngine
 import com.example.data.WorkspaceToolsEngine
 import com.example.data.audio.AudioDspManager
 import com.example.data.audio.DspPreset
@@ -142,6 +151,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         started = SharingStarted.Eagerly,
         initialValue = AppPreferences()
     )
+
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
 
     private val _allFilesAccessGranted = MutableStateFlow(repository.isAllFilesAccessGranted())
     val allFilesAccessGranted: StateFlow<Boolean> = _allFilesAccessGranted.asStateFlow()
@@ -350,6 +362,25 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val _showCommandPalette = MutableStateFlow(false)
     val showCommandPalette: StateFlow<Boolean> = _showCommandPalette.asStateFlow()
 
+    // Native eBook & Documents Suite Engines
+    val ebookLibraryEngine = LibraryEngine(application)
+    val ebookReadingEngine = ReadingEngine(application)
+    val ebookAnnotationEngine = AnnotationEngine(application)
+    val ebookIntelligenceEngine = IntelligenceEngine(application)
+    val ebookSyncEngine = SyncEngine(application, ebookLibraryEngine, ebookReadingEngine, ebookAnnotationEngine)
+
+    private val _showDocumentsLibrary = MutableStateFlow(false)
+    val showDocumentsLibrary: StateFlow<Boolean> = _showDocumentsLibrary.asStateFlow()
+
+    private val _incomingShareRequest = MutableStateFlow<IncomingShareRequest?>(null)
+    val incomingShareRequest: StateFlow<IncomingShareRequest?> = _incomingShareRequest.asStateFlow()
+
+    private val _incomingProcessText = MutableStateFlow<IncomingProcessTextRequest?>(null)
+    val incomingProcessText: StateFlow<IncomingProcessTextRequest?> = _incomingProcessText.asStateFlow()
+
+    private val _systemFilePickerMode = MutableStateFlow(false)
+    val systemFilePickerMode: StateFlow<Boolean> = _systemFilePickerMode.asStateFlow()
+
     val activeCustomTheme: StateFlow<CustomThemeSpec?> = combine(
         preferences,
         _installedThemes
@@ -425,11 +456,28 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val status = rootShell.checkAvailability()
             _rootStatus.value = status
             val currentPrefs = prefsRepo.preferencesFlow.first()
+            _preferencesLoaded.value = true
             if (currentPrefs.activeCustomThemeId == "ios_27_glassy") {
                 prefsRepo.setActiveCustomThemeId("")
             }
             OperatingModeManager.setMode(currentPrefs.operatingMode)
-            OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), currentPrefs.operatingMode)
+            OperatingModeManager.syncValhallaLauncherVisibility(
+                getApplication(),
+                currentPrefs.operatingMode,
+                currentPrefs.showValhallaLauncherShortcut
+            )
+            OperatingModeManager.syncSpFlashLauncherVisibility(
+                getApplication(),
+                currentPrefs.operatingMode,
+                currentPrefs.showSpFlashLauncherShortcut
+            )
+            OperatingModeManager.syncImagerLauncherVisibility(
+                getApplication(),
+                currentPrefs.operatingMode,
+                currentPrefs.showImagerLauncherShortcut
+            )
+            OperatingModeManager.syncVideoPlayerLauncherVisibility(getApplication(), currentPrefs.showVideoLauncherShortcut)
+            OperatingModeManager.syncMusicPlayerLauncherVisibility(getApplication(), currentPrefs.showMusicLauncherShortcut)
             syncLoggerConfigFromPrefs(currentPrefs)
             if (currentPrefs.rootModeEnabled && status.availability != RootAvailability.AVAILABLE) {
                 prefsRepo.setRootModeEnabled(false)
@@ -510,6 +558,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         repository.storageMonitor.stop()
+        ebookIntelligenceEngine.release()
         super.onCleared()
     }
 
@@ -540,24 +589,31 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         rootGranted = effectiveRootEnabled()
     )
 
-    private fun StorageLocation.toDriveNode(): FileNode = FileNode(
-        id = "drive:$id",
-        name = label,
-        path = path,
-        uri = uri,
-        isDirectory = true,
-        sizeBytes = 0L,
-        lastModifiedMillis = 0L,
-        mimeType = "inode/directory",
-        extension = "",
-        category = FileCategory.FOLDER,
-        permissions = if (backend == BackendType.ROOT) "drwx" else "drw-",
-        owner = if (backend == BackendType.ROOT) "root" else "app",
-        isHidden = false,
-        isReadable = true,
-        isWritable = backend != BackendType.LOCAL || path != "/",
-        backend = backend
-    )
+    private fun StorageLocation.toDriveNode(): FileNode {
+        val rootOk = effectiveRootEnabled()
+        return FileNode(
+            id = "drive:$id",
+            name = label,
+            path = path,
+            uri = uri,
+            isDirectory = true,
+            sizeBytes = 0L,
+            lastModifiedMillis = 0L,
+            mimeType = "inode/directory",
+            extension = "",
+            category = FileCategory.FOLDER,
+            permissions = when {
+                backend == BackendType.ROOT && rootOk -> "drwx"
+                backend == BackendType.ROOT -> "dr-x"
+                else -> "drw-"
+            },
+            owner = if (backend == BackendType.ROOT) "root" else "app",
+            isHidden = false,
+            isReadable = true,
+            isWritable = if (backend == BackendType.ROOT) rootOk else (backend != BackendType.LOCAL || path != "/"),
+            backend = backend
+        )
+    }
 
     fun getPane(id: PaneId): PaneState = paneFlow(id).value
     fun getActivePane(): PaneState = getPane(_activePaneId.value)
@@ -644,7 +700,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setOperatingMode(mode: PaneVaultMode) {
         OperatingModeManager.setMode(mode)
-        OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), mode)
+        val prefs = preferences.value
+        OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), mode, prefs.showValhallaLauncherShortcut)
+        OperatingModeManager.syncSpFlashLauncherVisibility(getApplication(), mode, prefs.showSpFlashLauncherShortcut)
+        OperatingModeManager.syncImagerLauncherVisibility(getApplication(), mode, prefs.showImagerLauncherShortcut)
         OperationLog.action("Settings", "Operating mode switched", target = mode.name)
         viewModelScope.launch {
             prefsRepo.setOperatingMode(mode)
@@ -674,7 +733,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             if (!enable) {
                 prefsRepo.setRootModeEnabled(false)
                 _rootStatus.value = rootShell.checkAvailability()
-                _events.tryEmit(UiEvent.Snackbar("Root Mode disabled — standard privileges active"))
+                leftChildrenCache.clear()
+                rightChildrenCache.clear()
+                errorCache(PaneId.LEFT).clear()
+                errorCache(PaneId.RIGHT).clear()
+                _events.tryEmit(UiEvent.Snackbar("Root Mode disabled — Root (/) is now read-only"))
                 refreshBoth()
                 return@launch
             }
@@ -683,8 +746,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             _rootStatus.value = result
             if (result.availability == RootAvailability.GRANTED) {
                 prefsRepo.setRootModeEnabled(true)
+                leftChildrenCache.clear()
+                rightChildrenCache.clear()
+                errorCache(PaneId.LEFT).clear()
+                errorCache(PaneId.RIGHT).clear()
                 OperationLog.info("Root", "Root access granted", detail = result.identityOutput)
-                _events.tryEmit(UiEvent.Snackbar("Root privileges granted (${result.identityOutput})"))
+                _events.tryEmit(UiEvent.Snackbar("Root privileges granted — Root (/) unlocked"))
                 refreshBoth()
             } else {
                 prefsRepo.setRootModeEnabled(false)
@@ -697,10 +764,22 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private fun effectiveRootEnabled(): Boolean =
         preferences.value.rootModeEnabled && _rootStatus.value.availability == RootAvailability.GRANTED
 
+    private fun isLockedRootNode(node: FileNode): Boolean =
+        node.backend == BackendType.ROOT && !effectiveRootEnabled()
+
+    private fun isLockedRootPane(pane: PaneState): Boolean =
+        pane.backend == BackendType.ROOT && !effectiveRootEnabled()
+
+    private fun blockLockedRootAction(): Boolean {
+        _events.tryEmit(UiEvent.Snackbar("Root permission required — browse-only until Root is granted", isError = true))
+        return true
+    }
+
     private fun forcedArchiveIds(paneId: PaneId): MutableSet<String> =
         if (paneId == PaneId.LEFT) leftForcedArchiveIds else rightForcedArchiveIds
 
     private fun isExpandableArchiveNode(node: FileNode, paneId: PaneId? = null): Boolean {
+        if (isLockedRootNode(node)) return false
         if (!preferences.value.featureInlineArchiveBrowseEnabled) return false
         if (node.isDirectory) return false
         val ext = node.extension.lowercase(Locale.ROOT)
@@ -1009,8 +1088,32 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val sortOrder = state.sortOrder
 
         val job = viewModelScope.launch(Dispatchers.Default) {
+            if (query.isNotBlank()) {
+                kotlinx.coroutines.delay(80L)
+            }
             val rows = ArrayList<TreeRow>(locations.size + expandedKeys.size * 8)
             val flatVisibleFiles = ArrayList<FileNode>(expandedKeys.size * 8)
+
+            val matchDescendantMemo = HashMap<String, Boolean>()
+            val visitingKeys = HashSet<String>()
+
+            fun containsSearchMatchRecursive(parentKey: String): Boolean {
+                if (query.isBlank()) return false
+                matchDescendantMemo[parentKey]?.let { return it }
+                if (!visitingKeys.add(parentKey)) return false
+                val children = cacheSnapshot[parentKey].orEmpty()
+                val found = children.any { child ->
+                    val visible = showHidden || !child.isHidden
+                    visible && (
+                        child.name.contains(query, ignoreCase = true) ||
+                            ((child.isDirectory || isExpandableArchiveNode(child, paneId)) &&
+                                containsSearchMatchRecursive(child.id))
+                        )
+                }
+                visitingKeys.remove(parentKey)
+                matchDescendantMemo[parentKey] = found
+                return found
+            }
 
             fun appendChildren(
                 parentKey: String,
@@ -1026,13 +1129,15 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     sortOrder = sortOrder,
                     showHidden = showHidden
                 )
-                // When searching, keep folders/archives that are already expanded so matches inside stay visible
+                // When searching, keep direct matches plus any ancestor folder/archive containing a nested match
+                // or currently expanded so deep search matches and ancestor propagation remain visible.
                 val visibleItems = if (query.isBlank()) {
                     baseSorted
                 } else {
                     baseSorted.filter { child ->
-                        child.name.contains(query, ignoreCase = true) ||
-                            ((child.isDirectory || isExpandableArchiveNode(child, paneId)) && child.id in expandedKeys)
+                        val isMatch = child.name.contains(query, ignoreCase = true)
+                        val isContainer = child.isDirectory || isExpandableArchiveNode(child, paneId)
+                        isMatch || (isContainer && (child.id in expandedKeys || containsSearchMatchRecursive(child.id)))
                     }
                 }
 
@@ -1042,6 +1147,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     val canExpand = child.isDirectory || isArch
                     val isExpanded = canExpand && child.id in expandedKeys
                     val isLoading = child.id in loadingKeys
+                    val isDirectMatch = query.isNotBlank() && child.name.contains(query, ignoreCase = true)
+                    val hasMatchDesc = query.isNotBlank() && canExpand && containsSearchMatchRecursive(child.id)
+                    val cachedChildren = cacheSnapshot[child.id]
+                    val hasChildren = canExpand && (
+                        (cachedChildren != null && cachedChildren.isNotEmpty()) ||
+                            ((child.childCount ?: 0) > 0)
+                        )
                     rows.add(
                         TreeRow(
                             key = child.id,
@@ -1056,7 +1168,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                             safTreeUri = if (child.backend == BackendType.SAF) safTreeUri else null,
                             errorText = errsSnapshot[child.id],
                             isArchiveContainer = isArch,
-                            isVirtualArchiveEntry = child.isVirtualArchiveEntry
+                            isVirtualArchiveEntry = child.isVirtualArchiveEntry,
+                            isSearchMatch = isDirectMatch,
+                            hasSearchMatchDescendant = hasMatchDesc,
+                            hasChildren = hasChildren
                         )
                     )
                     flatVisibleFiles.add(child)
@@ -1076,6 +1191,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 val isLastDrive = idx == locations.lastIndex
                 val isExpanded = driveNode.id in expandedKeys
                 val isLoading = driveNode.id in loadingKeys
+                val hasMatchDesc = query.isNotBlank() && containsSearchMatchRecursive(driveNode.id)
+                val cachedChildren = cacheSnapshot[driveNode.id]
+                val hasChildren = (cachedChildren != null && cachedChildren.isNotEmpty())
                 rows.add(
                     TreeRow(
                         key = driveNode.id,
@@ -1089,7 +1207,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         freeBytes = loc.freeBytes,
                         totalBytes = loc.totalBytes,
                         safTreeUri = if (loc.backend == BackendType.SAF) loc.uri else null,
-                        errorText = errsSnapshot[driveNode.id]
+                        errorText = errsSnapshot[driveNode.id],
+                        isSearchMatch = query.isNotBlank() && driveNode.name.contains(query, ignoreCase = true),
+                        hasSearchMatchDescendant = hasMatchDesc,
+                        hasChildren = hasChildren
                     )
                 )
                 if (isExpanded) {
@@ -1501,6 +1622,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 val errs = errorCache(paneId)
                 val rootOn = effectiveRootEnabled()
                 viewModelScope.launch {
+                    val vanishedIds = HashSet<String>()
                     expandedRows.forEach { row ->
                         when {
                             isExpandableArchiveNode(row.node, paneId) -> {
@@ -1510,6 +1632,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 // Handled when its owning archive container above is refreshed
                             }
                             else -> {
+                                val previousIds = cache[row.node.id]?.mapTo(HashSet()) { it.id }.orEmpty()
                                 val res = repository.listDirectory(
                                     path = row.node.path,
                                     uri = row.node.uri,
@@ -1518,15 +1641,34 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 )
                                 res.fold(
                                     onSuccess = { children ->
+                                        val nextIds = children.mapTo(HashSet()) { it.id }
+                                        previousIds.forEach { oldId ->
+                                            if (oldId !in nextIds) vanishedIds.add(oldId)
+                                        }
                                         cache[row.node.id] = children
                                         errs.remove(row.node.id)
                                     },
                                     onFailure = { error ->
+                                        vanishedIds.addAll(previousIds)
                                         cache[row.node.id] = emptyList()
                                         errs[row.node.id] = error.message ?: "Access denied"
                                     }
                                 )
                             }
+                        }
+                    }
+                    if (vanishedIds.isNotEmpty()) {
+                        vanishedIds.forEach { staleId ->
+                            cache.remove(staleId)
+                            errs.remove(staleId)
+                        }
+                        flow.update { current ->
+                            current.copy(
+                                selectedIds = current.selectedIds - vanishedIds,
+                                expandedKeys = current.expandedKeys - vanishedIds,
+                                lastFocusedNodeId = current.lastFocusedNodeId?.takeUnless { it in vanishedIds },
+                                focusedDirKey = current.focusedDirKey?.takeUnless { it in vanishedIds }
+                            )
                         }
                     }
                     rebuildTree(paneId, currentLocations())
@@ -1734,6 +1876,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun onTreeRowLongClicked(paneId: PaneId, row: TreeRow, anchorX: Int? = null, anchorY: Int? = null) {
         _activePaneId.value = paneId
+        if (isLockedRootNode(row.node)) {
+            blockLockedRootAction()
+            return
+        }
         if (row.isDriveRoot) {
             inspectProperties(row.node)
         } else {
@@ -1783,6 +1929,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 safTreeUri = pane.safTreeUri
             )
         } else if (!node.isVirtualArchiveEntry &&
+            !isLockedRootNode(node) &&
             !AddonRepository.isAddonFileName(node.name) &&
             !ThemeRepository.isThemeFileName(node.name) &&
             !FontRepository.isFontFileName(node.name) &&
@@ -1811,6 +1958,13 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val lastSelectionAnchorByPane = mutableMapOf<PaneId, String>()
 
     fun toggleSelection(paneId: PaneId, nodeId: String) {
+        val stateNow = getPane(paneId)
+        val node = stateNow.treeRows.firstOrNull { it.node.id == nodeId || it.key == nodeId }?.node
+            ?: stateNow.files.firstOrNull { it.id == nodeId }
+        if (node != null && isLockedRootNode(node)) {
+            blockLockedRootAction()
+            return
+        }
         paneFlow(paneId).update { state ->
             val next = if (nodeId in state.selectedIds) {
                 state.selectedIds - nodeId
@@ -1824,11 +1978,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectRange(paneId: PaneId, targetNodeId: String) {
         _activePaneId.value = paneId
+        val cur = getPane(paneId)
+        val targetNode = cur.treeRows.firstOrNull { it.node.id == targetNodeId || it.key == targetNodeId }?.node
+            ?: cur.files.firstOrNull { it.id == targetNodeId }
+        if (targetNode != null && isLockedRootNode(targetNode)) {
+            blockLockedRootAction()
+            return
+        }
         paneFlow(paneId).update { state ->
             val orderedIds = if (state.viewMode == PaneViewMode.TREE) {
-                state.treeRows.filter { !it.isDriveRoot }.map { it.node.id }
+                state.treeRows.filter { !it.isDriveRoot && !isLockedRootNode(it.node) }.map { it.node.id }
             } else {
-                state.files.map { it.id }
+                state.files.filter { !isLockedRootNode(it) }.map { it.id }
             }
             val anchorId = lastSelectionAnchorByPane[paneId]
             val startIdx = anchorId?.let { orderedIds.indexOf(it) } ?: -1
@@ -2126,6 +2287,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             _events.tryEmit(UiEvent.Snackbar("Long-press or tap checkboxes to select files first"))
             return
         }
+        if (isLockedRootPane(destPane) || items.any { isLockedRootNode(it) }) {
+            blockLockedRootAction()
+            return
+        }
         val verb = if (move) "Moving" else "Copying"
         val destLabel = "${if (destPane.id == PaneId.LEFT) "Pane A" else "Pane B"}/${destPane.currentLabel}"
         transferJob?.cancel()
@@ -2400,6 +2565,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun createFolder(name: String) {
         val pane = getActivePane()
+        if (isLockedRootPane(pane)) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action("FileOp", "Create folder", target = name, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createFolder(pane, name, effectiveRootEnabled()).fold(
@@ -2418,6 +2587,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun createFile(name: String) {
         val pane = getActivePane()
+        if (isLockedRootPane(pane)) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action("FileOp", "Create file", target = name, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createTextFile(pane, name, effectiveRootEnabled()).fold(
@@ -2436,6 +2609,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun createNewArchive(archiveName: String, format: ArchiveFormat) {
         val pane = getActivePane()
+        if (isLockedRootPane(pane)) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action("Archive", "Create archive (${format.name})", target = archiveName, detail = "in=${pane.currentPath}")
         viewModelScope.launch {
             repository.createNewArchive(pane, archiveName, format, effectiveRootEnabled()).fold(
@@ -2455,6 +2632,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun renameSelected(newName: String) {
         val pane = getActivePane()
         val node = selectedNodes(pane.id).firstOrNull() ?: return
+        if (isLockedRootNode(node)) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action("FileOp", "Rename", target = "${node.name} -> $newName")
         viewModelScope.launch {
             repository.renameNode(node, newName, effectiveRootEnabled()).fold(
@@ -2476,6 +2657,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val pane = getActivePane()
         val items = selectedNodes(pane.id)
         if (items.isEmpty()) return
+        if (items.any { isLockedRootNode(it) }) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action(if (moveToTrash) "Trash" else "Delete", "Start batch", target = "${items.size} item(s)")
         transferJob?.cancel()
         transferJob = viewModelScope.launch {
@@ -2603,6 +2788,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openArchiveInspector(node: FileNode) {
+        if (isLockedRootNode(node)) {
+            blockLockedRootAction()
+            return
+        }
         if (!guardFeature(preferences.value.featureArchiveStudioEnabled, "Archive Studio")) return
         viewModelScope.launch {
             repository.inspectArchiveDetails(node, effectiveRootEnabled()).fold(
@@ -2623,6 +2812,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         destPaneOverride: PaneState? = null
     ) {
         val destPane = destPaneOverride ?: getOppositePane()
+        if (isLockedRootNode(node) || isLockedRootPane(destPane)) {
+            blockLockedRootAction()
+            return
+        }
         transferJob?.cancel()
         transferJob = viewModelScope.launch {
             val tracker = TransferTracker(
@@ -2998,6 +3191,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openNodeViewer(pane: PaneState, node: FileNode) {
+        if (isLockedRootNode(node)) {
+            blockLockedRootAction()
+            return
+        }
         OperationLog.action("Open", "Open item", target = node.name, detail = "cat=${node.category} size=${node.sizeBytes}B path=${node.path}")
         viewModelScope.launch {
             if (node.isVirtualArchiveEntry && !node.isDirectory) {
@@ -3044,6 +3241,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 importM3uFromNode(node)
                 return@launch
             }
+            if (!node.isDirectory && !node.isVirtualArchiveEntry && FileClassifier.isDirectEbookExtension(lowerExt)) {
+                openBookInReader(node)
+                return@launch
+            }
             if (!node.isDirectory && !node.isVirtualArchiveEntry &&
                 (node.category == FileCategory.ARCHIVE || FileClassifier.isPureArchiveFileName(node.name))
             ) {
@@ -3088,8 +3289,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
                 FileCategory.PDF -> {
-                    if (!guardFeature(preferences.value.featurePdfViewerEnabled, "PDF Viewer")) return@launch
-                    _viewerTarget.value = ViewerTarget.PdfViewer(node)
+                    if (!guardFeature(preferences.value.featurePdfViewerEnabled, "PDF & Documents Reader")) return@launch
+                    openBookInReader(node)
                 }
                 FileCategory.TEXT_CODE -> {
                     if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return@launch
@@ -3127,6 +3328,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         val pane = getPane(paneId)
         if (node.isDirectory && mode != OpenAsMode.ARCHIVE) {
             onItemClicked(paneId, node)
+            return
+        }
+        if (isLockedRootNode(node)) {
+            blockLockedRootAction()
             return
         }
         viewModelScope.launch {
@@ -3803,6 +4008,54 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         )
     }
 
+    fun playNextFromMusicLibrary(nodes: List<FileNode>, playlistLabel: String = "") {
+        if (nodes.isEmpty()) return
+        val prefs = preferences.value
+        val activeDsp = AudioDspManager.activePreset.value
+        val dspOn = AudioDspManager.dspEnabled.value
+        AudioPlaybackController.enqueueNext(
+            context = getApplication<Application>(),
+            nodes = nodes,
+            playlistLabel = playlistLabel.ifBlank { "Now Playing" },
+            eqEnabled = dspOn || prefs.eqEnabled,
+            eqPreampDb = if (dspOn) activeDsp.preampDb else prefs.eqPreampDb,
+            eqBandsDb = if (dspOn) activeDsp.bandsDb else prefs.eqBandsDb,
+            crossfadeSeconds = prefs.crossfadeSeconds,
+            stereoWidth = if (dspOn) activeDsp.spatialStereoWidth else 1.0f,
+            tubeHarmonics = if (dspOn) activeDsp.tubeHarmonics else 0.0f
+        )
+        val label = if (nodes.size == 1) {
+            "Playing next: ${nodes.first().name.substringBeforeLast('.')}"
+        } else {
+            "Playing next: ${nodes.size} tracks"
+        }
+        notifyMessage(label)
+    }
+
+    fun addToQueueFromMusicLibrary(nodes: List<FileNode>, playlistLabel: String = "") {
+        if (nodes.isEmpty()) return
+        val prefs = preferences.value
+        val activeDsp = AudioDspManager.activePreset.value
+        val dspOn = AudioDspManager.dspEnabled.value
+        AudioPlaybackController.enqueueLast(
+            context = getApplication<Application>(),
+            nodes = nodes,
+            playlistLabel = playlistLabel.ifBlank { "Now Playing" },
+            eqEnabled = dspOn || prefs.eqEnabled,
+            eqPreampDb = if (dspOn) activeDsp.preampDb else prefs.eqPreampDb,
+            eqBandsDb = if (dspOn) activeDsp.bandsDb else prefs.eqBandsDb,
+            crossfadeSeconds = prefs.crossfadeSeconds,
+            stereoWidth = if (dspOn) activeDsp.spatialStereoWidth else 1.0f,
+            tubeHarmonics = if (dspOn) activeDsp.tubeHarmonics else 0.0f
+        )
+        val label = if (nodes.size == 1) {
+            "Added to queue: ${nodes.first().name.substringBeforeLast('.')}"
+        } else {
+            "Added ${nodes.size} tracks to queue"
+        }
+        notifyMessage(label)
+    }
+
     fun playVideoPlaylist(playlist: List<FileNode>, index: Int = 0) {
         if (playlist.isEmpty()) return
         val safeIdx = index.coerceIn(0, playlist.lastIndex)
@@ -3991,64 +4244,261 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     suspend fun getVideoResumePosition(nodeId: String): Long =
         playlistRepository.getVideoResumePosition(nodeId)
 
+    fun openDocumentsLibrary() {
+        _showMusicLibrary.value = false
+        _showVideoLibrary.value = false
+        _showDocumentsLibrary.value = true
+    }
+
+    fun closeDocumentsLibrary() {
+        _showDocumentsLibrary.value = false
+    }
+
+    fun openBookInReader(node: FileNode, initialPage: Int = -1) {
+        _showDocumentsLibrary.value = false
+        _viewerTarget.value = ViewerTarget.EbookReader(node = node, initialPage = initialPage)
+    }
+
+    fun openBookRecordInReader(book: BookRecord, initialPage: Int = -1) {
+        val uri = book.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val file = File(book.path)
+        val ext = file.extension.ifBlank { book.format.extensions.first() }
+        val node = FileNode(
+            id = book.id,
+            name = file.name.ifBlank { "${book.title}.$ext" },
+            path = book.path,
+            uri = uri,
+            isDirectory = false,
+            sizeBytes = if (file.exists()) file.length() else book.sizeBytes,
+            lastModifiedMillis = if (file.exists()) file.lastModified() else book.lastModifiedMillis,
+            mimeType = FileClassifier.mimeTypeForExtension(ext),
+            extension = ext,
+            category = if (book.format == com.example.data.ebook.BookFormat.PDF) FileCategory.PDF else FileCategory.ARCHIVE,
+            backend = if (uri?.scheme == "content" && !file.exists()) BackendType.SAF else BackendType.LOCAL
+        )
+        openBookInReader(node, initialPage)
+    }
+
+    fun enterSystemFilePickerMode() {
+        _systemFilePickerMode.value = true
+        notifyMessage("Select a file to return to the requesting app")
+    }
+
+    fun clearSystemFilePickerMode() {
+        _systemFilePickerMode.value = false
+    }
+
+    fun dismissIncomingShareRequest() {
+        _incomingShareRequest.value = null
+    }
+
+    fun dismissIncomingProcessText() {
+        _incomingProcessText.value = null
+    }
+
+    fun handleProcessTextIntent(intent: Intent) {
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+        if (text.isNotBlank()) {
+            val readOnly = intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+            _incomingProcessText.value = IncomingProcessTextRequest(text = text, readOnly = readOnly)
+        }
+    }
+
+    fun saveProcessTextAsNote(text: String) {
+        viewModelScope.launch {
+            ebookAnnotationEngine.ensureLoaded()
+            ebookAnnotationEngine.addNote(
+                bookId = "quick_notes",
+                chapterIndex = 0,
+                pageIndex = 0,
+                excerpt = "",
+                noteText = text
+            )
+            notifyMessage("Saved text note to Documents")
+        }
+    }
+
+    fun handleIncomingShareIntent(intent: Intent, mode: IncomingShareMode) {
+        val uris = buildList {
+            if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                @Suppress("DEPRECATION")
+                val list = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                if (list != null) addAll(list)
+            } else {
+                @Suppress("DEPRECATION")
+                val single = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (single != null) add(single)
+            }
+        }.distinct()
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        val mime = intent.type ?: "*/*"
+
+        if (uris.isEmpty() && sharedText.isNotBlank()) {
+            _incomingProcessText.value = IncomingProcessTextRequest(text = sharedText)
+            return
+        }
+        if (uris.isEmpty()) return
+
+        val req = IncomingShareRequest(uris = uris, mode = mode, sharedText = sharedText, mimeType = mime)
+        if (mode == IncomingShareMode.CHOOSER) {
+            _incomingShareRequest.value = req
+        } else {
+            executeShareAction(req, mode)
+        }
+    }
+
+    fun executeShareAction(request: IncomingShareRequest, mode: IncomingShareMode) {
+        _incomingShareRequest.value = null
+        val uris = request.uris
+        if (uris.isEmpty()) return
+        when (mode) {
+            IncomingShareMode.SAVE_TO_STORAGE -> {
+                importUrisIntoActivePane(uris)
+            }
+            IncomingShareMode.ARCHIVE -> {
+                viewModelScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val activeDir = File(getActivePane().currentPath).takeIf { it.exists() && it.isDirectory && it.canWrite() }
+                                ?: File(android.os.Environment.getExternalStorageDirectory(), "DPF/Archives").apply { mkdirs() }
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
+                            val zipFile = File(activeDir, "Shared_Archive_$stamp.zip")
+                            val usedNames = HashSet<String>()
+                            java.util.zip.ZipOutputStream(java.io.FileOutputStream(zipFile)).use { zos ->
+                                uris.forEachIndexed { idx, uri ->
+                                    val baseName = (repository.queryDisplayName(uri)
+                                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                                        ?: "shared_item_${idx + 1}")
+                                        .replace("/", "_").replace("..", "")
+                                    var entryName = baseName
+                                    var dup = 1
+                                    while (!usedNames.add(entryName)) {
+                                        val dot = baseName.lastIndexOf('.')
+                                        entryName = if (dot > 0) "${baseName.substring(0, dot)}_$dup${baseName.substring(dot)}" else "${baseName}_$dup"
+                                        dup++
+                                    }
+                                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                                        zos.putNextEntry(java.util.zip.ZipEntry(entryName))
+                                        input.copyTo(zos)
+                                        zos.closeEntry()
+                                    }
+                                }
+                            }
+                            zipFile
+                        }
+                    }
+                    refreshPane(getActivePane().id)
+                    result.fold(
+                        onSuccess = { f -> notifyMessage("Archived ${uris.size} item(s) to ${f.name}") },
+                        onFailure = { err -> notifyMessage(err.message ?: "Failed to archive shared items", isError = true) }
+                    )
+                }
+            }
+            IncomingShareMode.MUSIC_PLAYER -> {
+                viewModelScope.launch {
+                    val nodes = uris.map { buildExternalNode(it, request.mimeType, FileCategory.AUDIO) }
+                    playFromMusicLibrary(nodes, 0, false, "Shared Audio")
+                }
+            }
+            IncomingShareMode.VIDEO_PLAYER -> {
+                viewModelScope.launch {
+                    val nodes = uris.map { buildExternalNode(it, request.mimeType, FileCategory.VIDEO) }
+                    _showMusicLibrary.value = false
+                    _showDocumentsLibrary.value = false
+                    _viewerTarget.value = ViewerTarget.VideoPlayer(node = nodes.first(), playlist = nodes, initialIndex = 0)
+                }
+            }
+            IncomingShareMode.DOCUMENTS_READER -> {
+                viewModelScope.launch {
+                    val node = buildExternalNode(uris.first(), request.mimeType, FileCategory.PDF)
+                    openBookInReader(node)
+                }
+            }
+            IncomingShareMode.CHOOSER -> _incomingShareRequest.value = request
+        }
+    }
+
+    private suspend fun buildExternalNode(uri: Uri, fallbackMime: String, fallbackCat: FileCategory): FileNode {
+        val displayName = repository.queryDisplayName(uri)
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "shared_item"
+        val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val mime = (getApplication<Application>().contentResolver.getType(uri)
+            ?: fallbackMime.takeIf { it != "*/*" }
+            ?: FileClassifier.mimeTypeForExtension(ext)).lowercase(Locale.ROOT)
+        val sizeBytes = repository.queryFileSize(uri).coerceAtLeast(0L)
+        val isLocalFileUri = uri.scheme.equals("file", ignoreCase = true)
+        val path = if (isLocalFileUri) uri.path ?: displayName else uri.toString()
+        val backend = if (isLocalFileUri) BackendType.LOCAL else BackendType.SAF
+        return FileNode(
+            id = "ext:$uri",
+            name = displayName,
+            path = path,
+            uri = uri,
+            isDirectory = false,
+            sizeBytes = sizeBytes,
+            lastModifiedMillis = System.currentTimeMillis(),
+            mimeType = mime,
+            extension = ext,
+            category = if (ext.isNotBlank()) FileClassifier.classifyExtension(ext) else fallbackCat,
+            backend = backend
+        )
+    }
+
     /**
-     * Handles native Android ACTION_VIEW intents when PaneVault is selected as
-     * the default or "Open with" music player, video player, or M3U/M3U8 playlist handler.
+     * Handles native Android ACTION_VIEW and ACTION_EDIT intents across ALL supported formats:
+     * audio, video, M3U/M3U8 playlists, EPUB/PDF/FB2/CBZ/MOBI eBooks, images, archives,
+     * APKs, and text/code files.
      */
     fun handleExternalMediaIntent(intent: Intent) {
         val uri = intent.data ?: return
         viewModelScope.launch {
-            val displayName = repository.queryDisplayName(uri)
-                ?: uri.lastPathSegment?.substringAfterLast('/')
-                ?: "media_item"
-            val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val mime = (intent.type
-                ?: getApplication<Application>().contentResolver.getType(uri)
-                ?: FileClassifier.mimeTypeForExtension(ext)).lowercase(Locale.ROOT)
-            val sizeBytes = repository.queryFileSize(uri).coerceAtLeast(0L)
-            val isLocalFileUri = uri.scheme.equals("file", ignoreCase = true)
-            val path = if (isLocalFileUri) uri.path ?: displayName else uri.toString()
-            val backend = if (isLocalFileUri) BackendType.LOCAL else BackendType.SAF
-
+            val externalNode = buildExternalNode(uri, intent.type ?: "*/*", FileCategory.BINARY)
+            val ext = externalNode.extension
+            val mime = externalNode.mimeType
             val isPlaylist = ext == "m3u" || ext == "m3u8" || mime.contains("mpegurl")
-            val isVideo = mime.startsWith("video/") || FileClassifier.classifyExtension(ext) == FileCategory.VIDEO
-            val category = when {
-                isVideo -> FileCategory.VIDEO
-                isPlaylist -> FileCategory.TEXT_CODE
-                else -> FileCategory.AUDIO
-            }
-
-            val externalNode = FileNode(
-                id = "ext:$uri",
-                name = displayName,
-                path = path,
-                uri = uri,
-                isDirectory = false,
-                sizeBytes = sizeBytes,
-                lastModifiedMillis = System.currentTimeMillis(),
-                mimeType = mime,
-                extension = ext,
-                category = category,
-                backend = backend
-            )
+            val isVideo = mime.startsWith("video/") || externalNode.category == FileCategory.VIDEO
+            val isAudio = mime.startsWith("audio/") || externalNode.category == FileCategory.AUDIO
+            val isImage = mime.startsWith("image/") || externalNode.category == FileCategory.IMAGE
+            val isEbookOrPdf = FileClassifier.isDirectEbookExtension(ext) ||
+                ext == "pdf" ||
+                mime == "application/pdf" ||
+                mime == "application/epub+zip" ||
+                mime == "application/x-fictionbook+xml" ||
+                mime == "application/vnd.comicbook+zip" ||
+                mime == "application/x-mobipocket-ebook"
+            val isArchive = externalNode.category == FileCategory.ARCHIVE || FileClassifier.isPureArchiveFileName(externalNode.name)
+            val isText = mime.startsWith("text/") || externalNode.category == FileCategory.TEXT_CODE
 
             _showMusicLibrary.value = false
+            _showVideoLibrary.value = false
+            _showDocumentsLibrary.value = false
             _showAddonManager.value = false
             _showThemeStudio.value = false
 
             when {
                 isPlaylist -> importM3uFromNode(externalNode)
+                isEbookOrPdf -> openBookInReader(externalNode)
                 isVideo -> _viewerTarget.value = ViewerTarget.VideoPlayer(
                     node = externalNode,
                     playlist = listOf(externalNode),
                     initialIndex = 0
                 )
-                else -> playFromMusicLibrary(
+                isAudio -> playFromMusicLibrary(
                     playlist = listOf(externalNode),
                     index = 0,
                     startShuffled = false,
                     playlistLabel = "External Audio"
                 )
+                isImage -> _viewerTarget.value = ViewerTarget.ImageGallery(0, listOf(externalNode))
+                isArchive -> openNodeAs(getActivePane().id, externalNode, OpenAsMode.ARCHIVE)
+                isText -> {
+                    repository.readTextFile(externalNode, effectiveRootEnabled()).fold(
+                        onSuccess = { content -> openTextEditorTab(externalNode, content, isReadOnly = false) },
+                        onFailure = { openBookInReader(externalNode) }
+                    )
+                }
+                else -> openHexEditor(externalNode)
             }
         }
     }
@@ -4742,6 +5192,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openContextMenu(paneId: PaneId, node: FileNode, anchorX: Int? = null, anchorY: Int? = null) {
         _activePaneId.value = paneId
+        if (isLockedRootNode(node)) {
+            blockLockedRootAction()
+            return
+        }
         _contextMenuTarget.value = ContextMenuRequest(
             paneId = paneId,
             node = node,
@@ -4756,6 +5210,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setClipboard(paneId: PaneId, nodes: List<FileNode>, isCut: Boolean) {
         if (nodes.isEmpty()) return
+        if (nodes.any { isLockedRootNode(it) }) {
+            blockLockedRootAction()
+            return
+        }
         _clipboard.value = ClipboardState(paneId = paneId, nodes = nodes, isCut = isCut)
         _events.tryEmit(
             UiEvent.Snackbar("${if (isCut) "Cut" else "Copied"} ${nodes.size} item(s) to clipboard")
@@ -4765,6 +5223,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun pasteClipboardIntoPane(destPaneId: PaneId) {
         val clip = _clipboard.value ?: return
         val destPane = getPane(destPaneId)
+        if (isLockedRootPane(destPane)) {
+            blockLockedRootAction()
+            return
+        }
         val items = clip.nodes
         val move = clip.isCut
         OperationLog.action("Transfer", if (move) "Paste (Move)" else "Paste (Copy)", target = "${items.size} item(s) -> ${destPane.currentLabel}")
@@ -5103,6 +5565,74 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setConfirmDelete(confirm: Boolean) {
         viewModelScope.launch { prefsRepo.setConfirmDelete(confirm) }
+    }
+
+    fun setShowVideoLauncherShortcut(show: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShowVideoLauncherShortcut(show)
+            OperatingModeManager.syncVideoPlayerLauncherVisibility(getApplication(), show)
+        }
+    }
+
+    fun setShowMusicLauncherShortcut(show: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShowMusicLauncherShortcut(show)
+            OperatingModeManager.syncMusicPlayerLauncherVisibility(getApplication(), show)
+        }
+    }
+
+    fun setShowValhallaLauncherShortcut(show: Boolean) {
+        val mode = preferences.value.operatingMode
+        if (show && !mode.allowsValhallaHall()) {
+            _events.tryEmit(UiEvent.Snackbar("Switch to Workstation Mode to enable the Valhalla Hall launcher icon"))
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setShowValhallaLauncherShortcut(show)
+            OperatingModeManager.syncValhallaLauncherVisibility(getApplication(), mode, show)
+        }
+    }
+
+    fun setShowSpFlashLauncherShortcut(show: Boolean) {
+        val mode = preferences.value.operatingMode
+        if (show && !mode.allowsSpFlashTool()) {
+            _events.tryEmit(UiEvent.Snackbar("Switch to Workstation Mode to enable the SP Flash Tool launcher icon"))
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setShowSpFlashLauncherShortcut(show)
+            OperatingModeManager.syncSpFlashLauncherVisibility(getApplication(), mode, show)
+        }
+    }
+
+    fun setShowImagerLauncherShortcut(show: Boolean) {
+        val mode = preferences.value.operatingMode
+        if (show && !mode.allowsImager()) {
+            _events.tryEmit(UiEvent.Snackbar("Switch to Workstation Mode to enable the Imager launcher icon"))
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setShowImagerLauncherShortcut(show)
+            OperatingModeManager.syncImagerLauncherVisibility(getApplication(), mode, show)
+        }
+    }
+
+    fun setPromptAdminFullName(name: String) {
+        viewModelScope.launch {
+            prefsRepo.setPromptAdminFullName(name)
+        }
+    }
+
+    fun setSubtitleBgStyle(style: String) {
+        viewModelScope.launch { prefsRepo.setSubtitleBgStyle(style) }
+    }
+
+    fun setSubtitleTextColor(color: String) {
+        viewModelScope.launch { prefsRepo.setSubtitleTextColor(color) }
+    }
+
+    fun setHasCompletedIntroTour(completed: Boolean) {
+        viewModelScope.launch { prefsRepo.setHasCompletedIntroTour(completed) }
     }
 
     // -------------------------------------------------------------------------

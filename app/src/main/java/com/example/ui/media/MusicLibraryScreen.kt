@@ -33,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
@@ -50,11 +52,13 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -129,6 +133,9 @@ fun MusicLibraryOverlay(
     onToggleOfflineOnly: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onPlayTrack: (List<FileNode>, Int, Boolean, String) -> Unit,
+    onPlayNext: (List<FileNode>, String) -> Unit = { _, _ -> },
+    onAddToQueue: (List<FileNode>, String) -> Unit = { _, _ -> },
+    onOpenRemoteConnections: () -> Unit = {},
     onPlayVideoPlaylist: (List<FileNode>, Int) -> Unit = { _, _ -> },
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit = {},
@@ -182,6 +189,30 @@ fun MusicLibraryOverlay(
                 item.node.name.contains(search, true) ||
                 (t.bpm > 0 && t.bpm.toString().contains(search))
         }
+    }
+
+    val albums = remember(filtered) {
+        filtered.groupBy { item ->
+            item.tags.album.trim().ifBlank {
+                File(item.node.path).parentFile?.name?.ifBlank { "Unknown Album" } ?: "Unknown Album"
+            }
+        }.map { (albumName, list) ->
+            val primaryArtist = list.map { it.tags.artist.trim() }
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }?.key
+                .orEmpty()
+            val primaryYear = list.mapNotNull { it.tags.year.trim().takeIf(String::isNotBlank) }.firstOrNull().orEmpty()
+            AudioAlbumGroup(
+                albumName = albumName,
+                artist = primaryArtist,
+                year = primaryYear,
+                tracks = list.sortedBy { it.tags.title.ifBlank { it.node.name }.lowercase() },
+                totalDurationMs = list.sumOf { it.tags.durationMs },
+                totalBytes = list.sumOf { it.node.sizeBytes }
+            )
+        }.sortedBy { it.albumName.lowercase() }
     }
 
     val folders = remember(filtered) {
@@ -445,7 +476,7 @@ fun MusicLibraryOverlay(
                         )
                     }
                 ) {
-                    listOf("Tracks", "Folders", "Playlists", "Videos", "Liked").forEachIndexed { idx, label ->
+                    listOf("Tracks", "Albums", "Folders", "Playlists", "Videos", "Liked", "Services").forEachIndexed { idx, label ->
                         Tab(
                             selected = selectedTab == idx,
                             onClick = { selectedTab = idx },
@@ -456,8 +487,8 @@ fun MusicLibraryOverlay(
                     }
                 }
 
-                // Search bar (tracks / folders / favorites)
-                if (selectedTab != 2 && selectedTab != 3) {
+                // Search bar (tracks / albums / folders / favorites)
+                if (selectedTab != 3 && selectedTab != 4 && selectedTab != 6) {
                     Surface(
                         color = searchBgColor,
                         shape = RoundedCornerShape(style.cornerRadius),
@@ -506,6 +537,7 @@ fun MusicLibraryOverlay(
                 when {
                     openPlaylist != null -> PlaylistDetailContent(
                         playlist = openPlaylist,
+                        isAudioPlaylist = openPlaylist.kind != com.example.data.media.MediaPlaylistKind.VIDEO,
                         onPlay = { idx, shuffle ->
                             val nodes = openPlaylist.entries.map { it.toFileNode() }
                             if (nodes.isNotEmpty()) {
@@ -516,6 +548,20 @@ fun MusicLibraryOverlay(
                                     onPlayTrack(nodes, idx, shuffle, openPlaylist.name)
                                 }
                             }
+                        },
+                        onPlayNextAll = {
+                            val nodes = openPlaylist.entries.map { it.toFileNode() }
+                            if (nodes.isNotEmpty()) onPlayNext(nodes, openPlaylist.name)
+                        },
+                        onAddAllToQueue = {
+                            val nodes = openPlaylist.entries.map { it.toFileNode() }
+                            if (nodes.isNotEmpty()) onAddToQueue(nodes, openPlaylist.name)
+                        },
+                        onPlayNextOne = { entry ->
+                            onPlayNext(listOf(entry.toFileNode()), openPlaylist.name)
+                        },
+                        onAddOneToQueue = { entry ->
+                            onAddToQueue(listOf(entry.toFileNode()), openPlaylist.name)
                         },
                         onMove = { from, to -> onMoveInPlaylist(openPlaylist.id, from, to) },
                         onRemove = { entryId -> onRemoveFromPlaylist(openPlaylist.id, entryId) },
@@ -538,35 +584,70 @@ fun MusicLibraryOverlay(
                         onChangeSort = onChangeSort,
                         onToggleOfflineOnly = onToggleOfflineOnly,
                         onPlayTrack = { nodes, idx, shuffle -> onPlayTrack(nodes, idx, shuffle, "All Tracks") },
+                        onPlayNext = { node -> onPlayNext(listOf(node), "All Tracks") },
+                        onAddToQueue = { node -> onAddToQueue(listOf(node), "All Tracks") },
                         onToggleFavorite = onToggleFavorite,
                         onAddToPlaylist = { addToPlaylistNodes = listOf(it) },
                         onEditTags = onEditTags
                     )
 
-                    selectedTab == 1 -> FoldersTabContent(
+                    selectedTab == 1 -> AlbumsTabContent(
+                        albums = albums,
+                        mono = mono,
+                        onPlayAlbum = { album, shuffle ->
+                            onPlayTrack(album.tracks.map { it.node }, 0, shuffle, album.albumName)
+                        },
+                        onPlayNextAlbum = { album ->
+                            onPlayNext(album.tracks.map { it.node }, album.albumName)
+                        },
+                        onAddAlbumToQueue = { album ->
+                            onAddToQueue(album.tracks.map { it.node }, album.albumName)
+                        },
+                        onAddAlbumToPlaylist = { album ->
+                            addToPlaylistNodes = album.tracks.map { it.node }
+                        }
+                    )
+
+                    selectedTab == 2 -> FoldersTabContent(
                         folders = folders,
                         mono = mono,
                         onPlayFolder = { folder, shuffle ->
                             onPlayTrack(folder.tracks.map { it.node }, 0, shuffle, folder.folderName)
+                        },
+                        onPlayNextFolder = { folder ->
+                            onPlayNext(folder.tracks.map { it.node }, folder.folderName)
+                        },
+                        onAddFolderToQueue = { folder ->
+                            onAddToQueue(folder.tracks.map { it.node }, folder.folderName)
                         },
                         onAddFolderToPlaylist = { folder ->
                             addToPlaylistNodes = folder.tracks.map { it.node }
                         }
                     )
 
-                    selectedTab == 2 -> PlaylistsTabContent(
+                    selectedTab == 3 -> PlaylistsTabContent(
                         playlists = playlists,
+                        isAudioPlaylists = true,
                         onCreate = { showCreatePlaylistDialog = true },
                         onOpen = { openPlaylistId = it.id },
                         onPlay = { pl, shuffle ->
                             val nodes = pl.entries.map { it.toFileNode() }
                             if (nodes.isNotEmpty()) onPlayTrack(nodes, 0, shuffle, pl.name)
                         },
+                        onPlayNext = { pl ->
+                            val nodes = pl.entries.map { it.toFileNode() }
+                            if (nodes.isNotEmpty()) onPlayNext(nodes, pl.name)
+                        },
+                        onAddToQueue = { pl ->
+                            val nodes = pl.entries.map { it.toFileNode() }
+                            if (nodes.isNotEmpty()) onAddToQueue(nodes, pl.name)
+                        },
                         onDelete = { onDeletePlaylist(it.id) }
                     )
 
-                    selectedTab == 3 -> PlaylistsTabContent(
+                    selectedTab == 4 -> PlaylistsTabContent(
                         playlists = videoPlaylists,
+                        isAudioPlaylists = false,
                         onCreate = { showCreatePlaylistDialog = true },
                         onOpen = { openPlaylistId = it.id },
                         onPlay = { pl, shuffle ->
@@ -574,19 +655,30 @@ fun MusicLibraryOverlay(
                             val ordered = if (shuffle) nodes.shuffled() else nodes
                             if (ordered.isNotEmpty()) onPlayVideoPlaylist(ordered, 0)
                         },
+                        onPlayNext = {},
+                        onAddToQueue = {},
                         onDelete = { onDeletePlaylist(it.id) }
                     )
 
-                    selectedTab == 4 -> FavoritesTabContent(
+                    selectedTab == 5 -> FavoritesTabContent(
                         favorites = favorites,
                         activeTrackId = activeTrackId,
                         mono = mono,
                         onPlay = { idx, shuffle ->
                             onPlayTrack(favorites.map { it.node }, idx, shuffle, "Favorites")
                         },
+                        onPlayNext = { node -> onPlayNext(listOf(node), "Favorites") },
+                        onAddToQueue = { node -> onAddToQueue(listOf(node), "Favorites") },
                         onToggleFavorite = onToggleFavorite,
                         onAddToPlaylist = { addToPlaylistNodes = listOf(it) },
                         onEditTags = onEditTags
+                    )
+
+                    selectedTab == 6 -> MusicServicesTabContent(
+                        onPlayTracks = onPlayTrack,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
+                        onOpenRemoteConnections = onOpenRemoteConnections
                     )
                 }
             }
@@ -692,7 +784,7 @@ fun MusicLibraryOverlay(
     }
 
     if (showCreatePlaylistDialog) {
-        val creatingVideo = selectedTab == 3
+        val creatingVideo = selectedTab == 4
         PlaylistNameDialog(
             title = if (creatingVideo) "New Video Playlist" else "New Audio Playlist",
             initialName = "",
@@ -748,6 +840,8 @@ private fun TracksTabContent(
     onChangeSort: (MusicSortBy, Boolean) -> Unit,
     onToggleOfflineOnly: (Boolean) -> Unit,
     onPlayTrack: (List<FileNode>, Int, Boolean) -> Unit,
+    onPlayNext: (FileNode) -> Unit,
+    onAddToQueue: (FileNode) -> Unit,
     onToggleFavorite: (FileNode) -> Unit,
     onAddToPlaylist: (FileNode) -> Unit,
     onEditTags: (FileNode) -> Unit
@@ -848,6 +942,8 @@ private fun TracksTabContent(
                         isPlayingCurrent = activeTrackId == item.node.id,
                         mono = mono,
                         onPlay = { onPlayTrack(tracks.map { it.node }, idx, false) },
+                        onPlayNext = { onPlayNext(item.node) },
+                        onAddToQueue = { onAddToQueue(item.node) },
                         onToggleFavorite = { onToggleFavorite(item.node) },
                         onAddToPlaylist = { onAddToPlaylist(item.node) },
                         onEditTags = { onEditTags(item.node) }
@@ -858,6 +954,15 @@ private fun TracksTabContent(
     }
 }
 
+private data class AudioAlbumGroup(
+    val albumName: String,
+    val artist: String,
+    val year: String,
+    val tracks: List<MusicTrackItem>,
+    val totalDurationMs: Long,
+    val totalBytes: Long
+)
+
 @Composable
 private fun TrackRowItem(
     item: MusicTrackItem,
@@ -865,6 +970,8 @@ private fun TrackRowItem(
     isPlayingCurrent: Boolean,
     mono: androidx.compose.ui.text.font.FontFamily,
     onPlay: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEditTags: () -> Unit
@@ -1002,36 +1109,172 @@ private fun TrackRowItem(
                         modifier = Modifier.size(19.dp)
                     )
                 }
-                if (isCompactRow) {
-                    Box {
-                        IconButton(onClick = { showRowMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Track actions", modifier = Modifier.size(20.dp))
+                Box {
+                    IconButton(onClick = { showRowMenu = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Track actions", modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play Now") },
+                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = musicAccent) },
+                            onClick = {
+                                showRowMenu = false
+                                onPlay()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Play Next") },
+                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null, tint = musicAccent) },
+                            onClick = {
+                                showRowMenu = false
+                                onPlayNext()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Queue") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = musicAccent) },
+                            onClick = {
+                                showRowMenu = false
+                                onAddToQueue()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = musicAccent) },
+                            onClick = {
+                                showRowMenu = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit Tags") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            onClick = {
+                                showRowMenu = false
+                                onEditTags()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsTabContent(
+    albums: List<AudioAlbumGroup>,
+    mono: androidx.compose.ui.text.font.FontFamily,
+    onPlayAlbum: (AudioAlbumGroup, Boolean) -> Unit,
+    onPlayNextAlbum: (AudioAlbumGroup) -> Unit,
+    onAddAlbumToQueue: (AudioAlbumGroup) -> Unit,
+    onAddAlbumToPlaylist: (AudioAlbumGroup) -> Unit
+) {
+    val ext = LocalPaneVaultColors.current
+    val style = LocalPaneVaultStyle.current
+    val musicAccent = ext.musicPlayerAccent
+    val onMusicAccent = contrastingInk(musicAccent)
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+        alpha = if (style.isGlassEnabled) style.surfaceAlpha.coerceIn(0.45f, 0.96f) else 1f
+    )
+    val cardShape = RoundedCornerShape(style.cornerRadius)
+
+    if (albums.isEmpty()) {
+        EmptyLibraryPlaceholder("No albums found", "Albums are automatically grouped from track tags and folders.")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(albums, key = { "${it.albumName}_${it.artist}" }) { album ->
+            Surface(
+                color = cardColor,
+                shape = cardShape,
+                border = if (style.isGlassEnabled) BorderStroke(1.dp, style.glassBorderColor) else null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            color = musicAccent.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape((style.cornerRadius * 0.78f).coerceAtLeast(8.dp)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Album, contentDescription = null, tint = musicAccent, modifier = Modifier.size(26.dp))
+                            }
                         }
-                        DropdownMenu(expanded = showRowMenu, onDismissRequest = { showRowMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Add to Playlist") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = musicAccent) },
-                                onClick = {
-                                    showRowMenu = false
-                                    onAddToPlaylist()
-                                }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                album.albumName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            DropdownMenuItem(
-                                text = { Text("Edit Tags") },
-                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                onClick = {
-                                    showRowMenu = false
-                                    onEditTags()
-                                }
+                            val meta = listOfNotNull(
+                                album.artist.takeIf { it.isNotBlank() },
+                                album.year.takeIf { it.isNotBlank() },
+                                "${album.tracks.size} track(s)",
+                                album.totalDurationMs.takeIf { it > 0L }?.let { FileClassifier.formatDuration(it) }
+                                    ?: FileClassifier.formatBytes(album.totalBytes)
+                            ).joinToString(" • ")
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        IconButton(onClick = { onAddAlbumToPlaylist(album) }) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Add album to playlist", tint = musicAccent)
                         }
                     }
-                } else {
-                    IconButton(onClick = onAddToPlaylist) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Add to playlist", tint = musicAccent, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = onEditTags) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Edit tags", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(
+                            onClick = { onPlayAlbum(album, false) },
+                            colors = ButtonDefaults.buttonColors(containerColor = musicAccent, contentColor = onMusicAccent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Play", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onPlayAlbum(album, true) },
+                            border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Shuffle", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onPlayNextAlbum(album) },
+                            border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.QueuePlayNext, contentDescription = "Play album next", modifier = Modifier.size(17.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { onAddAlbumToQueue(album) },
+                            border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add album to queue", modifier = Modifier.size(17.dp))
+                        }
                     }
                 }
             }
@@ -1044,6 +1287,8 @@ private fun FoldersTabContent(
     folders: List<AudioFolderGroup>,
     mono: androidx.compose.ui.text.font.FontFamily,
     onPlayFolder: (AudioFolderGroup, Boolean) -> Unit,
+    onPlayNextFolder: (AudioFolderGroup) -> Unit,
+    onAddFolderToQueue: (AudioFolderGroup) -> Unit,
     onAddFolderToPlaylist: (AudioFolderGroup) -> Unit
 ) {
     val ext = LocalPaneVaultColors.current
@@ -1096,25 +1341,43 @@ private fun FoldersTabContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(
                             onClick = { onPlayFolder(folder, false) },
                             colors = ButtonDefaults.buttonColors(containerColor = musicAccent, contentColor = onMusicAccent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Play Folder", maxLines = 1)
+                            Text("Play", maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { onPlayFolder(folder, true) },
                             border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.65f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Shuffle", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onPlayNextFolder(folder) },
+                            border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.QueuePlayNext, contentDescription = "Play folder next", modifier = Modifier.size(17.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { onAddFolderToQueue(folder) },
+                            border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add folder to queue", modifier = Modifier.size(17.dp))
                         }
                     }
                 }
@@ -1126,9 +1389,12 @@ private fun FoldersTabContent(
 @Composable
 private fun PlaylistsTabContent(
     playlists: List<MediaPlaylist>,
+    isAudioPlaylists: Boolean,
     onCreate: () -> Unit,
     onOpen: (MediaPlaylist) -> Unit,
     onPlay: (MediaPlaylist, Boolean) -> Unit,
+    onPlayNext: (MediaPlaylist) -> Unit,
+    onAddToQueue: (MediaPlaylist) -> Unit,
     onDelete: (MediaPlaylist) -> Unit
 ) {
     val ext = LocalPaneVaultColors.current
@@ -1167,6 +1433,7 @@ private fun PlaylistsTabContent(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(playlists, key = { it.id }) { pl ->
+                    var showMenu by remember { mutableStateOf(false) }
                     Surface(
                         color = cardColor,
                         shape = cardShape,
@@ -1200,8 +1467,40 @@ private fun PlaylistsTabContent(
                             IconButton(onClick = { onPlay(pl, true) }, enabled = pl.entries.isNotEmpty()) {
                                 Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle playlist", tint = musicAccent)
                             }
-                            IconButton(onClick = { onDelete(pl) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist", tint = MaterialTheme.colorScheme.error)
+                            Box {
+                                IconButton(onClick = { showMenu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist actions")
+                                }
+                                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                    if (isAudioPlaylists) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play Next") },
+                                            enabled = pl.entries.isNotEmpty(),
+                                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null, tint = musicAccent) },
+                                            onClick = {
+                                                showMenu = false
+                                                onPlayNext(pl)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Add to Queue") },
+                                            enabled = pl.entries.isNotEmpty(),
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = musicAccent) },
+                                            onClick = {
+                                                showMenu = false
+                                                onAddToQueue(pl)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Playlist", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            showMenu = false
+                                            onDelete(pl)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1214,7 +1513,12 @@ private fun PlaylistsTabContent(
 @Composable
 private fun PlaylistDetailContent(
     playlist: MediaPlaylist,
+    isAudioPlaylist: Boolean,
     onPlay: (Int, Boolean) -> Unit,
+    onPlayNextAll: () -> Unit,
+    onAddAllToQueue: () -> Unit,
+    onPlayNextOne: (com.example.data.media.PlaylistEntry) -> Unit,
+    onAddOneToQueue: (com.example.data.media.PlaylistEntry) -> Unit,
     onMove: (Int, Int) -> Unit,
     onRemove: (String) -> Unit,
     onDeletePlaylist: () -> Unit
@@ -1228,28 +1532,39 @@ private fun PlaylistDetailContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
                 onClick = { onPlay(0, false) },
                 enabled = playlist.entries.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = musicAccent, contentColor = onMusicAccent),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Play")
+                Text("Play", maxLines = 1)
             }
             OutlinedButton(
                 onClick = { onPlay(0, true) },
                 enabled = playlist.entries.isNotEmpty(),
                 border = BorderStroke(1.dp, musicAccent.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = musicAccent),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Shuffle")
+                Text("Shuffle", maxLines = 1)
+            }
+            if (isAudioPlaylist) {
+                IconButton(onClick = onPlayNextAll, enabled = playlist.entries.isNotEmpty()) {
+                    Icon(Icons.Rounded.QueuePlayNext, contentDescription = "Play playlist next", tint = musicAccent)
+                }
+                IconButton(onClick = onAddAllToQueue, enabled = playlist.entries.isNotEmpty()) {
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add playlist to queue", tint = musicAccent)
+                }
             }
             IconButton(onClick = onDeletePlaylist) {
                 Icon(Icons.Rounded.Delete, contentDescription = "Delete playlist", tint = MaterialTheme.colorScheme.error)
@@ -1261,11 +1576,12 @@ private fun PlaylistDetailContent(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(playlist.entries, key = { idx, e -> "${e.id}_$idx" }) { idx, entry ->
+                    var showEntryMenu by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onPlay(idx, false) }
-                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${idx + 1}", style = MaterialTheme.typography.labelMedium, color = musicAccent, modifier = Modifier.width(24.dp))
@@ -1279,8 +1595,58 @@ private fun PlaylistDetailContent(
                         IconButton(onClick = { onMove(idx, idx + 1) }, enabled = idx < playlist.entries.lastIndex) {
                             Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { onRemove(entry.id) }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Remove from playlist", modifier = Modifier.size(18.dp))
+                        Box {
+                            IconButton(onClick = { showEntryMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Song actions", modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = showEntryMenu, onDismissRequest = { showEntryMenu = false }) {
+                                if (isAudioPlaylist) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play Next") },
+                                        leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null, tint = musicAccent) },
+                                        onClick = {
+                                            showEntryMenu = false
+                                            onPlayNextOne(entry)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add to Queue") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = musicAccent) },
+                                        onClick = {
+                                            showEntryMenu = false
+                                            onAddOneToQueue(entry)
+                                        }
+                                    )
+                                }
+                                if (idx > 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move to Top") },
+                                        leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null) },
+                                        onClick = {
+                                            showEntryMenu = false
+                                            onMove(idx, 0)
+                                        }
+                                    )
+                                }
+                                if (idx < playlist.entries.lastIndex) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move to Bottom") },
+                                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignBottom, contentDescription = null) },
+                                        onClick = {
+                                            showEntryMenu = false
+                                            onMove(idx, playlist.entries.lastIndex)
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        showEntryMenu = false
+                                        onRemove(entry.id)
+                                    }
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1296,6 +1662,8 @@ private fun FavoritesTabContent(
     activeTrackId: String?,
     mono: androidx.compose.ui.text.font.FontFamily,
     onPlay: (Int, Boolean) -> Unit,
+    onPlayNext: (FileNode) -> Unit,
+    onAddToQueue: (FileNode) -> Unit,
     onToggleFavorite: (FileNode) -> Unit,
     onAddToPlaylist: (FileNode) -> Unit,
     onEditTags: (FileNode) -> Unit
@@ -1348,6 +1716,8 @@ private fun FavoritesTabContent(
                         isPlayingCurrent = activeTrackId == item.node.id,
                         mono = mono,
                         onPlay = { onPlay(idx, false) },
+                        onPlayNext = { onPlayNext(item.node) },
+                        onAddToQueue = { onAddToQueue(item.node) },
                         onToggleFavorite = { onToggleFavorite(item.node) },
                         onAddToPlaylist = { onAddToPlaylist(item.node) },
                         onEditTags = { onEditTags(item.node) }

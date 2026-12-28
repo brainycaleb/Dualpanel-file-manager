@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Build
@@ -33,17 +35,21 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +62,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,15 +71,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AppPreferences
 import com.example.data.FileClassifier
 import com.example.data.LayoutMode
+import com.example.data.PlayStoreHelper
 import com.example.data.RootAvailability
 import com.example.data.RootStatus
 import com.example.data.StorageLocation
@@ -129,10 +139,19 @@ fun Windows11SettingsOverlay(
     onOpenSystemStorageSettings: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountAndroidDataSaf: () -> Unit,
+    onToggleShowVideoLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowMusicLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowImagerLauncherShortcut: (Boolean) -> Unit = {},
+    onSetPromptAdminFullName: (String) -> Unit = {},
+    onSetDefaultVideoPlayer: () -> Unit = {},
+    onSetDefaultMusicPlayer: () -> Unit = {},
     onSetFeatureEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onSetAllFeaturesEnabled: (Boolean) -> Unit = {},
     onApplyCoreOnlyFeatures: () -> Unit = {},
     onSetEqEnabled: (Boolean) -> Unit = {},
+    onOpenIntroTour: () -> Unit = {},
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -223,6 +242,9 @@ fun Windows11SettingsOverlay(
                     onToggleKeepVideoScreenOn = onToggleKeepVideoScreenOn,
                     onToggleAutoBackgroundMediaScan = onToggleAutoBackgroundMediaScan,
                     onToggleRoot = onToggleRoot,
+                    onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
+                    onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
+                    onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
                     onSetFeatureEnabled = onSetFeatureEnabled,
                     onSetEqEnabled = onSetEqEnabled,
                     onClearSearch = { globalQuery = "" }
@@ -327,10 +349,19 @@ fun Windows11SettingsOverlay(
                             onOpenSystemStorageSettings = onOpenSystemStorageSettings,
                             onRequestAllFilesAccess = onRequestAllFilesAccess,
                             onMountAndroidDataSaf = onMountAndroidDataSaf,
+                            onToggleShowVideoLauncherShortcut = onToggleShowVideoLauncherShortcut,
+                            onToggleShowMusicLauncherShortcut = onToggleShowMusicLauncherShortcut,
+                            onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
+                            onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
+                            onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
+                            onSetPromptAdminFullName = onSetPromptAdminFullName,
+                            onSetDefaultVideoPlayer = onSetDefaultVideoPlayer,
+                            onSetDefaultMusicPlayer = onSetDefaultMusicPlayer,
                             onSetFeatureEnabled = onSetFeatureEnabled,
                             onSetAllFeaturesEnabled = onSetAllFeaturesEnabled,
                             onApplyCoreOnlyFeatures = onApplyCoreOnlyFeatures,
-                            onSetEqEnabled = onSetEqEnabled
+                            onSetEqEnabled = onSetEqEnabled,
+                            onOpenIntroTour = onOpenIntroTour
                         )
                     }
                 }
@@ -402,10 +433,19 @@ fun Windows11SettingsOverlay(
                             onOpenSystemStorageSettings = onOpenSystemStorageSettings,
                             onRequestAllFilesAccess = onRequestAllFilesAccess,
                             onMountAndroidDataSaf = onMountAndroidDataSaf,
+                            onToggleShowVideoLauncherShortcut = onToggleShowVideoLauncherShortcut,
+                            onToggleShowMusicLauncherShortcut = onToggleShowMusicLauncherShortcut,
+                            onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
+                            onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
+                            onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
+                            onSetPromptAdminFullName = onSetPromptAdminFullName,
+                            onSetDefaultVideoPlayer = onSetDefaultVideoPlayer,
+                            onSetDefaultMusicPlayer = onSetDefaultMusicPlayer,
                             onSetFeatureEnabled = onSetFeatureEnabled,
                             onSetAllFeaturesEnabled = onSetAllFeaturesEnabled,
                             onApplyCoreOnlyFeatures = onApplyCoreOnlyFeatures,
-                            onSetEqEnabled = onSetEqEnabled
+                            onSetEqEnabled = onSetEqEnabled,
+                            onOpenIntroTour = onOpenIntroTour
                         )
                     }
                 }
@@ -452,10 +492,19 @@ private fun SettingsDetailContent(
     onOpenSystemStorageSettings: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountAndroidDataSaf: () -> Unit,
+    onToggleShowVideoLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowMusicLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowImagerLauncherShortcut: (Boolean) -> Unit = {},
+    onSetPromptAdminFullName: (String) -> Unit = {},
+    onSetDefaultVideoPlayer: () -> Unit = {},
+    onSetDefaultMusicPlayer: () -> Unit = {},
     onSetFeatureEnabled: (String, Boolean) -> Unit,
     onSetAllFeaturesEnabled: (Boolean) -> Unit,
     onApplyCoreOnlyFeatures: () -> Unit,
-    onSetEqEnabled: (Boolean) -> Unit
+    onSetEqEnabled: (Boolean) -> Unit,
+    onOpenIntroTour: () -> Unit = {}
 ) {
             when (category) {
                 Win11SettingsCategory.FEATURES -> {
@@ -627,6 +676,18 @@ private fun SettingsDetailContent(
                                 selected = preferences.themeMode == ThemeMode.AMOLED,
                                 onClick = { onSetTheme(ThemeMode.AMOLED) }
                             )
+                            Win11ThemeChoiceChip(
+                                label = "Parchment",
+                                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                                selected = preferences.themeMode == ThemeMode.WOOD_PARCHMENT,
+                                onClick = { onSetTheme(ThemeMode.WOOD_PARCHMENT) }
+                            )
+                            Win11ThemeChoiceChip(
+                                label = "Dark Wood",
+                                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                                selected = preferences.themeMode == ThemeMode.DARK_WOOD,
+                                onClick = { onSetTheme(ThemeMode.DARK_WOOD) }
+                            )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
@@ -700,6 +761,46 @@ private fun SettingsDetailContent(
                             checked = preferences.autoBackgroundMediaScan,
                             onCheckedChange = onToggleAutoBackgroundMediaScan
                         )
+                        SettingsSwitchRow(
+                            title = "Show Video Player in App Launcher",
+                            subtitle = "Adds PaneVault Video Player shortcut directly to your device home screen launcher",
+                            checked = preferences.showVideoLauncherShortcut,
+                            onCheckedChange = onToggleShowVideoLauncherShortcut
+                        )
+                        SettingsSwitchRow(
+                            title = "Show Music Player in App Launcher",
+                            subtitle = "Adds PaneVault Music Player shortcut directly to your device home screen launcher",
+                            checked = preferences.showMusicLauncherShortcut,
+                            onCheckedChange = onToggleShowMusicLauncherShortcut
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            "Default Player Associations",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            "Associate PaneVault as your primary default video & music player",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onSetDefaultVideoPlayer, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Default Video", maxLines = 1)
+                            }
+                            Button(onClick = onSetDefaultMusicPlayer, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Default Music", maxLines = 1)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = onOpenDefaultApps, modifier = Modifier.fillMaxWidth()) {
+                            Text("Open Android Default Apps & Supported Links")
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onOpenMusicLibrary, modifier = Modifier.weight(1f)) {
@@ -784,6 +885,56 @@ private fun SettingsDetailContent(
                             Text("Set Default Music & Video Handlers")
                         }
                     }
+
+                    SettingsSectionCard(title = "Flashing Tools & Launcher Icons") {
+                        val isWorkstation = preferences.operatingMode.allowsValhallaHall()
+                        Text(
+                            text = if (isWorkstation) {
+                                "Workstation Mode active — Valhalla Hall & SP Flash Tool are enabled. Toggle standalone home-screen launcher icons below:"
+                            } else {
+                                "All flashing tools (Valhalla Hall, SP Flash Tool & future flashers) are accessible only in Workstation Mode (currently ${preferences.operatingMode.label})."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isWorkstation) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsSwitchRow(
+                            title = "Show Valhalla Hall in App Launcher",
+                            subtitle = if (isWorkstation) {
+                                "Adds Valhalla Hall (Samsung OTG) icon directly to your Android home screen"
+                            } else {
+                                "Requires Workstation Mode"
+                            },
+                            checked = isWorkstation && preferences.showValhallaLauncherShortcut,
+                            enabled = isWorkstation,
+                            onCheckedChange = onToggleShowValhallaLauncherShortcut,
+                            tag = "toggle_valhalla_launcher_shortcut"
+                        )
+                        SettingsSwitchRow(
+                            title = "Show SP Flash Tool in App Launcher",
+                            subtitle = if (isWorkstation) {
+                                "Adds SP Flash Tool (MediaTek OTG) icon directly to your Android home screen"
+                            } else {
+                                "Requires Workstation Mode"
+                            },
+                            checked = isWorkstation && preferences.showSpFlashLauncherShortcut,
+                            enabled = isWorkstation,
+                            onCheckedChange = onToggleShowSpFlashLauncherShortcut,
+                            tag = "toggle_spflash_launcher_shortcut"
+                        )
+                        SettingsSwitchRow(
+                            title = "Show Imager in App Launcher",
+                            subtitle = if (isWorkstation) {
+                                "Adds Imager (OS USB Creator & Recovery) icon directly to your Android home screen"
+                            } else {
+                                "Requires Workstation Mode"
+                            },
+                            checked = isWorkstation && preferences.showImagerLauncherShortcut,
+                            enabled = isWorkstation,
+                            onCheckedChange = onToggleShowImagerLauncherShortcut,
+                            tag = "toggle_imager_launcher_shortcut"
+                        )
+                    }
                 }
 
                 Win11SettingsCategory.SECURITY -> {
@@ -805,20 +956,209 @@ private fun SettingsDetailContent(
                 }
 
                 Win11SettingsCategory.ABOUT -> {
-                    val abis = remember { android.os.Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "x86_64, arm64-v8a" } }
+                    val context = LocalContext.current
+                    val abis = remember { android.os.Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "unknown" } }
                     val primaryAbi = remember { android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown" }
-                    SettingsSectionCard(title = "PaneVault Futuristic Commander") {
-                        Text("Dual-Pane Commander • Media Studio • Archive & Disc Engine", style = MaterialTheme.typography.titleSmall)
-                        Spacer(modifier = Modifier.height(6.dp))
+                    val deviceModel = remember {
+                        val mfg = android.os.Build.MANUFACTURER.orEmpty().trim()
+                        val model = android.os.Build.MODEL.orEmpty().trim()
+                        if (model.startsWith(mfg, ignoreCase = true)) model else "$mfg $model".trim()
+                    }
+                    val ramInfo = remember(context) {
+                        runCatching {
+                            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                            val info = android.app.ActivityManager.MemoryInfo()
+                            am.getMemoryInfo(info)
+                            "${FileClassifier.formatBytes(info.availMem)} free / ${FileClassifier.formatBytes(info.totalMem)} total"
+                        }.getOrDefault("Unavailable")
+                    }
+                    val storageInfo = remember {
+                        runCatching {
+                            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+                            val free = stat.availableBytes
+                            val total = stat.totalBytes
+                            "${FileClassifier.formatBytes(free)} free / ${FileClassifier.formatBytes(total)} total"
+                        }.getOrDefault("Unavailable")
+                    }
+                    val displayInfo = remember(context) {
+                        val dm = context.resources.displayMetrics
+                        "${dm.widthPixels} × ${dm.heightPixels} px (${dm.densityDpi} dpi)"
+                    }
+                    val kernelVersion = remember { System.getProperty("os.version").orEmpty().ifBlank { "unknown" } }
+                    val securityPatch = remember { android.os.Build.VERSION.SECURITY_PATCH.orEmpty().ifBlank { "unknown" } }
+                    val localeInfo = remember {
+                        "${java.util.Locale.getDefault().toLanguageTag()} • ${java.util.TimeZone.getDefault().id}"
+                    }
+
+                    SettingsSectionCard(title = "PaneVault App & Updates") {
                         Text(
-                            "Android API ${android.os.Build.VERSION.SDK_INT} • Min SDK 28 (Android 9.0)\n" +
-                                "Primary CPU ABI: $primaryAbi\n" +
-                                "Packaged Native ABIs: arm64-v8a, armeabi-v7a, x86_64, x86\n" +
-                                "Runtime Device ABIs: $abis",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "PaneVault Futuristic Commander",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        AboutInfoRow(label = "Current Version", value = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", mono = mono)
+                        AboutInfoRow(label = "Package ID", value = BuildConfig.APPLICATION_ID, mono = mono)
+                        AboutInfoRow(label = "Min / Target SDK", value = "API 28 (Android 9) / API 37", mono = mono)
+                        AboutInfoRow(label = "Packaged ABIs", value = "arm64-v8a, armeabi-v7a, x86_64, x86", mono = mono)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { PlayStoreHelper.openPlayStorePage(context) },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_play_store_update_btn")
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Update on Google Play Store")
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { PlayStoreHelper.openPlayStoreInBrowser(context) },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_play_store_web_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Play Store Page in Browser")
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onOpenIntroTour,
+                            modifier = Modifier.fillMaxWidth().testTag("settings_replay_intro_tour_btn")
+                        ) {
+                            Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Replay Interactive App Tour")
+                        }
+                    }
+
+                    SettingsSectionCard(title = "What's New! (v${BuildConfig.VERSION_NAME})") {
+                        AboutInfoRow(
+                            label = "Imager (USB OS Creator)",
+                            value = "Writes bootable Windows 95–11 & Debian-based Linux USB media using official UDF, FAT16/32, NTFS, and ISOHybrid layouts.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "USB Repair & File Recovery",
+                            value = "Safe GPT/MBR repair, Destructive reformat with explicit warnings, and Read-Only File Recovery for write-protected or damaged drives.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "SP Flash Tool & God-Mode",
+                            value = "MediaTek BROM/Preloader flashing with God-Mode Unsigned DA unlock and human-readable error diagnostics.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Workstation Launcher Controls",
+                            value = "Valhalla Hall, SP Flash Tool, and Imager require Workstation Mode and offer opt-in App Launcher icon toggles.",
+                            mono = mono
+                        )
+                    }
+
+                    var showEditAdminNameDialog by remember { mutableStateOf(false) }
+                    SettingsSectionCard(title = "Credits & Prompt Administration") {
+                        AboutInfoRow(
+                            label = "AI Engineering Credit",
+                            value = "Google Gemini Artificial Intelligence",
+                            mono = mono
+                        )
+                        AboutInfoRow(
+                            label = "AI Responsibilities",
+                            value = "ALL RUNNING CODES & Technical Maintenance",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val resolvedAdminName = preferences.promptAdminFullName.ifBlank { "Chinoso Caleb Amechi" }
+                        AboutInfoRow(
+                            label = "The Prompt Admin",
+                            value = resolvedAdminName,
+                            mono = mono
+                        )
+                        AboutInfoRow(
+                            label = "Prompt Admin Email",
+                            value = "Brainycaleb@gmail.com",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { showEditAdminNameDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_edit_prompt_admin_name_btn")
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Edit Prompt Admin Full Name")
+                        }
+                    }
+                    if (showEditAdminNameDialog) {
+                        var draftName by remember(preferences.promptAdminFullName) {
+                            mutableStateOf(preferences.promptAdminFullName.ifBlank { "Chinoso Caleb Amechi" })
+                        }
+                        AlertDialog(
+                            onDismissRequest = { showEditAdminNameDialog = false },
+                            title = { Text("The Prompt Admin — Full Name") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Enter your full name to display alongside Brainycaleb@gmail.com in PaneVault About credits.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = draftName,
+                                        onValueChange = { draftName = it },
+                                        label = { Text("Full Name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        onSetPromptAdminFullName(draftName)
+                                        showEditAdminNameDialog = false
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Save")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { showEditAdminNameDialog = false },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
+
+                    SettingsSectionCard(title = "Device & Hardware") {
+                        AboutInfoRow(label = "Device Model", value = deviceModel.ifBlank { "Unknown" }, mono = mono)
+                        AboutInfoRow(label = "Brand / Codename", value = "${android.os.Build.BRAND} / ${android.os.Build.DEVICE}", mono = mono)
+                        AboutInfoRow(label = "Hardware / Board", value = "${android.os.Build.HARDWARE} / ${android.os.Build.BOARD}", mono = mono)
+                        AboutInfoRow(label = "Primary CPU ABI", value = primaryAbi, mono = mono)
+                        AboutInfoRow(label = "Supported ABIs", value = abis, mono = mono)
+                        AboutInfoRow(label = "Memory (RAM)", value = ramInfo, mono = mono)
+                        AboutInfoRow(label = "Internal Storage", value = storageInfo, mono = mono)
+                        AboutInfoRow(label = "Display", value = displayInfo, mono = mono)
+                    }
+
+                    SettingsSectionCard(title = "Operating System") {
+                        AboutInfoRow(label = "Android Version", value = "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})", mono = mono)
+                        AboutInfoRow(label = "Security Patch", value = securityPatch, mono = mono)
+                        AboutInfoRow(label = "Build Number", value = android.os.Build.DISPLAY.ifBlank { android.os.Build.ID }, mono = mono)
+                        AboutInfoRow(label = "Build ID", value = android.os.Build.ID, mono = mono)
+                        AboutInfoRow(label = "Bootloader", value = android.os.Build.BOOTLOADER.ifBlank { "unknown" }, mono = mono)
+                        AboutInfoRow(label = "Kernel Version", value = kernelVersion, mono = mono)
+                        AboutInfoRow(label = "Locale / Zone", value = localeInfo, mono = mono)
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             "Supports Android Desktop & ChromeOS freeform multi-windowing, mouse hover & right-click context menus, Ctrl/Shift multi-select, drag-and-drop imports, F1–F11 commander shortcuts, ISO-9660/Joliet, FAT12/16/32 IMG, 7Z/ZIP/TAR/GZ/BZ2/XZ/ZSTD, Split Volumes, APK/APKM/XAPK Inspection, LRC Sync & RBJ 10-Band EQ.",
                             style = MaterialTheme.typography.bodySmall,
@@ -827,6 +1167,36 @@ private fun SettingsDetailContent(
                     }
                 }
             }
+}
+
+@Composable
+private fun AboutInfoRow(
+    label: String,
+    value: String,
+    mono: androidx.compose.ui.text.font.FontFamily
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono, fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(0.58f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End
+        )
+    }
 }
 
 @Composable
@@ -854,23 +1224,30 @@ private fun SettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    tag: String = ""
+    tag: String = "",
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.width(10.dp))
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier
         )
@@ -933,6 +1310,9 @@ private fun GlobalSettingsSearchResults(
     onToggleKeepVideoScreenOn: (Boolean) -> Unit,
     onToggleAutoBackgroundMediaScan: (Boolean) -> Unit,
     onToggleRoot: (Boolean) -> Unit,
+    onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit,
+    onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit,
+    onToggleShowImagerLauncherShortcut: (Boolean) -> Unit,
     onSetFeatureEnabled: (String, Boolean) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onClearSearch: () -> Unit
@@ -948,26 +1328,52 @@ private fun GlobalSettingsSearchResults(
         val subtitle: String,
         val categoryLabel: String,
         val checked: Boolean,
+        val enabled: Boolean = true,
         val onToggle: (Boolean) -> Unit
     )
     val toggleCandidates = listOf(
-        QuickToggleMatch("Show Hidden Dotfiles (.)", "Reveal UNIX/Android hidden files", "System", preferences.showHiddenFiles, onToggleHidden),
-        QuickToggleMatch("Confirm Before Deleting Files", "Ask confirmation before permanent deletion", "System", preferences.confirmDelete, onToggleConfirmDelete),
-        QuickToggleMatch("Minimal Touch-Only Mode (Hide Bottom Controls)", "Hide bottom transfer bar", "Workspace UI", preferences.hideBottomActionBar, onToggleHideBottomBar),
-        QuickToggleMatch("Futuristic Telemetry HUD Strip", "RAM, Disk & shortcut telemetry bar", "Workspace UI", preferences.showFuturisticHud, onToggleShowFuturisticHud),
-        QuickToggleMatch("Top Quick Action Icons", "Music, Video, Layout, and Theme buttons", "Workspace UI", preferences.showTopQuickActions, onToggleShowTopQuickActions),
-        QuickToggleMatch("Pane Path Breadcrumb Bar", "Folder breadcrumbs below pane header", "Workspace UI", preferences.showPathBar, onToggleShowPathBar),
-        QuickToggleMatch("Pane Item & Storage Footer", "Counts & selection bytes strip", "Workspace UI", preferences.showPaneFooter, onToggleShowPaneFooter),
-        QuickToggleMatch("Floating Mini Audio Bar", "Background Now Playing control strip", "Workspace UI", preferences.showMiniPlayerBar, onToggleShowMiniPlayerBar),
-        QuickToggleMatch("Keep Screen Awake While Video Plays", "Prevent display timeout during playback", "Sound & Video", preferences.keepVideoScreenOn, onToggleKeepVideoScreenOn),
-        QuickToggleMatch("Auto-Scan Storage for Music & Video", "Continuous background media indexing", "Sound & Video", preferences.autoBackgroundMediaScan, onToggleAutoBackgroundMediaScan),
-        QuickToggleMatch("10-Band Audio Equalizer", "RBJ parametric EQ & preamp", "Sound & Video", preferences.eqEnabled, onSetEqEnabled),
+        QuickToggleMatch("Show Hidden Dotfiles (.)", "Reveal UNIX/Android hidden files", "System", preferences.showHiddenFiles, true, onToggleHidden),
+        QuickToggleMatch("Confirm Before Deleting Files", "Ask confirmation before permanent deletion", "System", preferences.confirmDelete, true, onToggleConfirmDelete),
+        QuickToggleMatch("Minimal Touch-Only Mode (Hide Bottom Controls)", "Hide bottom transfer bar", "Workspace UI", preferences.hideBottomActionBar, true, onToggleHideBottomBar),
+        QuickToggleMatch("Futuristic Telemetry HUD Strip", "RAM, Disk & shortcut telemetry bar", "Workspace UI", preferences.showFuturisticHud, true, onToggleShowFuturisticHud),
+        QuickToggleMatch("Top Quick Action Icons", "Music, Video, Layout, and Theme buttons", "Workspace UI", preferences.showTopQuickActions, true, onToggleShowTopQuickActions),
+        QuickToggleMatch("Pane Path Breadcrumb Bar", "Folder breadcrumbs below pane header", "Workspace UI", preferences.showPathBar, true, onToggleShowPathBar),
+        QuickToggleMatch("Pane Item & Storage Footer", "Counts & selection bytes strip", "Workspace UI", preferences.showPaneFooter, true, onToggleShowPaneFooter),
+        QuickToggleMatch("Floating Mini Audio Bar", "Background Now Playing control strip", "Workspace UI", preferences.showMiniPlayerBar, true, onToggleShowMiniPlayerBar),
+        QuickToggleMatch("Keep Screen Awake While Video Plays", "Prevent display timeout during playback", "Sound & Video", preferences.keepVideoScreenOn, true, onToggleKeepVideoScreenOn),
+        QuickToggleMatch("Auto-Scan Storage for Music & Video", "Continuous background media indexing", "Sound & Video", preferences.autoBackgroundMediaScan, true, onToggleAutoBackgroundMediaScan),
+        QuickToggleMatch("10-Band Audio Equalizer", "RBJ parametric EQ & preamp", "Sound & Video", preferences.eqEnabled, true, onSetEqEnabled),
         QuickToggleMatch(
             "Enable Root Access Mode",
             "Superuser elevation (${rootStatus.suPath ?: "su"})",
             "Privacy & Root",
             preferences.rootModeEnabled && rootStatus.availability == RootAvailability.GRANTED,
+            true,
             onToggleRoot
+        ),
+        QuickToggleMatch(
+            "Show Valhalla Hall in App Launcher",
+            if (preferences.operatingMode.isWorkstation) "Home Screen launcher icon for Valhalla Hall" else "Requires Workstation Mode",
+            "Apps & Packages",
+            preferences.showValhallaLauncherShortcut && preferences.operatingMode.isWorkstation,
+            preferences.operatingMode.isWorkstation,
+            onToggleShowValhallaLauncherShortcut
+        ),
+        QuickToggleMatch(
+            "Show SP Flash Tool in App Launcher",
+            if (preferences.operatingMode.isWorkstation) "Home Screen launcher icon for MediaTek SP Flash Tool" else "Requires Workstation Mode",
+            "Apps & Packages",
+            preferences.showSpFlashLauncherShortcut && preferences.operatingMode.isWorkstation,
+            preferences.operatingMode.isWorkstation,
+            onToggleShowSpFlashLauncherShortcut
+        ),
+        QuickToggleMatch(
+            "Show Imager in App Launcher",
+            if (preferences.operatingMode.isWorkstation) "Home Screen launcher icon for Imager (OS USB Creator & Recovery)" else "Requires Workstation Mode",
+            "Apps & Packages",
+            preferences.showImagerLauncherShortcut && preferences.operatingMode.isWorkstation,
+            preferences.operatingMode.isWorkstation,
+            onToggleShowImagerLauncherShortcut
         )
     )
     val matchingToggles = remember(q, preferences, rootStatus) {
@@ -984,8 +1390,13 @@ private fun GlobalSettingsSearchResults(
                 it.group.lowercase().contains(q)
         }
     }
+    val hasQuickLink = q.contains("storage") || q.contains("saf") || q.contains("permission") ||
+        q.contains("scale") || q.contains("font") || q.contains("theme") ||
+        q.contains("about") || q.contains("what") || q.contains("new") || q.contains("changelog") ||
+        q.contains("credit") || q.contains("gemini") || q.contains("admin") ||
+        q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") || q.contains("workstation")
 
-    if (matchingCategories.isEmpty() && matchingToggles.isEmpty() && matchingFeatures.isEmpty()) {
+    if (matchingCategories.isEmpty() && matchingToggles.isEmpty() && matchingFeatures.isEmpty() && !hasQuickLink) {
         SettingsSectionCard(title = "No matching settings") {
             Text(
                 "No settings or feature switches matched \"$query\".",
@@ -1027,7 +1438,8 @@ private fun GlobalSettingsSearchResults(
                     title = item.title,
                     subtitle = "${item.categoryLabel} • ${item.subtitle}",
                     checked = item.checked,
-                    onCheckedChange = item.onToggle
+                    onCheckedChange = item.onToggle,
+                    enabled = item.enabled
                 )
             }
         }
@@ -1047,9 +1459,13 @@ private fun GlobalSettingsSearchResults(
         }
     }
 
-    if (q.contains("storage") || q.contains("saf") || q.contains("permission") || q.contains("scale") || q.contains("font") || q.contains("theme")) {
+    if (hasQuickLink) {
         SettingsSectionCard(title = "Quick Links") {
             val linkTarget = when {
+                q.contains("about") || q.contains("what") || q.contains("new") || q.contains("changelog") ||
+                    q.contains("credit") || q.contains("gemini") || q.contains("admin") -> Win11SettingsCategory.ABOUT
+                q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") -> Win11SettingsCategory.APPS
+                q.contains("workstation") -> Win11SettingsCategory.SYSTEM
                 q.contains("scale") || q.contains("font") -> Win11SettingsCategory.DISPLAY
                 q.contains("theme") -> Win11SettingsCategory.PERSONALIZATION
                 else -> Win11SettingsCategory.STORAGE

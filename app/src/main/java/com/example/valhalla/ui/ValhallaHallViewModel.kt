@@ -134,7 +134,7 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
                 getApplication(),
                 usbReceiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
+                ContextCompat.RECEIVER_EXPORTED
             )
             receiverRegistered = true
         }.onFailure { err ->

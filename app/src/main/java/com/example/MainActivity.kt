@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val versionName = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "9.0" }
+        }.getOrNull().orEmpty().ifBlank { BuildConfig.VERSION_NAME }
         OperationLog.init(this, versionName)
         OperationLog.action("Lifecycle", "MainActivity onCreate", detail = "hasSavedState=${savedInstanceState != null}")
         ensureLowRamCoilConfigured()
@@ -52,10 +52,12 @@ class MainActivity : ComponentActivity() {
             val activeCustomTheme by viewModel.activeCustomTheme.collectAsStateWithLifecycle()
             val installedFonts by viewModel.installedFonts.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
+            val woodParchment = activeCustomTheme == null && preferences.themeMode == ThemeMode.WOOD_PARCHMENT
+            val darkWood = activeCustomTheme == null && preferences.themeMode == ThemeMode.DARK_WOOD
             val amoledBlack = activeCustomTheme == null && preferences.themeMode == ThemeMode.AMOLED
             val darkTheme = activeCustomTheme?.isDark ?: when (preferences.themeMode) {
-                ThemeMode.DARK, ThemeMode.AMOLED -> true
-                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.AMOLED, ThemeMode.DARK_WOOD -> true
+                ThemeMode.LIGHT, ThemeMode.WOOD_PARCHMENT -> false
                 ThemeMode.SYSTEM -> systemDark
             }
             val effectiveUiFontId = preferences.activeUiFontId.ifBlank { activeCustomTheme?.uiFontId.orEmpty() }
@@ -89,6 +91,8 @@ class MainActivity : ComponentActivity() {
             PaneVaultTheme(
                 darkTheme = darkTheme,
                 amoledBlack = amoledBlack,
+                woodParchment = woodParchment,
+                darkWood = darkWood,
                 customTheme = activeCustomTheme,
                 uiFontFamily = uiFontFamily,
                 monoFontFamily = monoFontFamily,
@@ -155,6 +159,20 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (com.example.data.ebook.VolumeKeyDispatcher.dispatch(isVolumeUp = true)) return true
+                }
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (com.example.data.ebook.VolumeKeyDispatcher.dispatch(isVolumeUp = false)) return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
@@ -165,9 +183,48 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
-            OperationLog.action("Intent", "Incoming VIEW intent", target = intent.type ?: "unknown", detail = intent.data?.toString())
-            viewModel.handleExternalMediaIntent(intent)
+        val comp = intent?.component?.className ?: ""
+        val action = intent?.action ?: ""
+        when {
+            comp.endsWith("VideoPlayerLauncherAlias") -> viewModel.openVideoLibrary()
+            comp.endsWith("MusicPlayerLauncherAlias") -> viewModel.openMusicLibrary()
+            comp.endsWith("DocumentsLauncherAlias") -> viewModel.openDocumentsLibrary()
+            comp.endsWith("ShareArchiveAlias") -> {
+                OperationLog.action("Intent", "Share to Archive", target = intent?.type ?: "*/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.ARCHIVE) }
+            }
+            comp.endsWith("ShareSaveStorageAlias") -> {
+                OperationLog.action("Intent", "Share to Storage", target = intent?.type ?: "*/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.SAVE_TO_STORAGE) }
+            }
+            comp.endsWith("ShareMusicAlias") -> {
+                OperationLog.action("Intent", "Share to Music Player", target = intent?.type ?: "audio/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.MUSIC_PLAYER) }
+            }
+            comp.endsWith("ShareVideoAlias") -> {
+                OperationLog.action("Intent", "Share to Video Player", target = intent?.type ?: "video/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.VIDEO_PLAYER) }
+            }
+            comp.endsWith("ShareDocumentsAlias") -> {
+                OperationLog.action("Intent", "Share to Documents Reader", target = intent?.type ?: "*/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.DOCUMENTS_READER) }
+            }
+            action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE -> {
+                OperationLog.action("Intent", "Incoming SHARE intent", target = intent?.type ?: "*/*")
+                intent?.let { viewModel.handleIncomingShareIntent(it, com.example.data.IncomingShareMode.CHOOSER) }
+            }
+            action == Intent.ACTION_PROCESS_TEXT -> {
+                OperationLog.action("Intent", "Incoming PROCESS_TEXT intent")
+                intent?.let { viewModel.handleProcessTextIntent(it) }
+            }
+            action == Intent.ACTION_GET_CONTENT || action == Intent.ACTION_OPEN_DOCUMENT -> {
+                OperationLog.action("Intent", "Incoming file picker intent", target = action)
+                viewModel.enterSystemFilePickerMode()
+            }
+            (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) && intent?.data != null -> {
+                OperationLog.action("Intent", "Incoming $action intent", target = intent.type ?: "unknown", detail = intent.data?.toString())
+                viewModel.handleExternalMediaIntent(intent)
+            }
         }
     }
 

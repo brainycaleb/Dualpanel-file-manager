@@ -213,6 +213,9 @@ object FfmpegVideoEngine {
         val args = mutableListOf(
             "-y",
             "-hide_banner",
+            "-threads", "0",
+            "-analyzeduration", "2000000",
+            "-probesize", "2000000",
             "-fflags", "+genpts",
             "-i", inputSpec,
             "-map", "0:v:0?",
@@ -241,6 +244,9 @@ object FfmpegVideoEngine {
         val args = mutableListOf(
             "-y",
             "-hide_banner",
+            "-threads", "0",
+            "-analyzeduration", "2000000",
+            "-probesize", "2000000",
             "-fflags", "+genpts",
             "-i", inputSpec,
             "-map", "0:v:0?",
@@ -250,7 +256,7 @@ object FfmpegVideoEngine {
             args += listOf("-vf", filterChain)
         }
         if (useHardwareEncoder) {
-            args += listOf("-c:v", "h264_mediacodec", "-b:v", "6M", "-pix_fmt", "yuv420p")
+            args += listOf("-c:v", "h264_mediacodec", "-b:v", "6M", "-tag:v", "avc1", "-pix_fmt", "yuv420p")
         } else {
             // Free LGPL software MPEG-4 Part 2 fallback when MediaCodec encoder cannot handle source dims/fps
             args += listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")
@@ -275,6 +281,9 @@ object FfmpegVideoEngine {
         val args = mutableListOf(
             "-y",
             "-hide_banner",
+            "-threads", "0",
+            "-analyzeduration", "2000000",
+            "-probesize", "2000000",
             "-ss", startSec,
             "-i", inputSpec,
             "-t", durSec,
@@ -289,7 +298,7 @@ object FfmpegVideoEngine {
                 args += listOf("-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
             }
             useHardwareEncoder -> {
-                args += listOf("-c:v", "h264_mediacodec", "-b:v", "6M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
+                args += listOf("-c:v", "h264_mediacodec", "-b:v", "6M", "-tag:v", "avc1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
             }
             else -> {
                 args += listOf("-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
@@ -308,6 +317,7 @@ object FfmpegVideoEngine {
         val args = mutableListOf(
             "-y",
             "-hide_banner",
+            "-threads", "0",
             "-ss", formatTimeSeconds(positionMs.coerceAtLeast(0L)),
             "-i", inputSpec
         )

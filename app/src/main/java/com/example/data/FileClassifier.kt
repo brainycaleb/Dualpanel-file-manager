@@ -27,6 +27,17 @@ object FileClassifier {
         "c", "cpp", "cc", "cxx", "h", "hpp", "rs", "go", "rb", "php", "env", "gitignore",
         "lrc", "smali", "asm", "s"
     )
+    private val directEbookExts = setOf("epub", "fb2", "mobi", "azw", "azw3", "cbz")
+    private val ebookExts = setOf("epub", "pdf", "fb2", "mobi", "azw", "azw3", "cbz", "txt", "md", "markdown", "html", "htm")
+
+    fun isDirectEbookExtension(ext: String): Boolean =
+        ext.lowercase(Locale.ROOT) in directEbookExts
+
+    fun isEbookExtension(ext: String): Boolean =
+        ext.lowercase(Locale.ROOT) in ebookExts
+
+    fun isEbookFileName(fileName: String): Boolean =
+        isEbookExtension(fileName.substringAfterLast('.', ""))
 
     fun isArchiveExtension(ext: String): Boolean {
         val lower = ext.lowercase(Locale.ROOT)
@@ -84,6 +95,9 @@ object FileClassifier {
             "lzma", "tlz" -> "application/x-lzma"
             "rar", "cbr" -> "application/vnd.rar"
             "cbz" -> "application/vnd.comicbook+zip"
+            "epub" -> "application/epub+zip"
+            "fb2" -> "application/x-fictionbook+xml"
+            "mobi", "azw", "azw3" -> "application/x-mobipocket-ebook"
             "cpio" -> "application/x-cpio"
             "ar", "deb" -> "application/x-archive"
             "br" -> "application/x-brotli"

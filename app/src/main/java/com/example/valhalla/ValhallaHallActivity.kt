@@ -13,6 +13,7 @@ import com.example.ui.theme.PaneVaultSyncedTheme
 import com.example.valhalla.ui.ValhallaHallScreen
 import com.example.valhalla.ui.ValhallaHallViewModel
 import java.io.File
+import kotlinx.coroutines.launch
 
 class ValhallaHallActivity : ComponentActivity() {
 
@@ -25,12 +26,59 @@ class ValhallaHallActivity : ComponentActivity() {
 
         setContent {
             PaneVaultSyncedTheme {
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                ValhallaHallScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onExit = { finish() }
-                )
+                val prefsRepo = androidx.compose.runtime.remember { com.example.data.PreferencesRepository(applicationContext) }
+                val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                val mode = prefs?.operatingMode
+                if (mode != null && !mode.allowsValhallaHall()) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { finish() },
+                        title = { androidx.compose.material3.Text("Workstation Mode Required") },
+                        text = {
+                            androidx.compose.material3.Text(
+                                "All flashing tools in PaneVault (including Valhalla Hall) are accessible only in Workstation Mode."
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.Button(onClick = {
+                                scope.launch {
+                                    val newMode = com.example.data.PaneVaultMode.WORKSTATION
+                                    prefsRepo.setOperatingMode(newMode)
+                                    com.example.data.OperatingModeManager.setMode(newMode)
+                                    com.example.data.OperatingModeManager.syncValhallaLauncherVisibility(
+                                        applicationContext,
+                                        newMode,
+                                        prefs?.showValhallaLauncherShortcut == true
+                                    )
+                                    com.example.data.OperatingModeManager.syncSpFlashLauncherVisibility(
+                                        applicationContext,
+                                        newMode,
+                                        prefs?.showSpFlashLauncherShortcut == true
+                                    )
+                                    com.example.data.OperatingModeManager.syncImagerLauncherVisibility(
+                                        applicationContext,
+                                        newMode,
+                                        prefs?.showImagerLauncherShortcut == true
+                                    )
+                                }
+                            }) {
+                                androidx.compose.material3.Text("Switch to Workstation Mode")
+                            }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { finish() }) {
+                                androidx.compose.material3.Text("Exit")
+                            }
+                        }
+                    )
+                } else {
+                    val state by viewModel.state.collectAsStateWithLifecycle()
+                    ValhallaHallScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onExit = { finish() }
+                    )
+                }
             }
         }
     }

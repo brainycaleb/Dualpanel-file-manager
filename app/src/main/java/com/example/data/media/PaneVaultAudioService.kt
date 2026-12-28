@@ -183,7 +183,50 @@ object AudioPlaybackController {
     fun seekTo(positionMs: Long) = activeService?.seekTo(positionMs)
     fun jumpTo(index: Int) = activeService?.jumpTo(index)
     fun moveQueueItem(from: Int, to: Int) = activeService?.moveQueueItem(from, to)
+    fun moveToPlayNext(index: Int) = activeService?.moveToPlayNext(index)
+    fun moveToEndOfQueue(index: Int) = activeService?.moveToEndOfQueue(index)
     fun removeQueueItem(index: Int) = activeService?.removeQueueItem(index)
+    fun shuffleUpcoming() = activeService?.shuffleUpcoming()
+    fun clearUpcoming() = activeService?.clearUpcoming()
+    fun dedupeQueue() = activeService?.dedupeQueue()
+    fun enqueueNext(
+        context: Context,
+        nodes: List<FileNode>,
+        playlistLabel: String,
+        eqEnabled: Boolean,
+        eqPreampDb: Float,
+        eqBandsDb: List<Float>,
+        crossfadeSeconds: Int,
+        stereoWidth: Float = 1.0f,
+        tubeHarmonics: Float = 0.0f
+    ) {
+        if (nodes.isEmpty()) return
+        val current = _state.value
+        if (!current.hasActiveSession || current.queue.isEmpty()) {
+            playQueue(context, nodes, 0, false, playlistLabel, eqEnabled, eqPreampDb, eqBandsDb, crossfadeSeconds, stereoWidth, tubeHarmonics)
+        } else {
+            dispatch(context) { insertPlayNext(nodes) }
+        }
+    }
+    fun enqueueLast(
+        context: Context,
+        nodes: List<FileNode>,
+        playlistLabel: String,
+        eqEnabled: Boolean,
+        eqPreampDb: Float,
+        eqBandsDb: List<Float>,
+        crossfadeSeconds: Int,
+        stereoWidth: Float = 1.0f,
+        tubeHarmonics: Float = 0.0f
+    ) {
+        if (nodes.isEmpty()) return
+        val current = _state.value
+        if (!current.hasActiveSession || current.queue.isEmpty()) {
+            playQueue(context, nodes, 0, false, playlistLabel, eqEnabled, eqPreampDb, eqBandsDb, crossfadeSeconds, stereoWidth, tubeHarmonics)
+        } else {
+            dispatch(context) { appendToQueue(nodes) }
+        }
+    }
     fun toggleShuffle() = activeService?.toggleShuffle()
     fun cycleRepeat() = activeService?.cycleRepeat()
     fun setSpeed(speed: Float) = activeService?.setSpeed(speed)
@@ -643,6 +686,104 @@ class PaneVaultAudioService : Service() {
         }
     }
 
+    fun insertPlayNext(nodes: List<FileNode>) {
+        if (nodes.isEmpty()) return
+        val snap = AudioPlaybackController.state.value
+        val insertAt = (snap.trackIndex + 1).coerceIn(0, snap.queue.size)
+        val mutable = snap.queue.toMutableList()
+        mutable.addAll(insertAt, nodes)
+        AudioPlaybackController.publish { it.copy(queue = mutable) }
+        if (isUsingGaplessQueue) {
+            val items = nodes.mapNotNull { resolveAudioUri(it)?.let { u -> MediaItem.fromUri(u) } }
+            if (items.size == nodes.size) {
+                runCatching { activePlayer().addMediaItems(insertAt, items) }
+                    .onFailure { isUsingGaplessQueue = false }
+            } else {
+                isUsingGaplessQueue = false
+            }
+        }
+    }
+
+    fun appendToQueue(nodes: List<FileNode>) {
+        if (nodes.isEmpty()) return
+        val snap = AudioPlaybackController.state.value
+        val mutable = snap.queue + nodes
+        AudioPlaybackController.publish { it.copy(queue = mutable) }
+        if (isUsingGaplessQueue) {
+            val items = nodes.mapNotNull { resolveAudioUri(it)?.let { u -> MediaItem.fromUri(u) } }
+            if (items.size == nodes.size) {
+                runCatching { activePlayer().addMediaItems(items) }
+                    .onFailure { isUsingGaplessQueue = false }
+            } else {
+                isUsingGaplessQueue = false
+            }
+        }
+    }
+
+    fun moveToPlayNext(index: Int) {
+        val snap = AudioPlaybackController.state.value
+        if (index !in snap.queue.indices || index == snap.trackIndex) return
+        val target = if (index < snap.trackIndex) snap.trackIndex else (snap.trackIndex + 1).coerceAtMost(snap.queue.lastIndex)
+        moveQueueItem(index, target)
+    }
+
+    fun moveToEndOfQueue(index: Int) {
+        val snap = AudioPlaybackController.state.value
+        if (index !in snap.queue.indices || index == snap.queue.lastIndex) return
+        moveQueueItem(index, snap.queue.lastIndex)
+    }
+
+    fun shuffleUpcoming() {
+        val snap = AudioPlaybackController.state.value
+        val split = snap.trackIndex + 1
+        if (split >= snap.queue.lastIndex) return
+        val head = snap.queue.take(split)
+        val tail = snap.queue.drop(split).shuffled()
+        val updated = head + tail
+        AudioPlaybackController.publish { it.copy(queue = updated) }
+        if (isUsingGaplessQueue) {
+            syncActiveGaplessOrder(updated, snap.trackIndex)
+        }
+    }
+
+    fun clearUpcoming() {
+        val snap = AudioPlaybackController.state.value
+        val split = (snap.trackIndex + 1).coerceAtMost(snap.queue.size)
+        if (split >= snap.queue.size) return
+        val kept = snap.queue.take(split)
+        AudioPlaybackController.publish { it.copy(queue = kept) }
+        if (isUsingGaplessQueue) {
+            runCatching { activePlayer().removeMediaItems(split, activePlayer().mediaItemCount) }
+                .onFailure { isUsingGaplessQueue = false }
+        }
+    }
+
+    fun dedupeQueue() {
+        val snap = AudioPlaybackController.state.value
+        if (snap.queue.size <= 1) return
+        val current = snap.currentTrack
+        val seen = HashSet<String>()
+        val result = ArrayList<FileNode>(snap.queue.size)
+        var newIdx = 0
+        snap.queue.forEachIndexed { idx, item ->
+            if (idx == snap.trackIndex) {
+                if (seen.add(item.id) || result.none { it.id == item.id }) {
+                    newIdx = result.size
+                    result.add(item)
+                } else {
+                    newIdx = result.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                }
+            } else if (seen.add(item.id)) {
+                result.add(item)
+            }
+        }
+        if (result.size == snap.queue.size && current != null) return
+        AudioPlaybackController.publish { it.copy(queue = result, trackIndex = newIdx.coerceIn(0, result.lastIndex)) }
+        if (isUsingGaplessQueue) {
+            syncActiveGaplessOrder(result, newIdx)
+        }
+    }
+
     fun toggleShuffle() {
         val snap = AudioPlaybackController.state.value
         if (snap.queue.size <= 1) {
@@ -871,6 +1012,10 @@ class PaneVaultAudioService : Service() {
         }
 
         private fun resolveAudioUri(node: FileNode): Uri? = when {
+            node.uri?.scheme?.equals("http", ignoreCase = true) == true ||
+                node.uri?.scheme?.equals("https", ignoreCase = true) == true -> node.uri
+            node.path.startsWith("http://", ignoreCase = true) ||
+                node.path.startsWith("https://", ignoreCase = true) -> Uri.parse(node.path)
             node.backend == BackendType.SAF && node.uri != null -> node.uri
             node.backend == BackendType.LOCAL && File(node.path).exists() -> Uri.fromFile(File(node.path))
             else -> null

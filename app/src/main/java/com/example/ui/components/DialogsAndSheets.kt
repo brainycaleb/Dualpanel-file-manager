@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
@@ -85,6 +87,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -655,6 +658,7 @@ fun BackgroundProgressPill(
 fun StorageLocationsSheet(
     paneId: PaneId,
     locations: List<StorageLocation>,
+    rootGranted: Boolean = false,
     expandedLocationIds: Set<String> = emptySet(),
     inlineTelemetry: Map<String, InlineTelemetry> = emptyMap(),
     showInlineInfoToggle: Boolean = true,
@@ -749,7 +753,9 @@ fun StorageLocationsSheet(
                     val infoKey = "storage:${loc.id}"
                     val isInfoExpanded = loc.id in expandedLocationIds
                     val telemetry = inlineTelemetry[infoKey]
+                    val isLockedRoot = loc.backend == BackendType.ROOT && !rootGranted
                     val icon = when {
+                        isLockedRoot -> Icons.Rounded.Lock
                         loc.backend == BackendType.ROOT -> Icons.Rounded.Security
                         loc.isRemovableOrSaf -> Icons.Rounded.Folder
                         loc.id == "internal_shared" -> Icons.Rounded.PhoneAndroid
@@ -760,12 +766,13 @@ fun StorageLocationsSheet(
                         else -> Icons.Rounded.Storage
                     }
                     val tint = when {
+                        isLockedRoot -> MaterialTheme.colorScheme.outline
                         loc.backend == BackendType.ROOT -> LocalPaneVaultColors.current.rootAccent
                         loc.id == "dpf_root" -> MaterialTheme.colorScheme.tertiary
                         loc.isRemovableOrSaf -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.primary
                     }
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().alpha(if (isLockedRoot) 0.52f else 1f)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -814,7 +821,19 @@ fun StorageLocationsSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (loc.isRemovableOrSaf) {
+                            if (isLockedRoot) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = "LOCKED",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (loc.isRemovableOrSaf) {
                                 IconButton(onClick = { onRemoveBookmark(loc.path) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Unmount bookmark", modifier = Modifier.size(18.dp))
                                 }
@@ -997,6 +1016,18 @@ fun SettingsSheet(
                     icon = Icons.Rounded.DarkMode,
                     selected = preferences.themeMode == ThemeMode.AMOLED,
                     onClick = { onSetTheme(ThemeMode.AMOLED) }
+                )
+                ThemeChoiceChip(
+                    label = "Parchment",
+                    icon = Icons.Rounded.MenuBook,
+                    selected = preferences.themeMode == ThemeMode.WOOD_PARCHMENT,
+                    onClick = { onSetTheme(ThemeMode.WOOD_PARCHMENT) }
+                )
+                ThemeChoiceChip(
+                    label = "Dark Wood",
+                    icon = Icons.Rounded.MenuBook,
+                    selected = preferences.themeMode == ThemeMode.DARK_WOOD,
+                    onClick = { onSetTheme(ThemeMode.DARK_WOOD) }
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))

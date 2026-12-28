@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class PaneVaultMode(val label: String, val description: String) {
     EVERYDAY("Everyday Mode", "Fast, clean, intuitive file management for daily tasks."),
     POWER_USER("Power-User Mode", "Root explorer, archives, Git, Workstation Studio, networking, and advanced batch operations."),
-    WORKSTATION("Workstation Mode", "Full IDE, hex & firmware engineering, APK tools, databases, logs, and Valhalla Hall.");
+    WORKSTATION("Workstation Mode", "Full IDE, hex & firmware engineering, APK tools, databases, logs, and USB flashing/imaging tools (Valhalla Hall, SP Flash Tool & Imager).");
 
     val isPowerOrHigher: Boolean get() = this == POWER_USER || this == WORKSTATION
     val isWorkstation: Boolean get() = this == WORKSTATION
@@ -37,11 +37,16 @@ enum class PaneVaultMode(val label: String, val description: String) {
     fun allowsSmaliEditor(): Boolean = isWorkstation
     fun allowsSqlite(): Boolean = isWorkstation
     fun allowsLogcat(): Boolean = isWorkstation
-    fun allowsValhallaHall(): Boolean = isWorkstation
+    fun allowsFlashingTools(): Boolean = isWorkstation
+    fun allowsValhallaHall(): Boolean = allowsFlashingTools()
+    fun allowsSpFlashTool(): Boolean = allowsFlashingTools()
+    fun allowsImager(): Boolean = allowsFlashingTools()
 }
 
 object OperatingModeManager {
     const val VALHALLA_LAUNCHER_ALIAS = "com.example.valhalla.ValhallaHallLauncherAlias"
+    const val SPFLASH_LAUNCHER_ALIAS = "com.example.spflash.SpFlashLauncherAlias"
+    const val IMAGER_LAUNCHER_ALIAS = "com.example.imager.ImagerLauncherAlias"
 
     private val _currentMode = MutableStateFlow(PaneVaultMode.WORKSTATION)
     val currentMode: StateFlow<PaneVaultMode> = _currentMode.asStateFlow()
@@ -51,16 +56,80 @@ object OperatingModeManager {
     }
 
     /**
-     * Shows Valhalla Hall in the Android app launcher ONLY when Workstation Mode is enabled.
+     * Shows Valhalla Hall in the Android app launcher ONLY when both Workstation Mode
+     * and the user's launcher icon toggle are enabled.
      */
-    fun syncValhallaLauncherVisibility(context: Context, mode: PaneVaultMode) {
+    fun syncValhallaLauncherVisibility(context: Context, mode: PaneVaultMode, userEnabled: Boolean) {
         runCatching {
             val component = ComponentName(context.packageName, VALHALLA_LAUNCHER_ALIAS)
-            val desired = if (mode.allowsValhallaHall()) {
+            val desired = if (mode.allowsValhallaHall() && userEnabled) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             } else {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             }
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
+
+    /**
+     * Shows SP Flash Tool in the Android app launcher ONLY when both Workstation Mode
+     * and the user's launcher icon toggle are enabled.
+     */
+    fun syncSpFlashLauncherVisibility(context: Context, mode: PaneVaultMode, userEnabled: Boolean) {
+        runCatching {
+            val component = ComponentName(context.packageName, SPFLASH_LAUNCHER_ALIAS)
+            val desired = if (mode.allowsSpFlashTool() && userEnabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
+
+    /**
+     * Shows Imager in the Android app launcher ONLY when both Workstation Mode
+     * and the user's launcher icon toggle are enabled.
+     */
+    fun syncImagerLauncherVisibility(context: Context, mode: PaneVaultMode, userEnabled: Boolean) {
+        runCatching {
+            val component = ComponentName(context.packageName, IMAGER_LAUNCHER_ALIAS)
+            val desired = if (mode.allowsImager() && userEnabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
+
+    const val VIDEO_LAUNCHER_ALIAS = "com.example.ui.media.VideoPlayerLauncherAlias"
+    const val MUSIC_LAUNCHER_ALIAS = "com.example.ui.media.MusicPlayerLauncherAlias"
+
+    fun syncVideoPlayerLauncherVisibility(context: Context, enabled: Boolean) {
+        runCatching {
+            val component = ComponentName(context.packageName, VIDEO_LAUNCHER_ALIAS)
+            val desired = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
+
+    fun syncMusicPlayerLauncherVisibility(context: Context, enabled: Boolean) {
+        runCatching {
+            val component = ComponentName(context.packageName, MUSIC_LAUNCHER_ALIAS)
+            val desired = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             val pm = context.packageManager
             if (pm.getComponentEnabledSetting(component) != desired) {
                 pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)

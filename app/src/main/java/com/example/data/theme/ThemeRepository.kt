@@ -22,12 +22,12 @@ class ThemeRepository(private val context: Context) {
 
     companion object {
         const val EXTENSION = ".pvtheme"
-        const val CURRENT_SCHEMA_VERSION = 3
+        const val CURRENT_SCHEMA_VERSION = 4
         private const val MAX_THEME_FILE_BYTES = 3L * 1024L * 1024L // 3 MB (allows embedded wallpaper)
         private const val MAX_WALLPAPER_EMBED_BYTES = 1500L * 1024L // 1.5 MB embed cap
         private const val MAX_WALLPAPER_COPY_BYTES = 12L * 1024L * 1024L // 12 MB local copy cap
         private val ID_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,80}$")
-        private const val SEED_MARKER = ".panevault_themes_seeded_v4"
+        private const val SEED_MARKER = ".panevault_themes_seeded_v6"
         private const val LEGACY_REMOVED_THEME_ID = "ios_27_glassy"
 
         fun isThemeFileName(name: String): Boolean =
@@ -236,6 +236,10 @@ class ThemeRepository(private val context: Context) {
             .toFloat().coerceIn(0f, 0.90f)
         val bgBlur = (bgObj?.optDouble("blurDp", base.backgroundBlurDp.toDouble()) ?: base.backgroundBlurDp.toDouble())
             .toFloat().coerceIn(0f, 28f)
+        val ambientVignette = (bgObj?.optDouble("ambientVignetteAlpha", 0.0) ?: 0.0)
+            .toFloat().coerceIn(0f, 0.65f)
+        val warmTint = (bgObj?.optDouble("warmTintAlpha", 0.0) ?: 0.0)
+            .toFloat().coerceIn(0f, 0.35f)
 
         // Glass section (schemaVersion 2)
         val glassObj = root.optJSONObject("glass")
@@ -308,6 +312,8 @@ class ThemeRepository(private val context: Context) {
             backgroundImageRef = resolvedImgRef,
             backgroundScrimAlpha = bgScrim,
             backgroundBlurDp = bgBlur,
+            ambientVignetteAlpha = ambientVignette,
+            warmTintAlpha = warmTint,
             glassEnabled = glassEnabled,
             surfaceAlpha = surfaceAlpha,
             chromeAlpha = chromeAlpha,
@@ -522,6 +528,110 @@ class ThemeRepository(private val context: Context) {
             videoControlsAccent = "#D33682",
             badgeAccent = "#268BD2",
             cornerRadiusDp = 12f,
+            isBuiltIn = true
+        ),
+        CustomThemeSpec(
+            id = "wooden_study",
+            name = "Wooden Study",
+            author = "PaneVault",
+            description = "Warm walnut wood, aged parchment vellum, book-cloth sage, and quiet stillness.",
+            isDark = false,
+            primary = "#5D3A1A",
+            secondary = "#4B5D44",
+            tertiary = "#9C6B21",
+            error = "#8C2D25",
+            background = "#F2E7D0",
+            surface = "#FAF3E3",
+            surfaceVariant = "#E8D9BD",
+            onBackground = "#2C1D11",
+            onSurface = "#2C1D11",
+            onSurfaceVariant = "#6B533B",
+            outline = "#BFA885",
+            activePaneBorder = "#5D3A1A",
+            activePaneHeader = "#E6D3B8",
+            treeLineColor = "#BFA885",
+            folderColor = "#8A5323",
+            imageColor = "#3B6E6B",
+            videoColor = "#7A3E52",
+            audioColor = "#485175",
+            archiveColor = "#A66A1E",
+            codeColor = "#3F6338",
+            pdfColor = "#94322B",
+            systemColor = "#9B4A23",
+            workingFolderHighlight = "#5D3A1A",
+            contextMenuBg = "#FAF3E3",
+            progressAccent = "#9C6B21",
+            hexEditorBg = "#FAF3E3",
+            hexEditorAccent = "#3B6E6B",
+            diskMapTint = "#8A5323",
+            musicPlayerAccent = "#485175",
+            videoControlsAccent = "#5D3A1A",
+            badgeAccent = "#9C6B21",
+            backgroundMode = CustomThemeSpec.BG_MODE_IMAGE,
+            backgroundImageRef = CustomThemeSpec.BG_BUILTIN_PARCHMENT,
+            backgroundScrimAlpha = 0.24f,
+            backgroundBlurDp = 0f,
+            ambientVignetteAlpha = 0.16f,
+            warmTintAlpha = 0.06f,
+            glassEnabled = true,
+            surfaceAlpha = 0.84f,
+            chromeAlpha = 0.90f,
+            headerAlpha = 0.88f,
+            glassBorderHex = "#C4AE8B",
+            glassBorderAlpha = 0.42f,
+            cornerRadiusDp = 10f,
+            isBuiltIn = true
+        ),
+        CustomThemeSpec(
+            id = "dark_wooden_study",
+            name = "Dark Wooden Study",
+            author = "PaneVault",
+            description = "Candlelit mahogany & dark walnut study with antique brass, sage cloth, and espresso vellum.",
+            isDark = true,
+            primary = "#D4A55D",
+            secondary = "#96AE89",
+            tertiary = "#C9845B",
+            error = "#D96F66",
+            background = "#140E0A",
+            surface = "#1D1510",
+            surfaceVariant = "#261C15",
+            onBackground = "#F0E4CE",
+            onSurface = "#F0E4CE",
+            onSurfaceVariant = "#B5A189",
+            outline = "#544030",
+            activePaneBorder = "#D4A55D",
+            activePaneHeader = "#3E291A",
+            treeLineColor = "#544030",
+            folderColor = "#D4A054",
+            imageColor = "#72ACA6",
+            videoColor = "#C47A8F",
+            audioColor = "#909AC4",
+            archiveColor = "#C98C47",
+            codeColor = "#8AA87A",
+            pdfColor = "#D16D65",
+            systemColor = "#D1865A",
+            workingFolderHighlight = "#D4A55D",
+            contextMenuBg = "#221812",
+            progressAccent = "#D4A55D",
+            hexEditorBg = "#140E0A",
+            hexEditorAccent = "#72ACA6",
+            diskMapTint = "#D4A054",
+            musicPlayerAccent = "#D4A55D",
+            videoControlsAccent = "#C9845B",
+            badgeAccent = "#D4A55D",
+            backgroundMode = CustomThemeSpec.BG_MODE_IMAGE,
+            backgroundImageRef = CustomThemeSpec.BG_BUILTIN_DARK_WOOD,
+            backgroundScrimAlpha = 0.28f,
+            backgroundBlurDp = 0f,
+            ambientVignetteAlpha = 0.34f,
+            warmTintAlpha = 0.08f,
+            glassEnabled = true,
+            surfaceAlpha = 0.80f,
+            chromeAlpha = 0.88f,
+            headerAlpha = 0.86f,
+            glassBorderHex = "#B58D54",
+            glassBorderAlpha = 0.34f,
+            cornerRadiusDp = 10f,
             isBuiltIn = true
         )
     )

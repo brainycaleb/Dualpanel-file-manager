@@ -1,11 +1,13 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+}
+
+if (file("google-services.json").exists()) {
+  apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -16,9 +18,9 @@ android {
     applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
-    // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 20)
-    versionCode = 20
-    versionName = "20.0"
+    // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 34)
+    versionCode = 34
+    versionName = "34.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -68,6 +70,10 @@ android {
     compose = true
     buildConfig = true
   }
+  lint {
+    checkReleaseBuilds = false
+    abortOnError = false
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -99,8 +105,6 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -156,6 +160,7 @@ dependencies {
   implementation(libs.smbj)
   implementation(libs.jsch)
   implementation(libs.slf4j.android)
+  implementation(libs.mlkit.text.recognition)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

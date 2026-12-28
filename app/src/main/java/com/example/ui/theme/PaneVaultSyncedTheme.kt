@@ -56,10 +56,12 @@ fun PaneVaultSyncedTheme(
     }
 
     val systemDark = isSystemInDarkTheme()
+    val woodParchment = activeCustomTheme == null && preferences.themeMode == ThemeMode.WOOD_PARCHMENT
+    val darkWood = activeCustomTheme == null && preferences.themeMode == ThemeMode.DARK_WOOD
     val amoledBlack = activeCustomTheme == null && preferences.themeMode == ThemeMode.AMOLED
     val darkTheme = activeCustomTheme?.isDark ?: when (preferences.themeMode) {
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
-        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED, ThemeMode.DARK_WOOD -> true
+        ThemeMode.LIGHT, ThemeMode.WOOD_PARCHMENT -> false
         ThemeMode.SYSTEM -> systemDark
     }
 
@@ -89,6 +91,8 @@ fun PaneVaultSyncedTheme(
     PaneVaultTheme(
         darkTheme = darkTheme,
         amoledBlack = amoledBlack,
+        woodParchment = woodParchment,
+        darkWood = darkWood,
         customTheme = activeCustomTheme,
         uiFontFamily = uiFontFamily,
         monoFontFamily = monoFontFamily,

@@ -3,7 +3,7 @@ package com.example.data
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 
-enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED, WOOD_PARCHMENT, DARK_WOOD }
 
 enum class PaneId {
     LEFT,
@@ -106,7 +106,10 @@ data class TreeRow(
     val safTreeUri: Uri? = null,
     val errorText: String? = null,
     val isArchiveContainer: Boolean = false,
-    val isVirtualArchiveEntry: Boolean = false
+    val isVirtualArchiveEntry: Boolean = false,
+    val isSearchMatch: Boolean = false,
+    val hasSearchMatchDescendant: Boolean = false,
+    val hasChildren: Boolean = false
 )
 
 @Immutable
@@ -283,6 +286,7 @@ sealed interface ViewerTarget {
     data class TextEditor(val node: FileNode, val content: String, val isReadOnly: Boolean) : ViewerTarget
     data class HexEditor(val node: FileNode, val isReadOnly: Boolean) : ViewerTarget
     data class PdfViewer(val node: FileNode) : ViewerTarget
+    data class EbookReader(val node: FileNode, val initialPage: Int = -1) : ViewerTarget
     data class ArchiveInspector(
         val node: FileNode,
         val entries: List<ArchiveEntryInfo>,
@@ -291,6 +295,29 @@ sealed interface ViewerTarget {
     ) : ViewerTarget
     data class PropertiesSheet(val info: FilePropertiesInfo) : ViewerTarget
 }
+
+enum class IncomingShareMode(val label: String) {
+    CHOOSER("Choose Action"),
+    ARCHIVE("Archive with PaneVault"),
+    SAVE_TO_STORAGE("Save to Storage"),
+    MUSIC_PLAYER("Open via Music Player"),
+    VIDEO_PLAYER("Open via Video Player"),
+    DOCUMENTS_READER("Read in Documents")
+}
+
+@Immutable
+data class IncomingShareRequest(
+    val uris: List<android.net.Uri>,
+    val mode: IncomingShareMode,
+    val sharedText: String = "",
+    val mimeType: String = "*/*"
+)
+
+@Immutable
+data class IncomingProcessTextRequest(
+    val text: String,
+    val readOnly: Boolean = true
+)
 
 @Immutable
 data class TransferProgress(
@@ -345,6 +372,15 @@ data class AppPreferences(
     val keepVideoScreenOn: Boolean = true,
     val autoBackgroundMediaScan: Boolean = true,
     val confirmDelete: Boolean = true,
+    val showVideoLauncherShortcut: Boolean = false,
+    val showMusicLauncherShortcut: Boolean = false,
+    val showValhallaLauncherShortcut: Boolean = false,
+    val showSpFlashLauncherShortcut: Boolean = false,
+    val showImagerLauncherShortcut: Boolean = false,
+    val promptAdminFullName: String = "Chinoso Caleb Amechi",
+    val subtitleBgStyle: String = "GLASSY_DARK",
+    val subtitleTextColor: String = "WHITE",
+    val hasCompletedIntroTour: Boolean = false,
     // Per-feature master switches
     val featureDualPaneEnabled: Boolean = true,
     val featureFolderTabsEnabled: Boolean = true,

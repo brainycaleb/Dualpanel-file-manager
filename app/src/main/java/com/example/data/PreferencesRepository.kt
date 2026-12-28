@@ -79,6 +79,15 @@ class PreferencesRepository(private val context: Context) {
         val LOGGING_STACK_TRACES = booleanPreferencesKey("logging_capture_stack_traces")
         val LOGGING_CRASHES = booleanPreferencesKey("logging_capture_crashes")
         val OPERATING_MODE = stringPreferencesKey("operating_mode")
+        val SHOW_VIDEO_LAUNCHER = booleanPreferencesKey("show_video_launcher")
+        val SHOW_MUSIC_LAUNCHER = booleanPreferencesKey("show_music_launcher")
+        val SHOW_VALHALLA_LAUNCHER = booleanPreferencesKey("show_valhalla_launcher")
+        val SHOW_SPFLASH_LAUNCHER = booleanPreferencesKey("show_spflash_launcher")
+        val SHOW_IMAGER_LAUNCHER = booleanPreferencesKey("show_imager_launcher")
+        val PROMPT_ADMIN_FULL_NAME = stringPreferencesKey("prompt_admin_full_name")
+        val SUBTITLE_BG_STYLE = stringPreferencesKey("subtitle_bg_style")
+        val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
+        val HAS_COMPLETED_INTRO_TOUR = booleanPreferencesKey("has_completed_intro_tour")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.paneVaultDataStore.data.map { prefs ->
@@ -125,6 +134,15 @@ class PreferencesRepository(private val context: Context) {
             keepVideoScreenOn = prefs[Keys.KEEP_VIDEO_SCREEN_ON] ?: true,
             autoBackgroundMediaScan = prefs[Keys.AUTO_BG_MEDIA_SCAN] ?: true,
             confirmDelete = prefs[Keys.CONFIRM_DELETE] ?: true,
+            showVideoLauncherShortcut = prefs[Keys.SHOW_VIDEO_LAUNCHER] ?: false,
+            showMusicLauncherShortcut = prefs[Keys.SHOW_MUSIC_LAUNCHER] ?: false,
+            showValhallaLauncherShortcut = prefs[Keys.SHOW_VALHALLA_LAUNCHER] ?: false,
+            showSpFlashLauncherShortcut = prefs[Keys.SHOW_SPFLASH_LAUNCHER] ?: false,
+            showImagerLauncherShortcut = prefs[Keys.SHOW_IMAGER_LAUNCHER] ?: false,
+            promptAdminFullName = prefs[Keys.PROMPT_ADMIN_FULL_NAME]?.takeIf { it.isNotBlank() } ?: "Chinoso Caleb Amechi",
+            subtitleBgStyle = prefs[Keys.SUBTITLE_BG_STYLE] ?: "GLASSY_DARK",
+            subtitleTextColor = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
+            hasCompletedIntroTour = prefs[Keys.HAS_COMPLETED_INTRO_TOUR] ?: false,
             featureDualPaneEnabled = prefs[Keys.FEAT_DUAL_PANE] ?: true,
             featureFolderTabsEnabled = prefs[Keys.FEAT_FOLDER_TABS] ?: true,
             featureBookmarksEnabled = prefs[Keys.FEAT_BOOKMARKS] ?: true,
@@ -272,6 +290,42 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setConfirmDelete(confirm: Boolean) {
         context.paneVaultDataStore.edit { it[Keys.CONFIRM_DELETE] = confirm }
+    }
+
+    suspend fun setShowVideoLauncherShortcut(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_VIDEO_LAUNCHER] = show }
+    }
+
+    suspend fun setShowMusicLauncherShortcut(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_MUSIC_LAUNCHER] = show }
+    }
+
+    suspend fun setShowValhallaLauncherShortcut(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_VALHALLA_LAUNCHER] = show }
+    }
+
+    suspend fun setShowSpFlashLauncherShortcut(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_SPFLASH_LAUNCHER] = show }
+    }
+
+    suspend fun setShowImagerLauncherShortcut(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_IMAGER_LAUNCHER] = show }
+    }
+
+    suspend fun setPromptAdminFullName(name: String) {
+        context.paneVaultDataStore.edit { it[Keys.PROMPT_ADMIN_FULL_NAME] = name.trim() }
+    }
+
+    suspend fun setSubtitleBgStyle(style: String) {
+        context.paneVaultDataStore.edit { it[Keys.SUBTITLE_BG_STYLE] = style }
+    }
+
+    suspend fun setSubtitleTextColor(color: String) {
+        context.paneVaultDataStore.edit { it[Keys.SUBTITLE_TEXT_COLOR] = color }
+    }
+
+    suspend fun setHasCompletedIntroTour(completed: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.HAS_COMPLETED_INTRO_TOUR] = completed }
     }
 
     suspend fun setLoggingEnabled(enabled: Boolean) {

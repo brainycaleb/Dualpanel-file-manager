@@ -59,6 +59,7 @@ smartException = "0.2.1"
 smbj = "0.13.0"
 jsch = "0.2.21"
 slf4jAndroid = "1.7.36"
+mlkitTextRecognition = "16.0.1"
 
 
 [libraries]
@@ -141,6 +142,7 @@ smart-exception-java = { group = "com.arthenica", name = "smart-exception-java",
 smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
 jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
 slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "slf4jAndroid" }
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 
 
 [plugins]

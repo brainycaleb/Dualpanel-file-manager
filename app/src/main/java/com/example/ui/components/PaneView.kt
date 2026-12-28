@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -85,8 +88,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -94,6 +99,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -108,9 +114,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -130,6 +140,8 @@ import com.example.data.PaneViewMode
 import com.example.data.TreeRow
 import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
+import com.example.ui.theme.PaneVaultMotion
+import com.example.ui.theme.sublimePressScale
 import java.io.File
 import java.util.Locale
 
@@ -172,6 +184,7 @@ fun PaneView(
     onToggleInlineInfo: ((String, FileNode, Boolean, Long, Long) -> Unit)? = null,
     onCopyTelemetryText: ((String, String) -> Unit)? = null,
     onNavigateHome: (() -> Unit)? = null,
+    rootGranted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPaneVaultColors.current
@@ -187,15 +200,18 @@ fun PaneView(
         animationSpec = spring(),
         label = "paneBorder"
     )
+    val isPaneRootLocked = state.backend == BackendType.ROOT && !rootGranted
     val borderColor = when {
         isDragOver -> MaterialTheme.colorScheme.tertiary
-        isActive && state.backend == BackendType.ROOT -> ext.rootAccent
+        isActive && state.backend == BackendType.ROOT && rootGranted -> ext.rootAccent
+        isActive && isPaneRootLocked -> MaterialTheme.colorScheme.outline
         isActive -> ext.activePaneBorder
         style.isGlassEnabled -> style.glassBorderColor
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val headerBgBase = when {
-        isActive && state.backend == BackendType.ROOT -> ext.rootContainer
+        isActive && state.backend == BackendType.ROOT && rootGranted -> ext.rootContainer
+        isActive && isPaneRootLocked -> MaterialTheme.colorScheme.surfaceContainerHigh
         isActive -> ext.activePaneHeader
         else -> ext.inactivePaneHeader
     }
@@ -285,11 +301,22 @@ fun PaneView(
                 if (state.backend == BackendType.ROOT) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = ext.rootAccent,
+                        imageVector = if (rootGranted) Icons.Rounded.Security else Icons.Rounded.Lock,
+                        contentDescription = if (rootGranted) "Root unlocked" else "Root locked (read-only)",
+                        tint = if (rootGranted) ext.rootAccent else MaterialTheme.colorScheme.outline,
                         modifier = Modifier.size(13.dp)
                     )
+                    if (!rootGranted && !isUltraNarrowPane) {
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "RO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = style.monoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 if (state.selectedIds.isNotEmpty()) {
@@ -497,99 +524,223 @@ fun PaneView(
                 }
             }
 
-            // Compact Browser-Style Folder Tab Strip
+            // Compact Browser-Style Folder Tab Strip (slimmer profile with pinned actions)
             if (state.tabs.isNotEmpty() && onSelectTab != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (style.isGlassEnabled) 0.78f else 1f))
+                        .padding(start = 4.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    state.tabs.forEachIndexed { idx, tab ->
-                        val isSelected = idx == state.activeTabIndex
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isSelected) ext.workingFolderHighlight.copy(alpha = 0.18f)
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .border(
-                                    width = if (isSelected) 1.dp else 0.5.dp,
-                                    color = if (isSelected) ext.workingFolderHighlight else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .clickable { onSelectTab(idx) }
-                                .testTag("${tagPrefix}_tab_$idx")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 8.dp, end = if (state.tabs.size > 1 && onCloseTab != null) 2.dp else 8.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        state.tabs.forEachIndexed { idx, tab ->
+                            val isSelected = idx == state.activeTabIndex
+                            val tabBg by animateColorAsState(
+                                targetValue = if (isSelected) ext.workingFolderHighlight.copy(alpha = if (ext.isDark) 0.22f else 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.55f else 0.75f),
+                                animationSpec = PaneVaultMotion.colorTween(160),
+                                label = "tab_bg"
+                            )
+                            val tabBorder by animateColorAsState(
+                                targetValue = if (isSelected) ext.workingFolderHighlight.copy(alpha = 0.75f)
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                animationSpec = PaneVaultMotion.colorTween(160),
+                                label = "tab_border"
+                            )
+                            val tabInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .sublimePressScale(tabInteraction, pressedScale = 0.96f)
+                                    .clickable(
+                                        interactionSource = tabInteraction,
+                                        indication = null
+                                    ) { onSelectTab(idx) }
+                                    .testTag("${tagPrefix}_tab_$idx"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = tab.label.ifBlank { "Folder" },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                                if (state.tabs.size > 1 && onCloseTab != null) {
-                                    Box(
+                                Column(
+                                    modifier = Modifier
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(tabBg)
+                                        .border(
+                                            width = if (isSelected) 0.85.dp else 0.5.dp,
+                                            color = tabBorder,
+                                            shape = RoundedCornerShape(5.dp)
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Row(
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onCloseTab(idx) },
-                                        contentAlignment = Alignment.Center
+                                            .weight(1f)
+                                            .padding(
+                                                start = 6.dp,
+                                                end = if (state.tabs.size > 1 && onCloseTab != null) 4.dp else 6.dp
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (isSelected) 5.dp else 4.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isSelected) ext.workingFolderHighlight
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                )
+                                        )
                                         Text(
-                                            text = "×",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = tab.label.ifBlank { "Folder" },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                lineHeight = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 112.dp)
+                                        )
+                                        if (state.tabs.size > 1 && onCloseTab != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable { onCloseTab(idx) }
+                                                    .padding(horizontal = 2.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "×",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 11.sp,
+                                                        lineHeight = 11.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(1.8.dp)
+                                                .background(ext.workingFolderHighlight)
                                         )
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Hairline divider separating scrolling tabs from pinned controls
+                    if (onAddTab != null || (onToggleBookmark != null && state.currentPath.isNotBlank())) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        )
+                    }
+
+                    if (state.tabs.size > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = ext.workingFolderHighlight.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(end = 2.dp)
+                        ) {
+                            Text(
+                                text = "${state.tabs.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = style.monoFontFamily
+                                ),
+                                color = ext.workingFolderHighlight,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
                     if (onAddTab != null) {
+                        val addInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClick = onAddTab)
+                                .sublimePressScale(addInteraction, pressedScale = 0.90f)
+                                .clip(RoundedCornerShape(5.dp))
+                                .clickable(interactionSource = addInteraction, indication = null, onClick = onAddTab)
                                 .testTag("${tagPrefix}_add_tab_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "+",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = ext.badgeAccent
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = ext.badgeAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(0.5.dp, ext.badgeAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "+",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 13.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = ext.badgeAccent
+                                    )
+                                }
+                            }
                         }
                     }
+
                     if (onToggleBookmark != null && state.currentPath.isNotBlank()) {
+                        val starInteraction = remember { MutableInteractionSource() }
+                        val starColor by animateColorAsState(
+                            targetValue = if (isBookmarked) ext.badgeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = PaneVaultMotion.colorTween(160),
+                            label = "tab_star_color"
+                        )
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClick = onToggleBookmark)
+                                .sublimePressScale(starInteraction, pressedScale = 0.90f)
+                                .clip(RoundedCornerShape(5.dp))
+                                .clickable(interactionSource = starInteraction, indication = null, onClick = onToggleBookmark)
                                 .testTag("${tagPrefix}_bookmark_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = if (isBookmarked) "★" else "☆",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isBookmarked) ext.badgeAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = if (isBookmarked) ext.badgeAccent.copy(alpha = 0.16f) else Color.Transparent,
+                                border = if (isBookmarked) BorderStroke(0.5.dp, ext.badgeAccent.copy(alpha = 0.45f)) else null,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (isBookmarked) "★" else "☆",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 12.sp,
+                                            lineHeight = 12.sp
+                                        ),
+                                        color = starColor
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), thickness = 0.5.dp)
             }
 
             // Target Path Bar (shows exact focused folder or archive destination with glowing highlight)
@@ -774,7 +925,7 @@ fun PaneView(
             }
             AnimatedVisibility(visible = state.isSearchVisible) {
                 val matchCount = if (state.viewMode == PaneViewMode.TREE) {
-                    state.treeRows.count { !it.isDriveRoot }
+                    state.treeRows.count { it.isSearchMatch }
                 } else {
                     state.files.size
                 }
@@ -971,8 +1122,20 @@ fun PaneView(
                         }
                     }
             ) {
-                when (state.viewMode) {
+                AnimatedContent(
+                    targetState = state.viewMode,
+                    transitionSpec = { PaneVaultMotion.viewModeTransform() },
+                    label = "pane_view_mode_transition"
+                ) { activeViewMode ->
+                when (activeViewMode) {
                     PaneViewMode.TREE -> {
+                        val highlightSets = remember(state.treeRows, state.selectedIds, state.focusedDirKey) {
+                            computeDescendantHighlightSets(
+                                rows = state.treeRows,
+                                selectedIds = state.selectedIds,
+                                focusedDirKey = state.focusedDirKey
+                            )
+                        }
                         LazyColumn(
                             contentPadding = PaddingValues(vertical = 4.dp),
                             modifier = Modifier
@@ -993,15 +1156,23 @@ fun PaneView(
                             ) { row ->
                                 val infoKey = if (row.isDriveRoot) "drive:${row.key}" else "node:${row.node.id}"
                                 val isInfoExpanded = infoKey in state.expandedInfoKeys
+                                val isDirectlySelected = !row.isDriveRoot && row.node.id in state.selectedIds
+                                val isFocusedDir = row.key == state.focusedDirKey
+                                val isDescendantOfSelected = row.key in highlightSets.descendantsOfSelected
+                                val isDescendantOfFocusedDir = row.key in highlightSets.descendantsOfFocusedDir
                                 VaultTreeRow(
                                     row = row,
-                                    isSelected = !row.isDriveRoot && row.node.id in state.selectedIds,
-                                    isFocusedDir = row.key == state.focusedDirKey,
+                                    isSelected = isDirectlySelected,
+                                    isFocusedDir = isFocusedDir,
+                                    isDescendantOfSelected = isDescendantOfSelected,
+                                    isDescendantOfFocusedDir = isDescendantOfFocusedDir,
+                                    searchQuery = state.searchQuery,
                                     isActivePane = isActive,
                                     isLastFocusedNode = !row.isDriveRoot && row.node.id == state.lastFocusedNodeId,
                                     selectionMode = state.selectedIds.isNotEmpty(),
                                     isCompact = isNarrowPane,
                                     isUltraNarrow = isUltraNarrowPane,
+                                    isLockedRoot = row.node.backend == BackendType.ROOT && !rootGranted,
                                     showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
                                     isInfoExpanded = isInfoExpanded,
                                     telemetry = inlineTelemetry[infoKey],
@@ -1060,6 +1231,7 @@ fun PaneView(
                                         node = node,
                                         isSelected = node.id in state.selectedIds,
                                         isFocused = node.id == state.lastFocusedNodeId,
+                                        isLockedRoot = node.backend == BackendType.ROOT && !rootGranted,
                                         showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
                                         isInfoExpanded = isInfoExpanded,
                                         telemetry = inlineTelemetry[infoKey],
@@ -1121,6 +1293,7 @@ fun PaneView(
                                         selectionMode = state.selectedIds.isNotEmpty(),
                                         isCompact = isNarrowPane,
                                         isUltraNarrow = isUltraNarrowPane,
+                                        isLockedRoot = node.backend == BackendType.ROOT && !rootGranted,
                                         showInfoToggle = showInlineInfoToggle && onToggleInlineInfo != null,
                                         isInfoExpanded = isInfoExpanded,
                                         telemetry = inlineTelemetry[infoKey],
@@ -1140,6 +1313,7 @@ fun PaneView(
                             }
                         }
                     }
+                }
                 }
 
                 if (swipeBackDx > 6f) {
@@ -1232,13 +1406,116 @@ fun PaneView(
     }
 }
 
+private data class TreeDescendantHighlights(
+    val descendantsOfSelected: Set<String> = emptySet(),
+    val descendantsOfFocusedDir: Set<String> = emptySet()
+)
+
+/**
+ * Computes separate descendant highlight sets for normal selection and active focused folder
+ * without ever mutating [selectedIds]. Works recursively to arbitrary nesting depth.
+ */
+private fun computeDescendantHighlightSets(
+    rows: List<TreeRow>,
+    selectedIds: Set<String>,
+    focusedDirKey: String?
+): TreeDescendantHighlights {
+    if (rows.isEmpty() || (selectedIds.isEmpty() && focusedDirKey == null)) {
+        return TreeDescendantHighlights()
+    }
+    val parentByKey = HashMap<String, String?>(rows.size)
+    val idByKey = HashMap<String, String>(rows.size)
+    val keyIsContainer = HashMap<String, Boolean>(rows.size)
+    rows.forEach { row ->
+        parentByKey[row.key] = row.parentKey
+        idByKey[row.key] = row.node.id
+        keyIsContainer[row.key] = row.isDriveRoot || row.node.isDirectory || row.isArchiveContainer
+    }
+    val descSelected = HashSet<String>()
+    val descFocused = HashSet<String>()
+    rows.forEach { row ->
+        var cursor = row.parentKey
+        var hops = 0
+        var matchedSelected = false
+        var matchedFocused = false
+        while (cursor != null && hops < 64 && (!matchedSelected || !matchedFocused)) {
+            val isContainer = keyIsContainer[cursor] == true
+            if (isContainer) {
+                val ancestorNodeId = idByKey[cursor]
+                if (!matchedSelected && selectedIds.isNotEmpty() && ancestorNodeId != null && ancestorNodeId in selectedIds) {
+                    matchedSelected = true
+                }
+                if (!matchedFocused && focusedDirKey != null && cursor == focusedDirKey) {
+                    matchedFocused = true
+                }
+            }
+            cursor = parentByKey[cursor]
+            hops++
+        }
+        if (matchedSelected) descSelected.add(row.key)
+        if (matchedFocused) descFocused.add(row.key)
+    }
+    return TreeDescendantHighlights(
+        descendantsOfSelected = descSelected,
+        descendantsOfFocusedDir = descFocused
+    )
+}
+
+/**
+ * Shifts a color's HSV hue so a selected folder containing children gets a distinct luminous hue
+ * relative to idle or empty folders while harmonizing with the active theme palette.
+ */
+private fun shiftColorHue(
+    color: Color,
+    hueShiftDegrees: Float,
+    saturationBoost: Float = 1.15f,
+    valueFloor: Float = 0f
+): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    hsv[0] = (hsv[0] + hueShiftDegrees + 360f) % 360f
+    hsv[1] = (hsv[1] * saturationBoost).coerceIn(0.28f, 0.92f)
+    if (valueFloor > 0f && hsv[2] < valueFloor) hsv[2] = valueFloor
+    return Color(android.graphics.Color.HSVToColor((color.alpha * 255f).toInt().coerceIn(0, 255), hsv))
+}
+
+private fun buildHighlightedNodeName(
+    name: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color
+): AnnotatedString {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return AnnotatedString(name)
+    return buildAnnotatedString {
+        append(name)
+        var start = 0
+        while (start < name.length) {
+            val idx = name.indexOf(trimmed, startIndex = start, ignoreCase = true)
+            if (idx < 0) break
+            val end = (idx + trimmed.length).coerceAtMost(name.length)
+            addStyle(
+                style = SpanStyle(
+                    background = highlightBg,
+                    color = highlightFg,
+                    fontWeight = FontWeight.Bold
+                ),
+                start = idx,
+                end = end
+            )
+            start = end
+        }
+    }
+}
+
 /**
  * Modern PaneVault hierarchical tree row featuring:
- * - Soft curved Canvas branch connectors at every ancestor depth
- * - Spring-animated chevron disclosure pills for drives, folders, and archives
- * - Rounded card-lite focus highlight with left accent strip
- * - Distinct inline badges for archive containers and virtual entries
- * - Clean right-aligned monospace metadata pills
+ * - Three cleanly separated highlight states:
+ *   1. Selected (direct click/multi-select & focused current directory)
+ *   2. Descendant (recursive subtree highlight from a selected/focused ancestor without mutating selectedIds)
+ *   3. Search Match (direct matches & ancestor propagation from deep matches)
+ * - Hue-shifted background with diagonal glossy shine on selected folders containing files/folders
+ * - Soft curved Canvas branch connectors colored by highlight state
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1246,11 +1523,15 @@ private fun VaultTreeRow(
     row: TreeRow,
     isSelected: Boolean,
     isFocusedDir: Boolean,
+    isDescendantOfSelected: Boolean,
+    isDescendantOfFocusedDir: Boolean,
+    searchQuery: String,
     isActivePane: Boolean,
     isLastFocusedNode: Boolean,
     selectionMode: Boolean,
     isCompact: Boolean,
     isUltraNarrow: Boolean = false,
+    isLockedRoot: Boolean = false,
     showInfoToggle: Boolean,
     isInfoExpanded: Boolean,
     telemetry: InlineTelemetry?,
@@ -1269,377 +1550,701 @@ private fun VaultTreeRow(
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val baseHeightDp = ((if (row.isDriveRoot) 48f else 40f) * listScale).coerceIn(36f, 68f).dp
     val rowCorner = RoundedCornerShape(if (row.isDriveRoot) 10.dp else 8.dp)
+
+    // Semantic highlight palettes for the three separate states:
     val wfAccent = ext.workingFolderHighlight
-    val guideColor = if (isFocusedDir && isActivePane) wfAccent.copy(alpha = 0.80f) else ext.treeLineColor.copy(alpha = if (isFocusedDir) 0.72f else 0.42f)
+    val currentDirPopulated = isFocusedDir && (row.node.isDirectory || row.isArchiveContainer || row.isDriveRoot) && row.hasChildren
+    val currentDirHueAccent = remember(wfAccent, ext.isDark) {
+        shiftColorHue(
+            color = wfAccent,
+            hueShiftDegrees = -38f,
+            saturationBoost = if (ext.isDark) 1.18f else 1.12f,
+            valueFloor = if (ext.isDark) 0.78f else 0.56f
+        )
+    }
+    val activeDirAccent = if (currentDirPopulated) currentDirHueAccent else wfAccent
+    val descendantDirAccent = remember(wfAccent, ext.isDark) {
+        shiftColorHue(
+            color = wfAccent,
+            hueShiftDegrees = -38f,
+            saturationBoost = 1.05f,
+            valueFloor = if (ext.isDark) 0.70f else 0.52f
+        )
+    }
+    val searchAccent = ext.archiveColor
+    val isDirectSearchMatch = row.isSearchMatch && searchQuery.isNotBlank()
+    val isSearchAncestor = row.hasSearchMatchDescendant && !isDirectSearchMatch && searchQuery.isNotBlank()
+
+    // Direct selection & current directory states always stay distinct from Descendant and Search Match
+    val showAsSelected = isSelected
+    val showAsFocusedDir = isFocusedDir
+    val showAsDescendant = !showAsSelected && !showAsFocusedDir && (isDescendantOfSelected || isDescendantOfFocusedDir)
+    val showAsIndependentFile = !row.node.isDirectory && !row.isDriveRoot && !showAsSelected && isLastFocusedNode
+
+    val guideColor = when {
+        isDirectSearchMatch || isSearchAncestor -> searchAccent.copy(alpha = 0.78f)
+        isDescendantOfSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+        showAsFocusedDir && isActivePane -> activeDirAccent.copy(alpha = 0.88f)
+        isDescendantOfFocusedDir -> descendantDirAccent.copy(alpha = if (isActivePane) 0.70f else 0.45f)
+        showAsFocusedDir -> activeDirAccent.copy(alpha = 0.70f)
+        else -> ext.treeLineColor.copy(alpha = 0.40f)
+    }
+
     val indentWidthDp = when {
         isUltraNarrow -> 10.dp
         isCompact -> 14.dp
         else -> 18.dp
     }
-    val folderTint = ext.folderColor
+    val folderTint = when {
+        row.isVirtualArchiveEntry -> ext.archiveColor.copy(alpha = 0.9f)
+        currentDirPopulated -> currentDirHueAccent
+        isDescendantOfFocusedDir && !showAsSelected -> descendantDirAccent.copy(alpha = 0.90f)
+        isSearchAncestor -> searchAccent
+        else -> ext.folderColor
+    }
     val infoAccent = when {
         row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
         row.isArchiveContainer -> ext.archiveColor
-        isFocusedDir -> wfAccent
+        showAsFocusedDir -> activeDirAccent
+        isDirectSearchMatch || isSearchAncestor -> searchAccent
         row.node.isDirectory -> folderTint
         else -> ext.badgeAccent
     }
-    val rowBg = when {
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.64f else 0.80f)
-        isFocusedDir && isActivePane -> wfAccent.copy(alpha = if (style.isGlassEnabled) 0.24f else 0.16f)
-        isFocusedDir -> wfAccent.copy(alpha = if (style.isGlassEnabled) 0.12f else 0.08f)
-        isLastFocusedNode -> wfAccent.copy(alpha = 0.09f)
-        isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f)
-        row.isDriveRoot -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.56f else 0.92f)
-        else -> Color.Transparent
+
+    // Background brush gives selected populated folders a distinct shifted hue + aesthetic luminous shine
+    val rowBgBrush: Brush = when {
+        showAsSelected -> Brush.horizontalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.72f else 0.88f),
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (style.isGlassEnabled) 0.50f else 0.68f)
+            )
+        )
+        currentDirPopulated && isActivePane -> Brush.linearGradient(
+            colors = listOf(
+                currentDirHueAccent.copy(alpha = if (ext.isDark) 0.30f else 0.22f),
+                activeDirAccent.copy(alpha = if (ext.isDark) 0.16f else 0.11f),
+                wfAccent.copy(alpha = if (ext.isDark) 0.22f else 0.15f)
+            )
+        )
+        currentDirPopulated -> Brush.linearGradient(
+            colors = listOf(
+                currentDirHueAccent.copy(alpha = if (ext.isDark) 0.18f else 0.13f),
+                wfAccent.copy(alpha = if (ext.isDark) 0.10f else 0.07f)
+            )
+        )
+        showAsFocusedDir && isActivePane -> Brush.horizontalGradient(
+            colors = listOf(
+                wfAccent.copy(alpha = if (style.isGlassEnabled) 0.26f else 0.18f),
+                wfAccent.copy(alpha = if (style.isGlassEnabled) 0.14f else 0.09f)
+            )
+        )
+        showAsFocusedDir -> SolidColor(wfAccent.copy(alpha = if (style.isGlassEnabled) 0.12f else 0.08f))
+        isDirectSearchMatch -> Brush.horizontalGradient(
+            colors = listOf(
+                searchAccent.copy(alpha = if (ext.isDark) 0.24f else 0.18f),
+                searchAccent.copy(alpha = if (ext.isDark) 0.10f else 0.07f)
+            )
+        )
+        showAsDescendant && isDescendantOfSelected -> SolidColor(
+            MaterialTheme.colorScheme.primary.copy(alpha = if (style.isGlassEnabled) 0.13f else 0.085f)
+        )
+        showAsDescendant && isDescendantOfFocusedDir -> SolidColor(
+            descendantDirAccent.copy(alpha = if (style.isGlassEnabled) 0.11f else 0.07f)
+        )
+        isSearchAncestor -> SolidColor(searchAccent.copy(alpha = if (ext.isDark) 0.09f else 0.06f))
+        showAsIndependentFile -> SolidColor(wfAccent.copy(alpha = 0.10f))
+        isHovered -> SolidColor(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f))
+        row.isDriveRoot -> SolidColor(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (style.isGlassEnabled) 0.56f else 0.92f))
+        else -> SolidColor(Color.Transparent)
     }
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-        isFocusedDir && isActivePane -> wfAccent.copy(alpha = 0.52f)
-        isFocusedDir -> wfAccent.copy(alpha = 0.28f)
-        isLastFocusedNode -> wfAccent.copy(alpha = 0.26f)
-        row.isDriveRoot -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        else -> Color.Transparent
+
+    val borderBrush: Brush? = when {
+        showAsSelected -> SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.68f))
+        currentDirPopulated && isActivePane -> Brush.linearGradient(
+            colors = listOf(
+                currentDirHueAccent.copy(alpha = 0.85f),
+                Color.White.copy(alpha = if (ext.isDark) 0.45f else 0.65f),
+                wfAccent.copy(alpha = 0.60f)
+            )
+        )
+        currentDirPopulated -> SolidColor(currentDirHueAccent.copy(alpha = 0.46f))
+        showAsFocusedDir && isActivePane -> SolidColor(wfAccent.copy(alpha = 0.55f))
+        showAsFocusedDir -> SolidColor(wfAccent.copy(alpha = 0.28f))
+        isDirectSearchMatch -> SolidColor(searchAccent.copy(alpha = 0.68f))
+        isSearchAncestor -> SolidColor(searchAccent.copy(alpha = 0.30f))
+        showAsDescendant && isDescendantOfSelected -> SolidColor(MaterialTheme.colorScheme.primary.copy(alpha = 0.20f))
+        showAsDescendant && isDescendantOfFocusedDir && isHovered -> SolidColor(descendantDirAccent.copy(alpha = 0.28f))
+        showAsIndependentFile -> SolidColor(wfAccent.copy(alpha = 0.30f))
+        row.isDriveRoot -> SolidColor(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        else -> null
+    }
+    val borderWidth = when {
+        showAsSelected || (currentDirPopulated && isActivePane) -> 1.15.dp
+        showAsFocusedDir && isActivePane -> 1.dp
+        isDirectSearchMatch -> 0.95.dp
+        else -> 0.75.dp
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isLockedRoot) 0.50f else 1f)
             .padding(
                 horizontal = if (row.isDriveRoot) 6.dp else 4.dp,
                 vertical = if (row.isDriveRoot) 3.dp else 1.dp
             )
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = baseHeightDp)
-                .onGloballyPositioned { rowCoords = it }
+                .sublimePressScale(interactionSource, pressedScale = 0.988f)
                 .clip(rowCorner)
-                .background(rowBg)
+                .background(rowBgBrush)
                 .then(
-                    if (borderColor != Color.Transparent) {
-                        Modifier.border(if (isFocusedDir && isActivePane) 1.dp else 0.85.dp, borderColor, rowCorner)
+                    if (borderBrush != null) {
+                        Modifier.border(borderWidth, borderBrush, rowCorner)
                     } else {
                         Modifier
                     }
                 )
-                .desktopPointerItem(
-                    interactionSource = interactionSource,
-                    onSecondaryClick = {
-                        val pos = rowCoords?.positionInWindow()
-                        onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
-                    },
-                    onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
-                    onCtrlClick = { if (!row.isDriveRoot) onToggleSelect() },
-                    onShiftClick = { if (!row.isDriveRoot) onRangeSelect() },
-                    key1 = row.key
-                )
-                .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = androidx.compose.material3.ripple(),
-                    onClick = onClick,
-                    onLongClick = {
-                        val pos = rowCoords?.positionInWindow()
-                        onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
-                    }
-                )
-                .padding(end = 8.dp)
-                .testTag("tree_row_${row.node.name}"),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Prominent glowing left accent strip for active working folder / focused item
-            if ((isFocusedDir || isLastFocusedNode) && !row.isDriveRoot) {
+            // Aesthetic diagonal top sheen & luminous glow strictly for the selected/current folder containing items
+            if (currentDirPopulated) {
                 Box(
                     modifier = Modifier
-                        .width(if (isFocusedDir && isActivePane) 3.5.dp else 2.5.dp)
-                        .height(baseHeightDp * if (isFocusedDir) 0.64f else 0.44f)
-                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
-                        .background(if (isFocusedDir && isActivePane) wfAccent else wfAccent.copy(alpha = 0.55f))
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (ext.isDark) 0.14f else 0.38f),
+                                    Color.Transparent,
+                                    currentDirHueAccent.copy(alpha = if (ext.isDark) 0.08f else 0.05f)
+                                )
+                            )
+                        )
                 )
-                Spacer(modifier = Modifier.width(3.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    currentDirHueAccent.copy(alpha = if (isActivePane) 0.85f else 0.45f),
+                                    Color.White.copy(alpha = if (ext.isDark) 0.60f else 0.85f),
+                                    currentDirHueAccent.copy(alpha = if (isActivePane) 0.75f else 0.40f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
             }
 
-            // Smooth curved branch guides drawn with Canvas
-            if (row.depth > 0) {
-                Row(modifier = Modifier.height(baseHeightDp)) {
-                    for (col in 0 until row.depth) {
-                        val isCurrentConnector = col == row.depth - 1
-                        val ancestorContinues = if (!isCurrentConnector) {
-                            row.ancestorContinues.getOrElse(col) { false }
-                        } else {
-                            false
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = baseHeightDp)
+                    .onGloballyPositioned { rowCoords = it }
+                    .desktopPointerItem(
+                        interactionSource = interactionSource,
+                        onSecondaryClick = {
+                            val pos = rowCoords?.positionInWindow()
+                            onLongClickAt(pos?.x?.plus(80)?.toInt(), pos?.y?.plus(24)?.toInt())
+                        },
+                        onSecondaryClickAt = { wx, wy -> onLongClickAt(wx, wy) },
+                        onCtrlClick = { if (!row.isDriveRoot) onToggleSelect() },
+                        onShiftClick = { if (!row.isDriveRoot) onRangeSelect() },
+                        key1 = row.key
+                    )
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onClick,
+                        onLongClick = {
+                            val pos = rowCoords?.positionInWindow()
+                            onLongClickAt(pos?.x?.plus(96)?.toInt(), pos?.y?.plus(28)?.toInt())
                         }
-                        Canvas(
-                            modifier = Modifier
-                                .width(indentWidthDp)
-                                .fillMaxHeight()
-                        ) {
-                            val cx = size.width * 0.5f
-                            val cy = size.height * 0.5f
-                            val strokeW = 1.15.dp.toPx()
-                            val curveRadius = minOf(size.width * 0.42f, cy * 0.55f)
-                            if (isCurrentConnector) {
-                                val elbowPath = Path().apply {
-                                    moveTo(cx, 0f)
-                                    lineTo(cx, (cy - curveRadius).coerceAtLeast(0f))
-                                    quadraticTo(
-                                        cx, cy,
-                                        (cx + curveRadius).coerceAtMost(size.width), cy
+                    )
+                    .padding(end = 8.dp)
+                    .testTag("tree_row_${row.node.name}"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Left edge indicator distinguishes Selected, Current Dir, Descendant, and Search Match cleanly
+                val stripColor = when {
+                    showAsSelected -> MaterialTheme.colorScheme.primary
+                    showAsFocusedDir && isActivePane -> activeDirAccent
+                    showAsFocusedDir -> activeDirAccent.copy(alpha = 0.60f)
+                    isDirectSearchMatch -> searchAccent
+                    showAsIndependentFile -> wfAccent.copy(alpha = 0.72f)
+                    showAsDescendant && isDescendantOfSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    showAsDescendant && isDescendantOfFocusedDir -> descendantDirAccent.copy(alpha = 0.40f)
+                    isSearchAncestor -> searchAccent.copy(alpha = 0.50f)
+                    else -> Color.Transparent
+                }
+                if (stripColor != Color.Transparent && !row.isDriveRoot) {
+                    val animatedStripColor by animateColorAsState(
+                        targetValue = stripColor,
+                        animationSpec = PaneVaultMotion.colorTween(160),
+                        label = "tree_strip_color"
+                    )
+                    val stripWidth = when {
+                        showAsSelected || (currentDirPopulated && isActivePane) -> 3.5.dp
+                        showAsFocusedDir || isDirectSearchMatch -> 3.dp
+                        showAsDescendant || isSearchAncestor -> 2.dp
+                        else -> 2.5.dp
+                    }
+                    val stripHeightFraction = when {
+                        showAsSelected || currentDirPopulated -> 0.72f
+                        showAsFocusedDir || isDirectSearchMatch -> 0.62f
+                        showAsDescendant -> 0.85f
+                        else -> 0.48f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(stripWidth)
+                            .height(baseHeightDp * stripHeightFraction)
+                            .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                            .background(
+                                if (currentDirPopulated && isActivePane) {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (ext.isDark) 0.70f else 0.85f),
+                                            currentDirHueAccent,
+                                            wfAccent
+                                        )
                                     )
-                                    lineTo(size.width - 1.dp.toPx(), cy)
+                                } else {
+                                    SolidColor(animatedStripColor)
                                 }
-                                drawPath(
-                                    path = elbowPath,
-                                    color = guideColor,
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                )
-                                if (!row.isLastChild) {
-                                    drawLine(
+                            )
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                }
+
+                // Smooth curved branch guides drawn with Canvas
+                if (row.depth > 0) {
+                    Row(modifier = Modifier.height(baseHeightDp)) {
+                        for (col in 0 until row.depth) {
+                            val isCurrentConnector = col == row.depth - 1
+                            val ancestorContinues = if (!isCurrentConnector) {
+                                row.ancestorContinues.getOrElse(col) { false }
+                            } else {
+                                false
+                            }
+                            Canvas(
+                                modifier = Modifier
+                                    .width(indentWidthDp)
+                                    .fillMaxHeight()
+                            ) {
+                                val cx = size.width * 0.5f
+                                val cy = size.height * 0.5f
+                                val strokeW = if (isDirectSearchMatch || isSearchAncestor || (isDescendantOfFocusedDir && isActivePane)) 1.35.dp.toPx() else 1.15.dp.toPx()
+                                val curveRadius = minOf(size.width * 0.42f, cy * 0.55f)
+                                if (isCurrentConnector) {
+                                    val elbowPath = Path().apply {
+                                        moveTo(cx, 0f)
+                                        lineTo(cx, (cy - curveRadius).coerceAtLeast(0f))
+                                        quadraticTo(
+                                            cx, cy,
+                                            (cx + curveRadius).coerceAtMost(size.width), cy
+                                        )
+                                        lineTo(size.width - 1.dp.toPx(), cy)
+                                    }
+                                    drawPath(
+                                        path = elbowPath,
                                         color = guideColor,
-                                        start = Offset(cx, (cy - curveRadius).coerceAtLeast(0f)),
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                    )
+                                    if (!row.isLastChild) {
+                                        drawLine(
+                                            color = guideColor,
+                                            start = Offset(cx, (cy - curveRadius).coerceAtLeast(0f)),
+                                            end = Offset(cx, size.height),
+                                            strokeWidth = strokeW,
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                } else if (ancestorContinues) {
+                                    drawLine(
+                                        color = guideColor.copy(alpha = 0.55f),
+                                        start = Offset(cx, 0f),
                                         end = Offset(cx, size.height),
                                         strokeWidth = strokeW,
                                         cap = StrokeCap.Round
                                     )
                                 }
-                            } else if (ancestorContinues) {
-                                drawLine(
-                                    color = guideColor.copy(alpha = 0.55f),
-                                    start = Offset(cx, 0f),
-                                    end = Offset(cx, size.height),
-                                    strokeWidth = strokeW,
-                                    cap = StrokeCap.Round
-                                )
                             }
                         }
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
-            } else {
-                Spacer(modifier = Modifier.width(8.dp))
-            }
 
-            // Rounded animated chevron disclosure indicator on drives, folders, and archives
-            if (row.isDriveRoot || row.node.isDirectory || row.isArchiveContainer) {
-                Box(
-                    modifier = Modifier.size(18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (row.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.6.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        TreeDisclosureChevron(
-                            expanded = row.isExpanded,
-                            isActive = isFocusedDir || row.isExpanded,
-                            accentColor = if (row.isArchiveContainer) ext.archiveColor else MaterialTheme.colorScheme.primary,
-                            idleColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(if (showInfoToggle) 2.dp else 5.dp))
-            } else if (!showInfoToggle) {
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-
-            if (showInfoToggle) {
-                InlineInfoTogglePoint(
-                    expanded = isInfoExpanded,
-                    isLoading = telemetry?.isLoading == true,
-                    accentColor = infoAccent,
-                    itemName = row.node.name,
-                    onClick = onToggleInfo,
-                    tag = "info_toggle_tree_${row.node.name}"
-                )
-            }
-
-            val iconSizeDp = ((if (isCompact) 19f else 21f) * listScale).coerceIn(16f, 34f)
-            // Node Icon (Drive badge / Open-Closed Folder / Archive Container / Thumbnail)
-            when {
-                row.isDriveRoot -> {
-                    val driveIcon = when {
-                        row.node.backend == BackendType.ROOT -> Icons.Rounded.Security
-                        row.node.backend == BackendType.SAF -> Icons.Rounded.PhoneAndroid
-                        else -> Icons.Rounded.Storage
-                    }
-                    val driveColor = when {
-                        row.node.backend == BackendType.ROOT -> ext.rootAccent
-                        row.node.backend == BackendType.SAF -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.primary
-                    }
+                // Rounded animated chevron disclosure indicator on drives, folders, and archives
+                if (row.isDriveRoot || row.node.isDirectory || row.isArchiveContainer) {
                     Box(
-                        modifier = Modifier
-                            .size((iconSizeDp + 7f).dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(driveColor.copy(alpha = 0.14f)),
+                        modifier = Modifier.size(18.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = driveIcon,
-                            contentDescription = null,
-                            tint = driveColor,
-                            modifier = Modifier.size((iconSizeDp - 2f).dp)
-                        )
+                        if (row.isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.6.dp,
+                                color = if (currentDirPopulated) currentDirHueAccent else MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            TreeDisclosureChevron(
+                                expanded = row.isExpanded,
+                                isActive = showAsFocusedDir || row.isExpanded || isSearchAncestor,
+                                accentColor = when {
+                                    row.isArchiveContainer -> ext.archiveColor
+                                    currentDirPopulated -> currentDirHueAccent
+                                    isSearchAncestor -> searchAccent
+                                    else -> MaterialTheme.colorScheme.primary
+                                },
+                                idleColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.width(if (showInfoToggle) 2.dp else 5.dp))
+                } else if (!showInfoToggle) {
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
-                row.isArchiveContainer -> {
-                    val archTint = ext.archiveColor
-                    Box(
-                        modifier = Modifier
-                            .size((iconSizeDp + 5f).dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(archTint.copy(alpha = if (row.isExpanded) 0.22f else 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.FolderZip,
-                            contentDescription = null,
-                            tint = archTint,
-                            modifier = Modifier.size((iconSizeDp - 2f).dp)
-                        )
-                    }
-                }
-                row.node.isDirectory -> {
-                    Icon(
-                        imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = if (row.isVirtualArchiveEntry) ext.archiveColor.copy(alpha = 0.9f) else folderTint,
-                        modifier = Modifier.size(iconSizeDp.dp)
+
+                if (showInfoToggle) {
+                    InlineInfoTogglePoint(
+                        expanded = isInfoExpanded,
+                        isLoading = telemetry?.isLoading == true,
+                        accentColor = infoAccent,
+                        itemName = row.node.name,
+                        onClick = onToggleInfo,
+                        tag = "info_toggle_tree_${row.node.name}"
                     )
                 }
-                else -> {
-                    FileThumbnail(node = row.node, sizeDp = iconSizeDp.toInt())
-                }
-            }
 
-            Spacer(modifier = Modifier.width(if (isUltraNarrow) 4.dp else 8.dp))
-
-            // Node Name + Optional Drive Capacity Bar / Inline Error
-            Column(modifier = Modifier.weight(1f)) {
-                val baseTitleStyle = when {
-                    row.isDriveRoot -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    row.node.isDirectory || row.isArchiveContainer -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    else -> MaterialTheme.typography.bodyMedium
+                val iconSizeDp = ((if (isCompact) 19f else 21f) * listScale).coerceIn(16f, 34f)
+                // Node Icon (Drive badge / Open-Closed Folder / Archive Container / Thumbnail)
+                when {
+                    row.isDriveRoot -> {
+                        val driveIcon = when {
+                            row.node.backend == BackendType.ROOT && isLockedRoot -> Icons.Rounded.Lock
+                            row.node.backend == BackendType.ROOT -> Icons.Rounded.Security
+                            row.node.backend == BackendType.SAF -> Icons.Rounded.PhoneAndroid
+                            else -> Icons.Rounded.Storage
+                        }
+                        val driveColor = when {
+                            isLockedRoot -> MaterialTheme.colorScheme.outline
+                            isSearchAncestor -> searchAccent
+                            currentDirPopulated -> currentDirHueAccent
+                            row.node.backend == BackendType.ROOT -> ext.rootAccent
+                            row.node.backend == BackendType.SAF -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size((iconSizeDp + 7f).dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(driveColor.copy(alpha = if (currentDirPopulated || isSearchAncestor) 0.22f else 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = driveIcon,
+                                contentDescription = null,
+                                tint = driveColor,
+                                modifier = Modifier.size((iconSizeDp - 2f).dp)
+                            )
+                        }
+                    }
+                    row.isArchiveContainer -> {
+                        val archTint = if (currentDirPopulated) currentDirHueAccent else ext.archiveColor
+                        Box(
+                            modifier = Modifier
+                                .size((iconSizeDp + 5f).dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(archTint.copy(alpha = if (row.isExpanded || currentDirPopulated) 0.24f else 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.FolderZip,
+                                contentDescription = null,
+                                tint = archTint,
+                                modifier = Modifier.size((iconSizeDp - 2f).dp)
+                            )
+                        }
+                    }
+                    row.node.isDirectory -> {
+                        val showHalo = currentDirPopulated || isSearchAncestor || isDirectSearchMatch
+                        if (showHalo) {
+                            Box(
+                                modifier = Modifier
+                                    .size((iconSizeDp + 6f).dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(
+                                        when {
+                                            currentDirPopulated -> currentDirHueAccent.copy(alpha = if (ext.isDark) 0.26f else 0.18f)
+                                            else -> searchAccent.copy(alpha = if (ext.isDark) 0.22f else 0.15f)
+                                        }
+                                    )
+                                    .border(
+                                        0.75.dp,
+                                        when {
+                                            currentDirPopulated -> currentDirHueAccent.copy(alpha = 0.60f)
+                                            else -> searchAccent.copy(alpha = 0.50f)
+                                        },
+                                        RoundedCornerShape(7.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = if (currentDirPopulated) currentDirHueAccent else searchAccent,
+                                    modifier = Modifier.size((iconSizeDp - 2f).dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (row.isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = folderTint,
+                                modifier = Modifier.size(iconSizeDp.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        FileThumbnail(node = row.node, sizeDp = iconSizeDp.toInt())
+                    }
                 }
-                Text(
-                    text = row.node.name,
-                    style = baseTitleStyle.copy(
-                        fontSize = baseTitleStyle.fontSize * listScale,
-                        lineHeight = baseTitleStyle.lineHeight * listScale
-                    ),
-                    color = when {
+
+                Spacer(modifier = Modifier.width(if (isUltraNarrow) 4.dp else 8.dp))
+
+                // Node Name + Optional Substring Search Highlight + Drive Capacity Bar / Inline Error
+                Column(modifier = Modifier.weight(1f)) {
+                    val baseTitleStyle = when {
+                        row.isDriveRoot -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        row.node.isDirectory || row.isArchiveContainer || showAsSelected || isDirectSearchMatch ->
+                            MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        else -> MaterialTheme.typography.bodyMedium
+                    }
+                    val titleColor = when {
+                        isLockedRoot -> MaterialTheme.colorScheme.onSurfaceVariant
+                        showAsSelected -> MaterialTheme.colorScheme.onPrimaryContainer
                         row.isDriveRoot && row.node.backend == BackendType.ROOT -> ext.rootAccent
-                        isFocusedDir -> wfAccent
-                        isLastFocusedNode -> wfAccent
+                        currentDirPopulated -> currentDirHueAccent
+                        showAsFocusedDir -> wfAccent
+                        isDirectSearchMatch -> searchAccent
+                        showAsIndependentFile -> wfAccent
+                        isSearchAncestor -> searchAccent.copy(alpha = 0.92f)
                         row.isArchiveContainer && row.isExpanded -> ext.archiveColor
                         else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (row.isDriveRoot && row.totalBytes > 0L) {
-                    val usedFraction = ((row.totalBytes - row.freeBytes).toFloat() / row.totalBytes.toFloat()).coerceIn(0f, 1f)
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LinearProgressIndicator(
-                            progress = { usedFraction },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(4.dp)),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    }
+                    val displayName = if (isDirectSearchMatch) {
+                        buildHighlightedNodeName(
+                            name = row.node.name,
+                            query = searchQuery,
+                            highlightBg = searchAccent.copy(alpha = if (ext.isDark) 0.36f else 0.28f),
+                            highlightFg = if (ext.isDark) Color.White else MaterialTheme.colorScheme.onSurface
                         )
-                        if (!isCompact) {
-                            Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        AnnotatedString(row.node.name)
+                    }
+                    Text(
+                        text = displayName,
+                        style = baseTitleStyle.copy(
+                            fontSize = baseTitleStyle.fontSize * listScale,
+                            lineHeight = baseTitleStyle.lineHeight * listScale
+                        ),
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (row.isDriveRoot && row.totalBytes > 0L) {
+                        val usedFraction = ((row.totalBytes - row.freeBytes).toFloat() / row.totalBytes.toFloat()).coerceIn(0f, 1f)
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LinearProgressIndicator(
+                                progress = { usedFraction },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = if (currentDirPopulated) currentDirHueAccent else MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                            if (!isCompact) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${FileClassifier.formatBytes(row.freeBytes)} free",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else if (row.errorText != null) {
+                        Text(
+                            text = row.errorText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Independent Search Match / Ancestor badge stays visible even alongside selection!
+                if (!row.isDriveRoot && (isDirectSearchMatch || isSearchAncestor)) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = searchAccent.copy(alpha = if (isDirectSearchMatch) 0.24f else 0.14f),
+                        border = BorderStroke(0.6.dp, searchAccent.copy(alpha = if (isDirectSearchMatch) 0.55f else 0.30f))
+                    ) {
+                        Text(
+                            text = if (isDirectSearchMatch) "MATCH" else "• HIT",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = style.monoFontFamily,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = searchAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                } else if (row.isDriveRoot && isSearchAncestor) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = searchAccent.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "• HIT",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = style.monoFontFamily,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = searchAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                // Right-aligned metadata pill + hover/multi-select checkbox (strictly for direct selection!)
+                if (!row.isDriveRoot && (selectionMode || isSelected || isHovered)) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onToggleSelect),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = "Select ${row.node.name}",
+                            tint = when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isDescendantOfSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                else -> MaterialTheme.colorScheme.outline
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else if (!row.isDriveRoot) {
+                    val metaText = when {
+                        row.isArchiveContainer -> {
+                            val badge = row.node.extension.uppercase(Locale.ROOT).ifBlank { "ARC" }
+                            if (row.isExpanded) "OPEN" else badge
+                        }
+                        row.node.isDirectory -> if (row.node.childCount != null) "${row.node.childCount}" else "DIR"
+                        else -> FileClassifier.formatBytes(row.node.sizeBytes)
+                    }
+                    val isPill = row.isArchiveContainer || row.node.isDirectory || showAsDescendant
+                    if (isPill) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = when {
+                                currentDirPopulated && isActivePane -> currentDirHueAccent.copy(alpha = 0.24f)
+                                showAsFocusedDir && isActivePane -> wfAccent.copy(alpha = 0.22f)
+                                isDescendantOfSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                isDescendantOfFocusedDir -> descendantDirAccent.copy(alpha = 0.14f)
+                                row.isArchiveContainer -> ext.archiveColor.copy(alpha = if (row.isExpanded) 0.22f else 0.12f)
+                                else -> ext.badgeAccent.copy(alpha = 0.12f)
+                            }
+                        ) {
                             Text(
-                                text = "${FileClassifier.formatBytes(row.freeBytes)} free",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = when {
+                                    currentDirPopulated && isActivePane && (row.node.isDirectory || row.isArchiveContainer) -> "CURRENT"
+                                    showAsFocusedDir && isActivePane && row.node.isDirectory && !row.isArchiveContainer -> "ACTIVE"
+                                    isDescendantOfSelected && !row.node.isDirectory -> "SUB"
+                                    else -> metaText
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
+                                    fontWeight = if (row.isArchiveContainer || (showAsFocusedDir && isActivePane)) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = when {
+                                    currentDirPopulated && isActivePane -> currentDirHueAccent
+                                    showAsFocusedDir && isActivePane -> wfAccent
+                                    isDescendantOfSelected -> MaterialTheme.colorScheme.primary
+                                    isDescendantOfFocusedDir -> descendantDirAccent
+                                    row.isArchiveContainer -> ext.archiveColor
+                                    else -> ext.badgeAccent
+                                },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = metaText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                } else if (row.isDriveRoot && isLockedRoot) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Locked read-only",
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "LOCKED",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = style.monoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 9.sp
+                                ),
+                                color = MaterialTheme.colorScheme.outline,
                                 maxLines = 1
                             )
                         }
                     }
-                } else if (row.errorText != null) {
+                } else if (isCompact && row.freeBytes > 0L) {
                     Text(
-                        text = row.errorText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Right-aligned metadata pill + hover/multi-select checkbox
-            if (!row.isDriveRoot && (selectionMode || isSelected || isHovered)) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable(onClick = onToggleSelect),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = "Select ${row.node.name}",
-                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            } else if (!row.isDriveRoot) {
-                val metaText = when {
-                    row.isArchiveContainer -> {
-                        val badge = row.node.extension.uppercase(Locale.ROOT).ifBlank { "ARC" }
-                        if (row.isExpanded) "OPEN" else badge
-                    }
-                    row.node.isDirectory -> if (row.node.childCount != null) "${row.node.childCount}" else "DIR"
-                    else -> FileClassifier.formatBytes(row.node.sizeBytes)
-                }
-                val isPill = row.isArchiveContainer || row.node.isDirectory
-                if (isPill) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = when {
-                            isFocusedDir && isActivePane -> wfAccent.copy(alpha = 0.22f)
-                            row.isArchiveContainer -> ext.archiveColor.copy(alpha = if (row.isExpanded) 0.22f else 0.12f)
-                            else -> ext.badgeAccent.copy(alpha = 0.12f)
-                        }
-                    ) {
-                        Text(
-                            text = if (isFocusedDir && isActivePane && row.node.isDirectory && !row.isArchiveContainer) "ACTIVE" else metaText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = LocalPaneVaultStyle.current.monoFontFamily,
-                                fontWeight = if (row.isArchiveContainer || (isFocusedDir && isActivePane)) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = when {
-                                isFocusedDir && isActivePane -> wfAccent
-                                row.isArchiveContainer -> ext.archiveColor
-                                else -> ext.badgeAccent
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        text = metaText,
+                        text = FileClassifier.formatBytes(row.freeBytes),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
-            } else if (isCompact && row.freeBytes > 0L) {
-                Text(
-                    text = FileClassifier.formatBytes(row.freeBytes),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
             }
         }
         AnimatedVisibility(
@@ -1816,6 +2421,7 @@ private fun FileListRow(
     selectionMode: Boolean,
     isCompact: Boolean,
     isUltraNarrow: Boolean = false,
+    isLockedRoot: Boolean = false,
     showInfoToggle: Boolean,
     isInfoExpanded: Boolean,
     telemetry: InlineTelemetry?,
@@ -1841,7 +2447,7 @@ private fun FileListRow(
     }
     val thumbSize = ((when { isUltraNarrow -> 26f; isCompact -> 30f; else -> 36f }) * listScale).coerceIn(24f, 54f).toInt()
     val titleStyle = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().alpha(if (isLockedRoot) 0.50f else 1f)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1926,7 +2532,14 @@ private fun FileListRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (selectionMode || isSelected || isHovered) {
+            if (isLockedRoot) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Read-only — acquire Root to unlock",
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(end = 4.dp).size(14.dp)
+                )
+            } else if (selectionMode || isSelected || isHovered) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -1965,6 +2578,7 @@ private fun FileGridCard(
     node: FileNode,
     isSelected: Boolean,
     isFocused: Boolean,
+    isLockedRoot: Boolean = false,
     showInfoToggle: Boolean,
     isInfoExpanded: Boolean,
     telemetry: InlineTelemetry?,
@@ -1997,6 +2611,7 @@ private fun FileGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isLockedRoot) 0.50f else 1f)
             .onGloballyPositioned { cardCoords = it }
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
@@ -2050,7 +2665,17 @@ private fun FileGridCard(
                             modifier = Modifier.align(Alignment.TopStart)
                         )
                     }
-                    if (isSelected || isHovered) {
+                    if (isLockedRoot) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Read-only — acquire Root to unlock",
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(14.dp)
+                        )
+                    } else if (isSelected || isHovered) {
                         IconButton(
                             onClick = onToggleSelect,
                             modifier = Modifier.align(Alignment.TopEnd)

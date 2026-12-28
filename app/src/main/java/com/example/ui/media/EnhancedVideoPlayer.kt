@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -143,6 +144,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -160,6 +162,11 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
+import androidx.compose.ui.unit.sp
 import com.example.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.lerp
@@ -277,7 +284,11 @@ private fun describeHdrAndColor(colorInfo: ColorInfo?): Triple<String, String, S
 
 @OptIn(UnstableApi::class)
 private fun buildDecoderAwareSelector(mode: DecoderMode): MediaCodecSelector = when (mode) {
-    DecoderMode.AUTO_FALLBACK, DecoderMode.FFMPEG_ENGINE -> MediaCodecSelector.DEFAULT
+    DecoderMode.AUTO_FALLBACK, DecoderMode.FFMPEG_ENGINE -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
+        // Prioritize hardware-accelerated decoders for minimal latency and power draw while keeping SW fallback
+        all.sortedBy { if (it.softwareOnly) 1 else 0 }
+    }
     DecoderMode.HARDWARE_ONLY -> MediaCodecSelector { mimeType, requiresSecure, requiresTunneling ->
         val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecure, requiresTunneling)
         val hw = all.filter { !it.softwareOnly }
@@ -367,6 +378,82 @@ private fun formatDeltaTime(deltaMs: Long): String {
     return "$sign${FileClassifier.formatDuration(abs(deltaMs))}"
 }
 
+fun applySubtitleStyle(
+    subtitleView: SubtitleView?,
+    subtitleScale: Float,
+    bgStyle: String,
+    textColorStyle: String
+) {
+    if (subtitleView == null) return
+    subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * subtitleScale)
+
+    val textColor = when (textColorStyle.uppercase()) {
+        "YELLOW" -> AndroidColor.YELLOW
+        "CYAN" -> AndroidColor.CYAN
+        "GREEN" -> AndroidColor.GREEN
+        "AMBER" -> AndroidColor.rgb(255, 191, 0)
+        else -> AndroidColor.WHITE
+    }
+
+    val bgColor: Int
+    val windowColor: Int = AndroidColor.TRANSPARENT
+    val edgeType: Int
+    val edgeColor: Int
+
+    when (bgStyle.uppercase()) {
+        "GLASSY_DARK" -> {
+            bgColor = AndroidColor.argb(170, 15, 20, 28)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(180, 0, 0, 0)
+        }
+        "GLASSY_LIGHT" -> {
+            bgColor = AndroidColor.argb(150, 240, 243, 250)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(160, 60, 60, 60)
+        }
+        "GLASSY_CYAN" -> {
+            bgColor = AndroidColor.argb(165, 8, 30, 42)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(190, 0, 18, 26)
+        }
+        "GLASSY_AMBER" -> {
+            bgColor = AndroidColor.argb(165, 42, 28, 10)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(190, 20, 10, 0)
+        }
+        "SOLID_BLACK" -> {
+            bgColor = AndroidColor.BLACK
+            edgeType = CaptionStyleCompat.EDGE_TYPE_NONE
+            edgeColor = AndroidColor.BLACK
+        }
+        "TRANSLUCENT_BLACK" -> {
+            bgColor = AndroidColor.argb(130, 0, 0, 0)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+            edgeColor = AndroidColor.BLACK
+        }
+        "TRANSPARENT" -> {
+            bgColor = AndroidColor.TRANSPARENT
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(220, 0, 0, 0)
+        }
+        else -> {
+            bgColor = AndroidColor.argb(170, 15, 20, 28)
+            edgeType = CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            edgeColor = AndroidColor.argb(180, 0, 0, 0)
+        }
+    }
+
+    val style = CaptionStyleCompat(
+        textColor,
+        bgColor,
+        windowColor,
+        edgeType,
+        edgeColor,
+        Typeface.DEFAULT_BOLD
+    )
+    subtitleView.setStyle(style)
+}
+
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -377,11 +464,15 @@ fun EnhancedVideoPlayerViewer(
     siblingSubtitlesProvider: (FileNode) -> List<File> = { emptyList() },
     clipsExportDir: File,
     subtitleScale: Float,
+    subtitleBgStyle: String = "GLASSY_DARK",
+    subtitleTextColor: String = "WHITE",
     keepScreenOnPref: Boolean = true,
     isInPipMode: Boolean = false,
     favoriteIds: Set<String> = emptySet(),
     videoPlaylists: List<MediaPlaylist> = emptyList(),
     onSubtitleScaleChange: (Float) -> Unit,
+    onSubtitleBgStyleChange: (String) -> Unit = {},
+    onSubtitleTextColorChange: (String) -> Unit = {},
     onGetResumePosition: suspend (String) -> Long = { 0L },
     onSaveResumePosition: (String, Long, Long) -> Unit = { _, _, _ -> },
     onToggleFavorite: (FileNode) -> Unit = {},
@@ -475,6 +566,9 @@ fun EnhancedVideoPlayerViewer(
     var showStreamInfoSheet by remember { mutableStateOf(false) }
     var showSubtitleFinderDialog by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showTopOverflow by remember { mutableStateOf(false) }
+    var isFunctionsMenuPinned by remember { mutableStateOf(false) }
+    val functionsScrollState = rememberScrollState()
     var audioTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
     var textTracks by remember { mutableStateOf<List<EmbeddedTrackOption>>(emptyList()) }
 
@@ -513,6 +607,8 @@ fun EnhancedVideoPlayerViewer(
     var subtitlesEnabled by remember(current.id) { mutableStateOf(siblingSubtitles.isNotEmpty()) }
     var subtitleOffsetMs by remember(current.id) { mutableLongStateOf(0L) }
     var subtitleShiftStatus by remember(current.id) { mutableStateOf<String?>(null) }
+    var subtitleBgStyleState by remember(current.id, subtitleBgStyle) { mutableStateOf(subtitleBgStyle) }
+    var subtitleTextColorState by remember(current.id, subtitleTextColor) { mutableStateOf(subtitleTextColor) }
 
     // Online Subtitle Search State (API key kept strictly in memory)
     var openSubApiKey by remember { mutableStateOf("") }
@@ -679,6 +775,8 @@ fun EnhancedVideoPlayerViewer(
         }.apply {
             setEnableDecoderFallback(decoderMode == DecoderMode.AUTO_FALLBACK)
             setMediaCodecSelector(buildDecoderAwareSelector(decoderMode))
+            forceEnableMediaCodecAsynchronousQueueing()
+            setAllowedVideoJoiningTimeMs(1_500L)
             setExtensionRendererMode(
                 if (decoderMode == DecoderMode.SOFTWARE_ONLY) {
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -687,10 +785,25 @@ fun EnhancedVideoPlayerViewer(
                 }
             )
         }
-        ExoPlayer.Builder(context, renderersFactory).build().apply {
-            playWhenReady = pendingRestorePlay
-        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 8_000,
+                /* maxBufferMs = */ 25_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(/* backBufferDurationMs = */ 5_000, /* retainBackBufferFromKeyframe = */ true)
+            .build()
+        ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .build()
+            .apply {
+                playWhenReady = pendingRestorePlay
+            }
     }
+    var hasAppliedGpuEffects by remember(exoPlayer) { mutableStateOf(false) }
 
     fun cancelFfmpegRender() {
         ffmpegRenderJob?.cancel()
@@ -984,7 +1097,10 @@ fun EnhancedVideoPlayerViewer(
                 }
             }
         } else emptyList()
-        runCatching { exoPlayer.setVideoEffects(gpuEffects) }
+        if (gpuEffects.isNotEmpty() || hasAppliedGpuEffects) {
+            runCatching { exoPlayer.setVideoEffects(gpuEffects) }
+            hasAppliedGpuEffects = gpuEffects.isNotEmpty()
+        }
 
         val builder = MediaItem.Builder().setUri(uri)
         val subUri = subtitleUri
@@ -1016,10 +1132,55 @@ fun EnhancedVideoPlayerViewer(
         exoPlayer.setPlaybackSpeed(if (boostActive) 2f else speed)
     }
 
-    // Auto-hide immersive HUD while playing
-    LaunchedEffect(controlsVisible, isPlaying, hudTouchToken, showSubtitleControls, showTrimPanel, controlsLocked, scrubPreviewMs) {
-        if (controlsVisible && isPlaying && !showSubtitleControls && !showTrimPanel && !controlsLocked && scrubPreviewMs < 0L) {
-            delay(3500)
+    // Restore fast CLOSEST_SYNC seeking once active playback resumes (frame-step uses EXACT)
+    LaunchedEffect(exoPlayer, isPlaying) {
+        if (isPlaying) {
+            exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        }
+    }
+
+    // Never fade the functions menu while scrolling, pinned, or working inside any sheet/dialog
+    val isAnyFunctionsMenuOpen = showSubtitleControls ||
+        showTrimPanel ||
+        showQueueSheet ||
+        showSpeedSheet ||
+        showTracksSheet ||
+        showStreamInfoSheet ||
+        showSubtitleFinderDialog ||
+        showAddToPlaylistSheet ||
+        showTopOverflow ||
+        showRenderStudioSheet ||
+        showDspSheet ||
+        showSubtitleBrowser
+
+    LaunchedEffect(functionsScrollState.isScrollInProgress) {
+        if (functionsScrollState.isScrollInProgress) {
+            isFunctionsMenuPinned = true
+            bumpHud()
+        }
+    }
+
+    // Auto-hide immersive HUD while playing only when the user isn't working in the functions menu
+    LaunchedEffect(
+        controlsVisible,
+        isPlaying,
+        hudTouchToken,
+        isAnyFunctionsMenuOpen,
+        isFunctionsMenuPinned,
+        functionsScrollState.isScrollInProgress,
+        controlsLocked,
+        scrubPreviewMs
+    ) {
+        if (
+            controlsVisible &&
+            isPlaying &&
+            !isAnyFunctionsMenuOpen &&
+            !isFunctionsMenuPinned &&
+            !functionsScrollState.isScrollInProgress &&
+            !controlsLocked &&
+            scrubPreviewMs < 0L
+        ) {
+            delay(4500)
             controlsVisible = false
         }
     }
@@ -1077,7 +1238,8 @@ fun EnhancedVideoPlayerViewer(
                 exoPlayer.seekTo(abStartMs)
             }
             tick++
-            if (tick % 6 == 0) {
+            val snapshotInterval = if (exoPlayer.isPlaying) 10 else 4
+            if (tick % snapshotInterval == 0) {
                 val vf = exoPlayer.videoFormat
                 val af = exoPlayer.audioFormat
                 val vc = exoPlayer.videoDecoderCounters
@@ -1085,8 +1247,8 @@ fun EnhancedVideoPlayerViewer(
                 val dvHint = vf?.codecs?.contains("dv", ignoreCase = true) == true ||
                     vf?.sampleMimeType?.contains("dolby-vision", ignoreCase = true) == true
                 val finalHdr = if (dvHint) "Dolby Vision" else hdrLbl
-                if (vf != null && vf.frameRate > 0f) detectedFps = vf.frameRate
-                streamInfo = VideoStreamSnapshot(
+                if (vf != null && vf.frameRate > 0f && detectedFps != vf.frameRate) detectedFps = vf.frameRate
+                val nextSnapshot = VideoStreamSnapshot(
                     videoMime = vf?.sampleMimeType ?: "—",
                     videoCodecs = vf?.codecs ?: "—",
                     width = vf?.width?.takeIf { it > 0 } ?: videoWidth,
@@ -1106,11 +1268,14 @@ fun EnhancedVideoPlayerViewer(
                     renderedFrames = vc?.renderedOutputBufferCount ?: 0,
                     droppedFrames = vc?.droppedBufferCount ?: 0
                 )
+                if (nextSnapshot != streamInfo) {
+                    streamInfo = nextSnapshot
+                }
             }
-            if (tick % 20 == 0 && dur > 15_000L) {
+            if (tick % 30 == 0 && dur > 15_000L && exoPlayer.isPlaying) {
                 onSaveResumePosition(current.id, positionMs, dur)
             }
-            delay(150)
+            delay(if (exoPlayer.isPlaying) 100L else 500L)
         }
     }
 
@@ -1494,7 +1659,7 @@ fun EnhancedVideoPlayerViewer(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * subtitleScale)
+                            applySubtitleStyle(subtitleView, subtitleScale, subtitleBgStyleState, subtitleTextColorState)
                             keepScreenOn = keepScreenOnPref && isPlaying
                         }
                     },
@@ -1502,7 +1667,7 @@ fun EnhancedVideoPlayerViewer(
                         view.player = exoPlayer
                         view.resizeMode = aspectMode.resizeMode
                         view.keepScreenOn = keepScreenOnPref && isPlaying
-                        view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 16f * subtitleScale)
+                        applySubtitleStyle(view.subtitleView, subtitleScale, subtitleBgStyleState, subtitleTextColorState)
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1804,7 +1969,6 @@ fun EnhancedVideoPlayerViewer(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val isSmallHeader = maxWidth < 380.dp
-                var showTopOverflow by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1908,9 +2072,9 @@ fun EnhancedVideoPlayerViewer(
             }
         }
 
-        // Bottom Immersive Transport + Panels (pinned on lower deck in Flex/Tabletop posture)
+        // Bottom Immersive Transport + Panels (stays open while working in functions menu or pinned)
         AnimatedVisibility(
-            visible = !isInPipMode && (isFlexTabletop || (controlsVisible && !controlsLocked) || showSubtitleControls || showTrimPanel),
+            visible = !isInPipMode && (isFlexTabletop || (controlsVisible && !controlsLocked) || isAnyFunctionsMenuOpen || isFunctionsMenuPinned),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -1962,11 +2126,26 @@ fun EnhancedVideoPlayerViewer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(functionsScrollState)
                             .padding(horizontal = if (isSmallHud) 8.dp else 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(if (isSmallHud) 6.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        UtilityOverlayChip(
+                            icon = if (isFunctionsMenuPinned) Icons.Rounded.PushPin else Icons.Rounded.Close,
+                            label = if (isFunctionsMenuPinned) "Done" else "Keep Open",
+                            active = isFunctionsMenuPinned,
+                            accentColor = videoAccent,
+                            onClick = {
+                                if (isFunctionsMenuPinned) {
+                                    isFunctionsMenuPinned = false
+                                    controlsVisible = false
+                                } else {
+                                    isFunctionsMenuPinned = true
+                                    bumpHud()
+                                }
+                            }
+                        )
                         if (isSmallHud) {
                             UtilityOverlayChip(
                                 icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
@@ -2132,7 +2311,11 @@ fun EnhancedVideoPlayerViewer(
                         label = "${speed}x",
                         active = speed != 1f,
                         accentColor = videoAccent,
-                        onClick = { showSpeedSheet = true }
+                        onClick = {
+                            isFunctionsMenuPinned = true
+                            showSpeedSheet = true
+                            bumpHud()
+                        }
                     )
                     UtilityOverlayChip(
                         icon = Icons.Rounded.LockOpen,
@@ -2141,6 +2324,7 @@ fun EnhancedVideoPlayerViewer(
                         accentColor = videoAccent,
                         onClick = {
                             controlsLocked = true
+                            isFunctionsMenuPinned = false
                             showSubtitleControls = false
                             showTrimPanel = false
                             controlsVisible = false
@@ -2151,14 +2335,22 @@ fun EnhancedVideoPlayerViewer(
                         label = "Tags",
                         active = false,
                         accentColor = videoAccent,
-                        onClick = { onEditMetadata(current) }
+                        onClick = {
+                            isFunctionsMenuPinned = true
+                            bumpHud()
+                            onEditMetadata(current)
+                        }
                     )
                     UtilityOverlayChip(
                         icon = Icons.Rounded.Share,
                         label = "Share",
                         active = false,
                         accentColor = videoAccent,
-                        onClick = { onShare(current) }
+                        onClick = {
+                            isFunctionsMenuPinned = true
+                            bumpHud()
+                            onShare(current)
+                        }
                     )
                 }
 
@@ -2292,6 +2484,140 @@ fun EnhancedVideoPlayerViewer(
                             NudgeChip("+100ms") { applySubtitleShift(subtitleOffsetMs + 100L) }
                             NudgeChip("+500ms") { applySubtitleShift(subtitleOffsetMs + 500L) }
                             NudgeChip("+1s") { applySubtitleShift(subtitleOffsetMs + 1000L) }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Subtitle Background Style",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                color = videoAccent
+                            )
+                            Text(
+                                subtitleBgStyleState.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val bgStyles = listOf(
+                                "GLASSY_DARK" to "Glassy Dark",
+                                "GLASSY_LIGHT" to "Glassy Light",
+                                "GLASSY_CYAN" to "Glassy Cyan",
+                                "GLASSY_AMBER" to "Glassy Amber",
+                                "SOLID_BLACK" to "Solid Black",
+                                "TRANSLUCENT_BLACK" to "50% Black",
+                                "TRANSPARENT" to "Transparent"
+                            )
+                            bgStyles.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = subtitleBgStyleState == key,
+                                    onClick = {
+                                        subtitleBgStyleState = key
+                                        onSubtitleBgStyleChange(key)
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Subtitle Text Color",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                color = videoAccent
+                            )
+                            Text(
+                                subtitleTextColorState.lowercase().replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val textColors = listOf(
+                                "WHITE" to "White",
+                                "YELLOW" to "Yellow",
+                                "CYAN" to "Cyan",
+                                "GREEN" to "Green",
+                                "AMBER" to "Amber"
+                            )
+                            textColors.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = subtitleTextColorState == key,
+                                    onClick = {
+                                        subtitleTextColorState = key
+                                        onSubtitleTextColorChange(key)
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val previewBg = when (subtitleBgStyleState.uppercase()) {
+                            "GLASSY_DARK" -> Color(15, 20, 28, 170)
+                            "GLASSY_LIGHT" -> Color(240, 243, 250, 150)
+                            "GLASSY_CYAN" -> Color(8, 30, 42, 165)
+                            "GLASSY_AMBER" -> Color(42, 28, 10, 165)
+                            "SOLID_BLACK" -> Color.Black
+                            "TRANSLUCENT_BLACK" -> Color.Black.copy(alpha = 0.5f)
+                            "TRANSPARENT" -> Color.Transparent
+                            else -> Color(15, 20, 28, 170)
+                        }
+                        val previewText = when (subtitleTextColorState.uppercase()) {
+                            "YELLOW" -> Color.Yellow
+                            "CYAN" -> Color.Cyan
+                            "GREEN" -> Color.Green
+                            "AMBER" -> Color(0xFFFFBF00)
+                            else -> Color.White
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .padding(vertical = 8.dp, horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                color = previewBg,
+                                shape = RoundedCornerShape(4.dp),
+                                border = if (subtitleBgStyleState.startsWith("GLASSY")) BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)) else null
+                            ) {
+                                Text(
+                                    text = "Preview: Subtitle text with editable background",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = (15f * subtitleScale.coerceIn(0.7f, 1.5f)).sp
+                                    ),
+                                    color = previewText,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

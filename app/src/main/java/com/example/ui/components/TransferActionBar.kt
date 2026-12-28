@@ -588,6 +588,24 @@ fun TransferActionBar(
                                 tag = "bar_app_valhalla"
                             )
                         }
+                        if (operatingMode.allowsSpFlashTool() && appShortcuts != null) {
+                            CommanderToolButton(
+                                icon = Icons.Rounded.DeveloperMode,
+                                label = "SP Flash",
+                                accent = Color(0xFF0D9488),
+                                onClick = appShortcuts.onOpenSpFlashTool,
+                                tag = "bar_app_spflash"
+                            )
+                        }
+                        if (operatingMode.allowsImager() && appShortcuts != null) {
+                            CommanderToolButton(
+                                icon = Icons.Rounded.Usb,
+                                label = "Imager",
+                                accent = Color(0xFF2563EB),
+                                onClick = appShortcuts.onOpenImager,
+                                tag = "bar_app_imager"
+                            )
+                        }
 
                         // System shortcuts
                         if (operatingMode.allowsCommandPalette() && preferences.featureCommandPaletteEnabled && appShortcuts != null) {

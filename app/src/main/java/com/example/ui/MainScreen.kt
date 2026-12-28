@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DashboardCustomize
@@ -82,12 +83,14 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -122,6 +125,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -154,6 +158,7 @@ import com.example.data.FileNode
 import com.example.data.LayoutMode
 import com.example.data.OpenAsMode
 import com.example.data.PaneId
+import com.example.data.PlayStoreHelper
 import com.example.data.RootAvailability
 import com.example.data.ThemeMode
 import com.example.data.ViewerTarget
@@ -210,6 +215,7 @@ import com.example.data.PaneComparisonResult
 import com.example.ui.components.AppHubCallbacks
 import com.example.ui.components.BatchRenameSheet
 import com.example.ui.components.IdeModeChooserSheet
+import com.example.ui.components.IntroductoryTourDialog
 import com.example.ui.components.OperatingModeSelectorSheet
 import com.example.ui.components.PaneComparisonSheet
 import com.example.ui.components.PaneVaultAppsSheet
@@ -228,6 +234,10 @@ import com.example.ui.media.MusicLibraryOverlay
 import com.example.ui.media.PdfDocumentViewer
 import com.example.ui.media.SmaliEditorSheet
 import com.example.ui.media.TextCodeEditorViewer
+import com.example.ui.ebook.DocumentsLibraryOverlay
+import com.example.ui.ebook.EbookReaderScreen
+import com.example.ui.components.NativeShareChooserDialog
+import com.example.ui.components.ProcessTextLookupDialog
 import com.example.ui.media.VideoLibraryOverlay
 import com.example.ui.theme.LocalPaneVaultColors
 import com.example.ui.theme.LocalPaneVaultStyle
@@ -244,10 +254,12 @@ private enum class ActiveDialog {
 fun MainScreen(viewModel: FileManagerViewModel) {
     val context = LocalContext.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val preferencesLoaded by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
     val leftPane by viewModel.leftPane.collectAsStateWithLifecycle()
     val rightPane by viewModel.rightPane.collectAsStateWithLifecycle()
     val activePaneId by viewModel.activePaneId.collectAsStateWithLifecycle()
     val rootStatus by viewModel.rootStatus.collectAsStateWithLifecycle()
+    val rootAccessGranted = preferences.rootModeEnabled && rootStatus.availability == com.example.data.RootAvailability.GRANTED
     val locations by viewModel.storageLocations.collectAsStateWithLifecycle()
     val viewerTarget by viewModel.viewerTarget.collectAsStateWithLifecycle()
     val transferProgress by viewModel.transferProgress.collectAsStateWithLifecycle()
@@ -282,6 +294,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     val videoItems by viewModel.videoItems.collectAsStateWithLifecycle()
     val showVideoLibrary by viewModel.showVideoLibrary.collectAsStateWithLifecycle()
     val videoLoading by viewModel.videoLoading.collectAsStateWithLifecycle()
+    val showDocumentsLibrary by viewModel.showDocumentsLibrary.collectAsStateWithLifecycle()
+    val ebookBooks by viewModel.ebookLibraryEngine.books.collectAsStateWithLifecycle()
+    val incomingShareRequest by viewModel.incomingShareRequest.collectAsStateWithLifecycle()
+    val incomingProcessText by viewModel.incomingProcessText.collectAsStateWithLifecycle()
+    val systemFilePickerMode by viewModel.systemFilePickerMode.collectAsStateWithLifecycle()
     val showAppManager by viewModel.showAppManager.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val appsLoading by viewModel.appsLoading.collectAsStateWithLifecycle()
@@ -346,8 +363,8 @@ fun MainScreen(viewModel: FileManagerViewModel) {
 
     val isSystemDark = isSystemInDarkTheme()
     val isDarkActive = when (preferences.themeMode) {
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
-        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED, ThemeMode.DARK_WOOD -> true
+        ThemeMode.LIGHT, ThemeMode.WOOD_PARCHMENT -> false
         ThemeMode.SYSTEM -> isSystemDark
     }
     val ext = LocalPaneVaultColors.current
@@ -356,7 +373,18 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     var activeDialog by remember { mutableStateOf(ActiveDialog.NONE) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShortcutsDialog by remember { mutableStateOf(false) }
+    var showIntroTour by remember { mutableStateOf(false) }
+    var introTourAutoChecked by remember { mutableStateOf(false) }
     var storageSheetPane by remember { mutableStateOf<PaneId?>(null) }
+
+    LaunchedEffect(preferencesLoaded, preferences.hasCompletedIntroTour) {
+        if (preferencesLoaded && !introTourAutoChecked) {
+            introTourAutoChecked = true
+            if (!preferences.hasCompletedIntroTour) {
+                showIntroTour = true
+            }
+        }
+    }
     var sortSheetPane by remember { mutableStateOf<PaneId?>(null) }
     var showAddPlaylistNode by remember { mutableStateOf<FileNode?>(null) }
 
@@ -536,19 +564,75 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 }
             },
             onOpenValhallaHall = {
-                val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
-                val intent = Intent(context, com.example.valhalla.ValhallaHallActivity::class.java)
-                if (sel != null && !sel.isDirectory) {
-                    val lower = sel.name.lowercase()
-                    if (lower.endsWith(".tar") || lower.endsWith(".tar.md5") || lower.endsWith(".pit") || lower.endsWith(".md5")) {
-                        if (sel.backend == com.example.data.BackendType.SAF && sel.uri != null) {
-                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_URI, sel.uri.toString())
-                        } else {
-                            intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                if (!operatingMode.allowsValhallaHall()) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Valhalla Hall is available only in Workstation Mode",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                    val intent = Intent(context, com.example.valhalla.ValhallaHallActivity::class.java)
+                    if (sel != null && !sel.isDirectory) {
+                        val lower = sel.name.lowercase()
+                        if (lower.endsWith(".tar") || lower.endsWith(".tar.md5") || lower.endsWith(".pit") || lower.endsWith(".md5")) {
+                            if (sel.backend == com.example.data.BackendType.SAF && sel.uri != null) {
+                                intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_URI, sel.uri.toString())
+                            } else {
+                                intent.putExtra(com.example.valhalla.ValhallaHallActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                            }
                         }
                     }
+                    context.startActivity(intent)
                 }
-                context.startActivity(intent)
+            },
+            onOpenSpFlashTool = {
+                if (!operatingMode.allowsSpFlashTool()) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "SP Flash Tool is available only in Workstation Mode",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                    val intent = Intent(context, com.example.spflash.SpFlashActivity::class.java)
+                    if (sel != null && !sel.isDirectory) {
+                        val lower = sel.name.lowercase()
+                        if (lower.contains("scatter") || lower.endsWith(".txt") || lower.endsWith(".xml") ||
+                            lower.endsWith(".bin") || lower.endsWith(".auth") || lower.endsWith(".cert")
+                        ) {
+                            if (sel.backend == com.example.data.BackendType.SAF && sel.uri != null) {
+                                intent.putExtra(com.example.spflash.SpFlashActivity.EXTRA_INITIAL_FILE_URI, sel.uri.toString())
+                            } else {
+                                intent.putExtra(com.example.spflash.SpFlashActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                            }
+                        }
+                    }
+                    context.startActivity(intent)
+                }
+            },
+            onOpenImager = {
+                if (!operatingMode.allowsImager()) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Imager is available only in Workstation Mode",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    val sel = viewModel.selectedNodes(activePaneId).firstOrNull()
+                    val intent = Intent(context, com.example.imager.ImagerActivity::class.java)
+                    if (sel != null && !sel.isDirectory) {
+                        val lower = sel.name.lowercase()
+                        if (lower.endsWith(".iso") || lower.endsWith(".img") || lower.endsWith(".bin")) {
+                            if (sel.backend == com.example.data.BackendType.SAF && sel.uri != null) {
+                                intent.putExtra(com.example.imager.ImagerActivity.EXTRA_INITIAL_FILE_URI, sel.uri.toString())
+                            } else {
+                                intent.putExtra(com.example.imager.ImagerActivity.EXTRA_INITIAL_FILE_PATH, sel.path)
+                            }
+                        }
+                    }
+                    context.startActivity(intent)
+                }
             },
             onOpenCommandPalette = { viewModel.openCommandPalette() },
             onOpenModeSelector = { showModeSelector = true },
@@ -834,6 +918,28 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background.copy(alpha = visualStyle.backgroundScrimAlpha))
                 )
+                if (visualStyle.warmTintAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFFD99A4E).copy(alpha = visualStyle.warmTintAlpha.coerceIn(0f, 0.35f)))
+                    )
+                }
+                if (visualStyle.ambientVignetteAlpha > 0.01f) {
+                    val v = visualStyle.ambientVignetteAlpha.coerceIn(0f, 0.65f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = v * 0.55f),
+                                    0.32f to Color.Transparent,
+                                    0.72f to Color.Transparent,
+                                    1.0f to Color.Black.copy(alpha = v * 0.72f)
+                                )
+                            )
+                    )
+                }
             }
 
             Column(
@@ -1179,6 +1285,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     viewerTarget == null &&
                     !showMusicLibrary &&
                     !showVideoLibrary &&
+                    !showDocumentsLibrary &&
                     !showSettingsSheet &&
                     !showThemeStudio &&
                     !showAddonManager &&
@@ -1244,6 +1351,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                 tag = "hud_video_chip"
                             )
                         }
+                        HudActionPill(
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            label = if (ebookBooks.isNotEmpty()) "Documents (${ebookBooks.size})" else "Documents",
+                            onClick = { viewModel.openDocumentsLibrary() },
+                            tag = "hud_documents_chip"
+                        )
                         val clip = clipboard
                         if (clip != null && clip.nodes.isNotEmpty()) {
                             HudActionPill(
@@ -1355,6 +1468,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         label = { Text("Videos", maxLines = 1) }
                                     )
                                 }
+                                NavigationRailItem(
+                                    selected = showDocumentsLibrary,
+                                    onClick = { viewModel.openDocumentsLibrary() },
+                                    icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = "Documents") },
+                                    label = { Text("Docs", maxLines = 1) }
+                                )
                                 if (operatingMode.allowsAppManager() && preferences.featureAppManagerEnabled) {
                                     NavigationRailItem(
                                         selected = false,
@@ -1565,6 +1684,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
                                         onNavigateHome = { viewModel.navigateHome(paneState.id) },
+                                        rootGranted = rootAccessGranted,
                                         modifier = Modifier.weight(1f).fillMaxWidth()
                                     )
                                 }
@@ -1621,6 +1741,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
                                         onNavigateHome = { viewModel.navigateHome(PaneId.LEFT) },
+                                        rootGranted = rootAccessGranted,
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxHeight()
@@ -1709,6 +1830,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
                                         onNavigateHome = { viewModel.navigateHome(PaneId.RIGHT) },
+                                        rootGranted = rootAccessGranted,
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxHeight()
@@ -1767,6 +1889,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
                                         onNavigateHome = { viewModel.navigateHome(PaneId.LEFT) },
+                                        rootGranted = rootAccessGranted,
                                         modifier = Modifier
                                             .weight(activeSplitRatio)
                                             .fillMaxWidth()
@@ -1854,6 +1977,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                                         },
                                         onCopyTelemetryText = copyTelemetryText,
                                         onNavigateHome = { viewModel.navigateHome(PaneId.RIGHT) },
+                                        rootGranted = rootAccessGranted,
                                         modifier = Modifier
                                             .weight(1f - activeSplitRatio)
                                             .fillMaxWidth()
@@ -2052,11 +2176,15 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 siblingSubtitlesProvider = viewModel.mediaMetadata::findSiblingSubtitles,
                 clipsExportDir = viewModel.mediaMetadata.clipsExportDir,
                 subtitleScale = preferences.subtitleFontScale,
+                subtitleBgStyle = preferences.subtitleBgStyle,
+                subtitleTextColor = preferences.subtitleTextColor,
                 keepScreenOnPref = preferences.keepVideoScreenOn,
                 isInPipMode = inPipMode,
                 favoriteIds = favoriteIds,
                 videoPlaylists = videoPlaylists,
                 onSubtitleScaleChange = viewModel::saveSubtitleScale,
+                onSubtitleBgStyleChange = viewModel::setSubtitleBgStyle,
+                onSubtitleTextColorChange = viewModel::setSubtitleTextColor,
                 onGetResumePosition = viewModel::getVideoResumePosition,
                 onSaveResumePosition = viewModel::saveVideoPosition,
                 onToggleFavorite = viewModel::toggleFavorite,
@@ -2123,6 +2251,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 node = target.node,
                 onMaterialize = viewModel::materializeForViewer,
                 onShare = { viewModel.shareNode(target.node) },
+                onClose = viewModel::dismissViewer
+            )
+            is ViewerTarget.EbookReader -> EbookReaderScreen(
+                node = target.node,
+                initialPage = target.initialPage,
+                libraryEngine = viewModel.ebookLibraryEngine,
+                readingEngine = viewModel.ebookReadingEngine,
+                annotationEngine = viewModel.ebookAnnotationEngine,
+                intelligenceEngine = viewModel.ebookIntelligenceEngine,
+                onNotify = viewModel::notifyMessage,
                 onClose = viewModel::dismissViewer
             )
             is ViewerTarget.ArchiveInspector -> ArchiveStudioSheet(
@@ -2237,6 +2375,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onToggleOfflineOnly = viewModel::toggleMusicOfflineOnly,
                 onRefresh = viewModel::scanMusicLibrary,
                 onPlayTrack = viewModel::playFromMusicLibrary,
+                onPlayNext = viewModel::playNextFromMusicLibrary,
+                onAddToQueue = viewModel::addToQueueFromMusicLibrary,
+                onOpenRemoteConnections = {
+                    viewModel.closeMusicLibrary()
+                    viewModel.openRemoteSheet()
+                },
                 onPlayVideoPlaylist = viewModel::playVideoPlaylist,
                 onOpenNowPlaying = viewModel::reopenNowPlaying,
                 onTogglePlayPause = { AudioPlaybackController.togglePlayPause() },
@@ -2274,7 +2418,74 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             )
         }
 
-        if (showAddonManager && viewerTarget == null && !showMusicLibrary && !showVideoLibrary) {
+        if (showDocumentsLibrary && viewerTarget == null && !showMusicLibrary && !showVideoLibrary) {
+            DocumentsLibraryOverlay(
+                libraryEngine = viewModel.ebookLibraryEngine,
+                readingEngine = viewModel.ebookReadingEngine,
+                annotationEngine = viewModel.ebookAnnotationEngine,
+                syncEngine = viewModel.ebookSyncEngine,
+                onOpenBook = { book, page -> viewModel.openBookRecordInReader(book, page) },
+                onNotify = viewModel::notifyMessage,
+                onClose = viewModel::closeDocumentsLibrary
+            )
+        }
+
+        incomingShareRequest?.let { req ->
+            NativeShareChooserDialog(
+                request = req,
+                onSelectMode = { mode -> viewModel.executeShareAction(req, mode) },
+                onDismiss = viewModel::dismissIncomingShareRequest
+            )
+        }
+
+        incomingProcessText?.let { pt ->
+            ProcessTextLookupDialog(
+                request = pt,
+                intelligenceEngine = viewModel.ebookIntelligenceEngine,
+                onSaveAsNote = viewModel::saveProcessTextAsNote,
+                onDismiss = viewModel::dismissIncomingProcessText
+            )
+        }
+
+        if (systemFilePickerMode) {
+            com.example.ui.components.PaneVaultFileBrowserDialog(
+                mode = com.example.ui.components.PaneVaultBrowserMode.OPEN_FILE,
+                title = "Choose File to Return",
+                onFilesSelected = { nodes ->
+                    val node = nodes.firstOrNull()
+                    viewModel.clearSystemFilePickerMode()
+                    val act = context as? android.app.Activity
+                    if (act != null && node != null) {
+                        val file = java.io.File(node.path)
+                        val returnUri = if (file.exists()) {
+                            runCatching {
+                                androidx.core.content.FileProvider.getUriForFile(
+                                    act,
+                                    "${act.packageName}.fileprovider",
+                                    file
+                                )
+                            }.getOrNull() ?: node.uri
+                        } else node.uri
+                        if (returnUri != null) {
+                            val resultIntent = android.content.Intent().apply {
+                                data = returnUri
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            act.setResult(android.app.Activity.RESULT_OK, resultIntent)
+                            act.finish()
+                        } else {
+                            viewModel.notifyMessage("Unable to share selected file URI", isError = true)
+                        }
+                    }
+                },
+                onDismiss = {
+                    viewModel.clearSystemFilePickerMode()
+                    (context as? android.app.Activity)?.setResult(android.app.Activity.RESULT_CANCELED)
+                }
+            )
+        }
+
+        if (showAddonManager && viewerTarget == null && !showMusicLibrary && !showVideoLibrary && !showDocumentsLibrary) {
             AddonManagerOverlay(
                 addons = addons,
                 selectedNodes = viewModel.selectedNodes(activePaneId),
@@ -2349,6 +2560,12 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onToggleShowFuturisticHud = viewModel::setShowFuturisticHud,
                 onToggleKeepVideoScreenOn = viewModel::setKeepVideoScreenOn,
                 onToggleAutoBackgroundMediaScan = viewModel::setAutoBackgroundMediaScan,
+                onToggleShowVideoLauncherShortcut = viewModel::setShowVideoLauncherShortcut,
+                onToggleShowMusicLauncherShortcut = viewModel::setShowMusicLauncherShortcut,
+                onToggleShowValhallaLauncherShortcut = viewModel::setShowValhallaLauncherShortcut,
+                onToggleShowSpFlashLauncherShortcut = viewModel::setShowSpFlashLauncherShortcut,
+                onToggleShowImagerLauncherShortcut = viewModel::setShowImagerLauncherShortcut,
+                onSetPromptAdminFullName = viewModel::setPromptAdminFullName,
                 onToggleHidden = viewModel::setShowHiddenFiles,
                 onToggleConfirmDelete = viewModel::setConfirmDelete,
                 onToggleRoot = viewModel::toggleRootMode,
@@ -2372,11 +2589,60 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     showSettingsSheet = false
                     viewModel.openAppManager()
                 },
+                onSetDefaultVideoPlayer = {
+                    showSettingsSheet = false
+                    runCatching {
+                        val sampleFile = java.io.File(context.cacheDir, "sample_video.mp4")
+                        if (!sampleFile.exists()) sampleFile.writeBytes(ByteArray(32))
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", sampleFile)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "video/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Choose PaneVault -> tap 'Always' to set as Default Video Player"))
+                    }.recoverCatching {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK })
+                        }.recoverCatching {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            })
+                        }
+                    }
+                },
+                onSetDefaultMusicPlayer = {
+                    showSettingsSheet = false
+                    runCatching {
+                        val sampleFile = java.io.File(context.cacheDir, "sample_audio.mp3")
+                        if (!sampleFile.exists()) sampleFile.writeBytes(ByteArray(32))
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", sampleFile)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "audio/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Choose PaneVault -> tap 'Always' to set as Default Music Player"))
+                    }.recoverCatching {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK })
+                        }.recoverCatching {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            })
+                        }
+                    }
+                },
                 onOpenDefaultApps = {
                     showSettingsSheet = false
                     runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        })
+                    }.recoverCatching {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.parse("package:${context.packageName}")
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
                         }
                         context.startActivity(intent)
                     }
@@ -2400,6 +2666,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onSetAllFeaturesEnabled = viewModel::setAllFeaturesEnabled,
                 onApplyCoreOnlyFeatures = viewModel::applyCoreOnlyFeatures,
                 onSetEqEnabled = viewModel::setEqEnabled,
+                onOpenIntroTour = {
+                    showSettingsSheet = false
+                    showIntroTour = true
+                },
                 onClose = { showSettingsSheet = false }
             )
         }
@@ -2411,6 +2681,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         StorageLocationsSheet(
             paneId = paneId,
             locations = locations,
+            rootGranted = rootAccessGranted,
             expandedLocationIds = expandedStorageLocationIds,
             inlineTelemetry = inlineTelemetry,
             showInlineInfoToggle = preferences.featureInlineTelemetryEnabled,
@@ -2946,6 +3217,8 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     add(CommandAction("layout", "Cycle Layout Mode", "View", "Split vertical / horizontal / single", "F9", icon = Icons.Rounded.ViewColumn) { viewModel.cycleLayoutMode() })
                 }
                 add(CommandAction("settings", "Settings", "System", "Preferences & permissions", "F10", icon = Icons.Rounded.Settings) { showSettingsSheet = true })
+                add(CommandAction("intro_tour", "Interactive App Tour & Strengths", "Help", "Guided walkthrough & capabilities", icon = Icons.Rounded.RocketLaunch) { showIntroTour = true })
+                add(CommandAction("play_store_update", "Check for Updates (Play Store)", "System", "App or account-free web link", icon = Icons.Rounded.SystemUpdate) { PlayStoreHelper.openPlayStorePage(context) })
                 if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                     add(CommandAction("shortcuts", "Keyboard Shortcuts", "Help", "Desktop keybindings", "F1", icon = Icons.Rounded.Keyboard) { showShortcutsDialog = true })
                 }
@@ -2959,6 +3232,19 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         CommandPaletteOverlay(
             actions = paletteActions,
             onDismiss = viewModel::closeCommandPalette
+        )
+    }
+
+    if (showIntroTour) {
+        IntroductoryTourDialog(
+            initialMode = operatingMode,
+            initialLayout = preferences.layoutMode,
+            onSetMode = viewModel::setOperatingMode,
+            onSetLayout = viewModel::setLayoutMode,
+            onFinishTour = {
+                showIntroTour = false
+                viewModel.setHasCompletedIntroTour(true)
+            }
         )
     }
 
