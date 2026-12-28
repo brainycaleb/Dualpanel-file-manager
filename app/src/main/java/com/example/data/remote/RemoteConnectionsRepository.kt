@@ -10,7 +10,7 @@ import java.util.UUID
 
 /**
  * Persists remote & cloud storage connection profiles along with encrypted
- * credentials/tokens via [RemoteCredentialVault] when persistent login is enabled.
+ * credentials/tokens/SSH private keys via [RemoteCredentialVault] when persistent login is enabled.
  */
 class RemoteConnectionsRepository(
     private val storeFile: File,
@@ -23,6 +23,10 @@ class RemoteConnectionsRepository(
         credentialVault = RemoteCredentialVault(File(context.filesDir, "remote_credentials.enc"))
     )
 
+    companion object {
+        private const val SSH_KEY_PREFIX = "ssh_key:"
+    }
+
     private val lock = Any()
 
     suspend fun loadProfiles(): List<RemoteProfile> = withContext(Dispatchers.IO) {
@@ -32,7 +36,8 @@ class RemoteConnectionsRepository(
 
     suspend fun saveProfile(
         profile: RemoteProfile,
-        sessionPassword: String? = null
+        sessionPassword: String? = null,
+        sessionSshPrivateKey: String? = null
     ): List<RemoteProfile> = withContext(Dispatchers.IO) {
         if (sessionPassword != null) {
             if (sessionPassword.isNotEmpty()) {
@@ -43,6 +48,14 @@ class RemoteConnectionsRepository(
         } else if (!profile.rememberLogin) {
             val existing = credentialVault.getSecret(profile.id)
             credentialVault.saveSecret(profile.id, existing, persistToVault = false)
+        }
+        if (sessionSshPrivateKey != null) {
+            val keySlot = "$SSH_KEY_PREFIX${profile.id}"
+            if (sessionSshPrivateKey.isNotEmpty()) {
+                credentialVault.saveSecret(keySlot, sessionSshPrivateKey, persistToVault = profile.rememberLogin)
+            } else {
+                credentialVault.removeSecret(keySlot)
+            }
         }
         synchronized(lock) {
             val current = readInternal().filterNot { it.id == profile.id }
@@ -64,8 +77,20 @@ class RemoteConnectionsRepository(
         }
     }
 
+    suspend fun updateSshHostFingerprint(profileId: String, fingerprint: String): List<RemoteProfile> = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val current = readInternal()
+            val updated = current.map {
+                if (it.id == profileId) it.copy(sshHostFingerprint = fingerprint) else it
+            }
+            writeInternal(updated)
+            updated
+        }
+    }
+
     suspend fun signOutProfile(profileId: String): List<RemoteProfile> = withContext(Dispatchers.IO) {
         credentialVault.removeSecret(profileId)
+        credentialVault.removeSecret("$SSH_KEY_PREFIX$profileId")
         synchronized(lock) {
             val updated = readInternal().map {
                 if (it.id == profileId) it.copy(safTreeUri = "", rememberLogin = false) else it
@@ -77,6 +102,7 @@ class RemoteConnectionsRepository(
 
     suspend fun deleteProfile(profileId: String): List<RemoteProfile> = withContext(Dispatchers.IO) {
         credentialVault.removeSecret(profileId)
+        credentialVault.removeSecret("$SSH_KEY_PREFIX$profileId")
         synchronized(lock) {
             val updated = readInternal().filterNot { it.id == profileId }
             writeInternal(updated)
@@ -86,9 +112,22 @@ class RemoteConnectionsRepository(
 
     fun getSessionPassword(profileId: String): String = credentialVault.getSecret(profileId)
 
+    fun getSshPrivateKey(profileId: String): String = credentialVault.getSecret("$SSH_KEY_PREFIX$profileId")
+
+    fun saveSshPrivateKeySession(profileId: String, pem: String, persistToVault: Boolean) {
+        val keySlot = "$SSH_KEY_PREFIX$profileId"
+        if (pem.isEmpty()) credentialVault.removeSecret(keySlot)
+        else credentialVault.saveSecret(keySlot, pem, persistToVault = persistToVault)
+    }
+
     fun hasSavedLogin(profile: RemoteProfile): Boolean {
         return when (profile.protocol) {
             RemoteProtocol.CLOUD_SAF -> profile.safTreeUri.isNotBlank()
+            RemoteProtocol.SFTP -> credentialVault.hasPersistedSecret(profile.id) ||
+                credentialVault.hasPersistedSecret("$SSH_KEY_PREFIX${profile.id}")
+            RemoteProtocol.SMB -> profile.rememberLogin && (
+                credentialVault.hasPersistedSecret(profile.id) || profile.username.isBlank()
+            )
             else -> credentialVault.hasPersistedSecret(profile.id)
         }
     }
@@ -126,11 +165,15 @@ class RemoteConnectionsRepository(
                                 }
                             },
                             username = o.optString("username", ""),
-                            useTls = o.optBoolean("useTls", proto == RemoteProtocol.WEBDAV || proto.isCloudProvider),
+                            useTls = o.optBoolean("useTls", proto == RemoteProtocol.WEBDAV || proto.isCloudProvider || proto == RemoteProtocol.SFTP),
                             providerId = providerId,
                             safTreeUri = safTreeUri,
                             rememberLogin = o.optBoolean("rememberLogin", true),
-                            lastConnectedMillis = o.optLong("lastConnectedMillis", 0L)
+                            lastConnectedMillis = o.optLong("lastConnectedMillis", 0L),
+                            smbShare = o.optString("smbShare", ""),
+                            smbDomain = o.optString("smbDomain", ""),
+                            sshUseKeyAuth = o.optBoolean("sshUseKeyAuth", false),
+                            sshHostFingerprint = o.optString("sshHostFingerprint", "")
                         )
                     )
                 }
@@ -156,6 +199,10 @@ class RemoteConnectionsRepository(
                     .put("safTreeUri", p.safTreeUri)
                     .put("rememberLogin", p.rememberLogin)
                     .put("lastConnectedMillis", p.lastConnectedMillis)
+                    .put("smbShare", p.smbShare)
+                    .put("smbDomain", p.smbDomain)
+                    .put("sshUseKeyAuth", p.sshUseKeyAuth)
+                    .put("sshHostFingerprint", p.sshHostFingerprint)
             )
         }
         val json = arr.toString(2)

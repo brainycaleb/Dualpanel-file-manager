@@ -732,14 +732,30 @@ class FileSystemRepository(
     }
 
     fun fileNodeFromLocal(file: File): FileNode {
-        val isDir = file.isDirectory
+        val quick = LinuxPosixMetadataEngine.quickLstatSummary(file)
+        val isDir = if (quick.modeBits >= 0) quick.isDirectory else file.isDirectory
         val name = file.name.ifBlank { file.absolutePath }
         val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val perms = buildString {
-            append(if (isDir) 'd' else '-')
-            append(if (file.canRead()) 'r' else '-')
-            append(if (file.canWrite()) 'w' else '-')
-            append(if (file.canExecute()) 'x' else '-')
+        val perms = quick.symbolicMode.ifBlank {
+            buildString {
+                append(if (isDir) 'd' else '-')
+                append(if (file.canRead()) 'r' else '-')
+                append(if (file.canWrite()) 'w' else '-')
+                append(if (file.canExecute()) 'x' else '-')
+            }
+        }
+        val size = when {
+            isDir -> 0L
+            quick.sizeBytes >= 0L -> quick.sizeBytes
+            else -> file.length()
+        }
+        val mtime = if (quick.modifyMillis > 0L) quick.modifyMillis else file.lastModified()
+        val ownerText = when {
+            quick.uid == 0 -> "root"
+            quick.uid == 1000 -> "system"
+            file.absolutePath.startsWith(context.filesDir.absolutePath) -> "app"
+            quick.uid > 0 -> "u${quick.uid}"
+            else -> "sys"
         }
         return FileNode(
             id = "local:${file.absolutePath}",
@@ -747,19 +763,43 @@ class FileSystemRepository(
             path = file.absolutePath,
             uri = Uri.fromFile(file),
             isDirectory = isDir,
-            sizeBytes = if (isDir) 0L else file.length(),
-            lastModifiedMillis = file.lastModified(),
+            sizeBytes = size,
+            lastModifiedMillis = mtime,
             mimeType = if (isDir) "inode/directory" else FileClassifier.mimeTypeForExtension(ext),
             extension = ext,
             category = if (isDir) FileCategory.FOLDER else FileClassifier.classifyExtension(ext),
             permissions = perms,
-            owner = if (file.absolutePath.startsWith(context.filesDir.absolutePath)) "app" else "sys",
-            isHidden = file.isHidden || name.startsWith("."),
+            owner = ownerText,
+            isHidden = name.startsWith(".") || (!quick.isSymlink && file.isHidden),
             isReadable = file.canRead(),
             isWritable = file.canWrite(),
+            isSymlink = quick.isSymlink,
             backend = BackendType.LOCAL,
             // Avoid blocking opendir/readdir syscalls for every subdirectory during listing
-            childCount = null
+            childCount = null,
+            posixOctal = quick.octalMode
+        )
+    }
+
+    suspend fun createSymlink(
+        parentDir: String,
+        linkName: String,
+        targetPath: String,
+        rootEnabled: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanName = linkName.trim()
+        if (cleanName.isEmpty() || cleanName.contains('/')) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid symbolic link name"))
+        }
+        val linkFile = File(parentDir, cleanName)
+        if (linkFile.exists() || FileEngineSafety.isSymbolicLink(linkFile)) {
+            return@withContext Result.failure(IllegalStateException("An entry named '$cleanName' already exists"))
+        }
+        LinuxPosixMetadataEngine.createSymlink(
+            targetPath = targetPath,
+            linkPath = linkFile.absolutePath,
+            rootShell = rootShell,
+            rootEnabled = rootEnabled
         )
     }
 
@@ -2440,8 +2480,21 @@ class FileSystemRepository(
                         }
                     }
 
+                    val posixMeta = if (!node.isVirtualArchiveEntry && node.backend != BackendType.SAF) {
+                        LinuxPosixMetadataEngine.inspect(node.path, rootShell, rootEnabled)
+                    } else null
+                    val enrichedNode = if (posixMeta != null) {
+                        node.copy(
+                            permissions = posixMeta.symbolicMode.ifBlank { node.permissions },
+                            posixOctal = posixMeta.octalMode.ifBlank { node.posixOctal },
+                            owner = posixMeta.ownerLabel.ifBlank { node.owner },
+                            isSymlink = posixMeta.isSymlink,
+                            symlinkTarget = posixMeta.symlinkTarget
+                        )
+                    } else node
+
                     return@runCatching FilePropertiesInfo(
-                        node = node,
+                        node = enrichedNode,
                         md5 = "— (Directory)",
                         sha256 = "— (Directory)",
                         hexPreview = "Directory container • $fCount files across $dCount subfolders",
@@ -2454,7 +2507,38 @@ class FileSystemRepository(
                         fileCount = fCount,
                         largestItemName = largestName,
                         largestItemBytes = largestBytes.takeIf { fCount > 0 },
-                        categoryBreakdown = breakdown
+                        categoryBreakdown = breakdown,
+                        posixMetadata = posixMeta,
+                        symlinkTarget = posixMeta?.symlinkTarget.orEmpty(),
+                        isBrokenSymlink = posixMeta?.isBrokenSymlink == true
+                    )
+                }
+
+                val posixMeta = if (!node.isVirtualArchiveEntry && node.backend != BackendType.SAF) {
+                    LinuxPosixMetadataEngine.inspect(node.path, rootShell, rootEnabled)
+                } else null
+                val enrichedNode = if (posixMeta != null) {
+                    node.copy(
+                        permissions = posixMeta.symbolicMode.ifBlank { node.permissions },
+                        posixOctal = posixMeta.octalMode.ifBlank { node.posixOctal },
+                        owner = posixMeta.ownerLabel.ifBlank { node.owner },
+                        isSymlink = posixMeta.isSymlink,
+                        symlinkTarget = posixMeta.symlinkTarget
+                    )
+                } else node
+
+                if (posixMeta?.isBrokenSymlink == true) {
+                    return@runCatching FilePropertiesInfo(
+                        node = enrichedNode,
+                        md5 = "— (Broken Symlink)",
+                        sha256 = "— (Broken Symlink)",
+                        hexPreview = "Symbolic link points to missing target: ${posixMeta.symlinkTarget}",
+                        sha1 = "—",
+                        crc32 = "—",
+                        magicDescription = "Broken Symbolic Link -> ${posixMeta.symlinkTarget}",
+                        posixMetadata = posixMeta,
+                        symlinkTarget = posixMeta.symlinkTarget,
+                        isBrokenSymlink = true
                     )
                 }
 
@@ -2490,13 +2574,16 @@ class FileSystemRepository(
                 }
 
                 FilePropertiesInfo(
-                    node = node,
+                    node = enrichedNode,
                     md5 = md5Digest.digest().joinToString("") { "%02x".format(it) },
                     sha256 = shaDigest.digest().joinToString("") { "%02x".format(it) },
                     hexPreview = buildHexDump(hexSample, hexLen),
                     sha1 = sha1Digest.digest().joinToString("") { "%02x".format(it) },
                     crc32 = String.format(Locale.US, "%08X", crc32.value),
-                    magicDescription = WorkspaceToolsEngine.detectMagicDescription(hexSample, hexLen, node.extension)
+                    magicDescription = WorkspaceToolsEngine.detectMagicDescription(hexSample, hexLen, node.extension),
+                    posixMetadata = posixMeta,
+                    symlinkTarget = posixMeta?.symlinkTarget.orEmpty(),
+                    isBrokenSymlink = posixMeta?.isBrokenSymlink == true
                 )
             }
         }

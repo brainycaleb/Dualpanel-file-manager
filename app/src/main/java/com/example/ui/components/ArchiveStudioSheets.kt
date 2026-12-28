@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Unarchive
@@ -77,6 +78,7 @@ import com.example.data.archive.ArchiveCategory
 import com.example.data.archive.ArchiveCompressionLevel
 import com.example.data.archive.ArchiveCreateOptions
 import com.example.data.archive.ArchiveDetails
+import com.example.data.archive.ArchiveEngineSpecs
 import com.example.data.archive.ArchiveFormat
 import com.example.data.archive.ArchiveIntegrityReport
 import com.example.data.archive.ArchiveRepairReport
@@ -127,19 +129,27 @@ fun CreateArchiveStudioDialog(
         else -> "${baseName.ifBlank { "archive" }}.$previewExt.001, .002, ..."
     }
 
+    var showCapabilityMatrix by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.FolderZip, contentDescription = null, tint = LocalPaneVaultColors.current.archiveColor)
                 Spacer(modifier = Modifier.width(8.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Archive Studio", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "$selectedCount item(s) selected",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                IconButton(
+                    onClick = { showCapabilityMatrix = true },
+                    modifier = Modifier.testTag("archive_studio_matrix_btn")
+                ) {
+                    Icon(Icons.Rounded.MenuBook, contentDescription = "Archive Format Matrix")
                 }
             }
         },
@@ -385,6 +395,10 @@ fun CreateArchiveStudioDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+
+    if (showCapabilityMatrix) {
+        ArchiveCapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -417,6 +431,7 @@ fun ArchiveStudioSheet(
     var renameDraft by remember { mutableStateOf("") }
     var showConvertDialog by remember { mutableStateOf(false) }
     var showSplitDetails by remember { mutableStateOf(false) }
+    var showCapabilityMatrix by remember { mutableStateOf(false) }
 
     val filtered = remember(entries, searchQuery) {
         if (searchQuery.isBlank()) entries
@@ -605,6 +620,13 @@ fun ArchiveStudioSheet(
                     leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Convert") },
                     modifier = Modifier.testTag("archive_convert_btn")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { showCapabilityMatrix = true },
+                    leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Format Matrix") },
+                    modifier = Modifier.testTag("archive_sheet_matrix_btn")
                 )
                 if (isEditable) {
                     FilterChip(
@@ -830,6 +852,10 @@ fun ArchiveStudioSheet(
             onDismiss = { showConvertDialog = false }
         )
     }
+
+    if (showCapabilityMatrix) {
+        ArchiveCapabilityMatrixDialog(onDismiss = { showCapabilityMatrix = false })
+    }
 }
 
 @Composable
@@ -1010,6 +1036,144 @@ fun ArchiveRepairReportDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
+fun ArchiveCapabilityMatrixDialog(
+    onDismiss: () -> Unit
+) {
+    val formats = remember { ArchiveFormat.documentedFormats() }
+    var filterCategory by remember { mutableStateOf<ArchiveCategory?>(null) }
+    val visibleFormats = remember(filterCategory) {
+        if (filterCategory == null) formats else formats.filter { it.category == filterCategory }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Rounded.MenuBook,
+                contentDescription = null,
+                tint = LocalPaneVaultColors.current.archiveColor
+            )
+        },
+        title = { Text("Archive Engine Reference") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Safety & Streaming Architecture",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "• Zip-Slip canonical traversal defense • ${ArchiveEngineSpecs.STREAM_BUFFER_KB} KB chunked I/O\n" +
+                                "• Bomb caps: ${ArchiveEngineSpecs.MAX_ENTRIES_INSPECT} inspect / ${ArchiveEngineSpecs.MAX_ENTRIES_EXTRACT} extract / ${ArchiveEngineSpecs.MAX_EXTRACT_GIB} GiB max\n" +
+                                "• Atomic copy-on-write rebuild for TAR/7Z/ISO + SHA-256 sidecars",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = filterCategory == null,
+                        onClick = { filterCategory = null },
+                        label = { Text("All (${formats.size})") }
+                    )
+                    ArchiveCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = filterCategory == cat,
+                            onClick = { filterCategory = cat },
+                            label = { Text(cat.label) }
+                        )
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 310.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(visibleFormats, key = { it.name }) { fmt ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${fmt.displayName} (.${fmt.extension})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        fmt.category.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    "Magic: ${fmt.magicSignature}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val caps = buildList {
+                                    add("Read")
+                                    if (fmt.supportsCreate) add("Create")
+                                    if (fmt.supportsEdit) add("Edit")
+                                    if (fmt.supportsPassword) add("Encrypt")
+                                    if (fmt.supportsSplit) add("Split")
+                                    if (fmt.supportsRepair) add("Repair")
+                                }.joinToString(" • ")
+                                Text(
+                                    caps,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                                if (fmt.supportsRepair) {
+                                    Text(
+                                        "Recovery: ${fmt.repairStrategy}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Close") }
         }
     )
 }

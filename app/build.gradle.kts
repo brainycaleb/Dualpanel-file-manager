@@ -16,9 +16,9 @@ android {
     applicationId = "com.aistudio.panevault.xktqrm"
     minSdk = 28
     targetSdk = 37
-    // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 19)
-    versionCode = 19
-    versionName = "19.0"
+    // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 20)
+    versionCode = 20
+    versionName = "20.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -153,6 +153,9 @@ dependencies {
   implementation(libs.apksig)
   implementation(libs.bouncycastle.bcpkix)
   implementation(libs.bouncycastle.bcprov)
+  implementation(libs.smbj)
+  implementation(libs.jsch)
+  implementation(libs.slf4j.android)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

@@ -2,9 +2,11 @@ package com.example.data.ops
 
 import android.content.Context
 import android.os.StatFs
+import android.system.Os
 import androidx.compose.runtime.Immutable
 import com.example.data.BackendType
 import com.example.data.FileClassifier
+import com.example.data.LinuxPosixMetadataEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,7 +69,8 @@ data class FilePermissionSnapshot(
     val readable: Boolean = true,
     val writable: Boolean = true,
     val executable: Boolean = false,
-    val posixMask: String = ""
+    val posixMask: String = "",
+    val modeBits: Int = -1
 )
 
 @Immutable
@@ -176,35 +179,48 @@ object FileEngineSafety {
     }
 
     fun capturePermissions(file: File): FilePermissionSnapshot {
-        val mtime = runCatching { file.lastModified() }.getOrDefault(0L)
+        val quick = LinuxPosixMetadataEngine.quickLstatSummary(file)
+        val mtime = if (quick.modifyMillis > 0L) quick.modifyMillis else runCatching { file.lastModified() }.getOrDefault(0L)
         val r = runCatching { file.canRead() }.getOrDefault(true)
         val w = runCatching { file.canWrite() }.getOrDefault(true)
         val x = runCatching { file.canExecute() }.getOrDefault(false)
-        val posixStr = runCatching {
-            val perms = Files.getPosixFilePermissions(file.toPath())
-            buildString {
-                append(if (PosixFilePermission.OWNER_READ in perms) 'r' else '-')
-                append(if (PosixFilePermission.OWNER_WRITE in perms) 'w' else '-')
-                append(if (PosixFilePermission.OWNER_EXECUTE in perms) 'x' else '-')
-                append(if (PosixFilePermission.GROUP_READ in perms) 'r' else '-')
-                append(if (PosixFilePermission.GROUP_WRITE in perms) 'w' else '-')
-                append(if (PosixFilePermission.GROUP_EXECUTE in perms) 'x' else '-')
-                append(if (PosixFilePermission.OTHERS_READ in perms) 'r' else '-')
-                append(if (PosixFilePermission.OTHERS_WRITE in perms) 'w' else '-')
-                append(if (PosixFilePermission.OTHERS_EXECUTE in perms) 'x' else '-')
-            }
-        }.getOrDefault("")
+        val posixStr = if (quick.symbolicMode.length == 10) {
+            quick.symbolicMode.substring(1)
+        } else {
+            runCatching {
+                val perms = Files.getPosixFilePermissions(file.toPath())
+                buildString {
+                    append(if (PosixFilePermission.OWNER_READ in perms) 'r' else '-')
+                    append(if (PosixFilePermission.OWNER_WRITE in perms) 'w' else '-')
+                    append(if (PosixFilePermission.OWNER_EXECUTE in perms) 'x' else '-')
+                    append(if (PosixFilePermission.GROUP_READ in perms) 'r' else '-')
+                    append(if (PosixFilePermission.GROUP_WRITE in perms) 'w' else '-')
+                    append(if (PosixFilePermission.GROUP_EXECUTE in perms) 'x' else '-')
+                    append(if (PosixFilePermission.OTHERS_READ in perms) 'r' else '-')
+                    append(if (PosixFilePermission.OTHERS_WRITE in perms) 'w' else '-')
+                    append(if (PosixFilePermission.OTHERS_EXECUTE in perms) 'x' else '-')
+                }
+            }.getOrDefault("")
+        }
         return FilePermissionSnapshot(
             lastModifiedMillis = mtime,
             readable = r,
             writable = w,
             executable = x,
-            posixMask = posixStr
+            posixMask = posixStr,
+            modeBits = quick.modeBits
         )
     }
 
     fun applyPermissions(target: File, snapshot: FilePermissionSnapshot) {
-        if (snapshot.posixMask.length == 9) {
+        val appliedNumeric = if (snapshot.modeBits >= 0) {
+            runCatching {
+                Os.chmod(target.path, snapshot.modeBits and 0x1FF)
+                true
+            }.getOrDefault(false)
+        } else false
+
+        if (!appliedNumeric && snapshot.posixMask.length == 9) {
             runCatching {
                 val set = mutableSetOf<PosixFilePermission>()
                 val m = snapshot.posixMask
@@ -219,7 +235,7 @@ object FileEngineSafety {
                 if (m[8] == 'x') set.add(PosixFilePermission.OTHERS_EXECUTE)
                 Files.setPosixFilePermissions(target.toPath(), set)
             }
-        } else {
+        } else if (!appliedNumeric) {
             runCatching { target.setReadable(snapshot.readable, false) }
             runCatching { target.setWritable(snapshot.writable, false) }
             runCatching { target.setExecutable(snapshot.executable, false) }

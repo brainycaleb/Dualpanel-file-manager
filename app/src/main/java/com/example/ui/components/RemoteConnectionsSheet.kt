@@ -133,8 +133,10 @@ fun RemoteConnectionsSheet(
     activePaneFiles: List<FileNode>,
     selectedPaneNodes: List<FileNode>,
     getPassword: (String) -> String,
+    getSshPrivateKey: (String) -> String = { "" },
     hasSavedLogin: (RemoteProfile) -> Boolean,
-    onSaveProfile: (RemoteProfile, String) -> Unit,
+    onSaveProfile: (RemoteProfile, String, String?) -> Unit,
+    onUpdateSshFingerprint: (String, String) -> Unit = { _, _ -> },
     onTouchConnected: (String) -> Unit,
     onSignOutProfile: (String) -> Unit,
     onDeleteProfile: (String) -> Unit,
@@ -216,18 +218,32 @@ fun RemoteConnectionsSheet(
         scope.launch {
             isBusy = true
             errorText = null
-            RemoteStorageClient.listDirectory(profile, pass, targetPath, context).fold(
+            var effectiveProfile = profile
+            val sshKey = getSshPrivateKey(profile.id)
+            RemoteStorageClient.listDirectory(
+                profile = profile,
+                password = pass,
+                remotePath = targetPath,
+                context = context,
+                sshPrivateKey = sshKey,
+                onObservedSshFingerprint = { fp ->
+                    if (fp.isNotBlank() && profile.sshHostFingerprint != fp) {
+                        effectiveProfile = profile.copy(sshHostFingerprint = fp)
+                        onUpdateSshFingerprint(profile.id, fp)
+                    }
+                }
+            ).fold(
                 onSuccess = { list ->
-                    activeProfile = profile
+                    activeProfile = effectiveProfile
                     activePassword = pass
                     pathStack = when {
-                        resetStack -> listOf(profile.label to targetPath)
+                        resetStack -> listOf(effectiveProfile.label to targetPath)
                         pushSegmentLabel != null -> pathStack + (pushSegmentLabel to targetPath)
-                        pathStack.isEmpty() -> listOf(profile.label to targetPath)
+                        pathStack.isEmpty() -> listOf(effectiveProfile.label to targetPath)
                         else -> pathStack
                     }
                     entries = list
-                    onTouchConnected(profile.id)
+                    onTouchConnected(effectiveProfile.id)
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "Connection failed"
@@ -242,8 +258,13 @@ fun RemoteConnectionsSheet(
     fun openDriveOrLoginPage(profile: RemoteProfile) {
         val savedLogin = hasSavedLogin(profile)
         val pass = getPassword(profile.id)
-        val needsLogin = (profile.protocol == RemoteProtocol.CLOUD_SAF && profile.safTreeUri.isBlank()) ||
-            (profile.protocol != RemoteProtocol.CLOUD_SAF && !savedLogin && pass.isEmpty())
+        val sshKey = getSshPrivateKey(profile.id)
+        val needsLogin = when {
+            profile.protocol == RemoteProtocol.CLOUD_SAF -> profile.safTreeUri.isBlank()
+            profile.protocol == RemoteProtocol.SMB -> !savedLogin && pass.isEmpty() && profile.username.isNotBlank()
+            profile.protocol == RemoteProtocol.SFTP -> !savedLogin && pass.isEmpty() && sshKey.isEmpty()
+            else -> !savedLogin && pass.isEmpty()
+        }
         if (needsLogin) {
             editingProfile = profile
             loginPreset = profile.providerId
@@ -311,17 +332,17 @@ fun RemoteConnectionsSheet(
         }
     }
 
-    // Dedicated Full-Screen Login Page when selecting or signing into a cloud provider
     val activeLoginPreset = loginPreset
     if (activeLoginPreset != null && activeProfile == null) {
         CloudProviderLoginPage(
             preset = activeLoginPreset,
             existingProfile = editingProfile,
             existingSecret = editingProfile?.let { getPassword(it.id) }.orEmpty(),
-            onAuthenticated = { verifiedProfile, verifiedSecret, initialEntries ->
+            existingSshKey = editingProfile?.let { getSshPrivateKey(it.id) }.orEmpty(),
+            onAuthenticated = { verifiedProfile, verifiedSecret, verifiedSshKey, initialEntries ->
                 loginPreset = null
                 editingProfile = null
-                onSaveProfile(verifiedProfile, verifiedSecret)
+                onSaveProfile(verifiedProfile, verifiedSecret, verifiedSshKey)
                 onTouchConnected(verifiedProfile.id)
                 activeProfile = verifiedProfile
                 activePassword = verifiedSecret
@@ -930,16 +951,41 @@ fun RemoteConnectionsSheet(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            entry.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (entry.isSymlink) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "LINK",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val metaParts = buildList {
+                                        add(if (entry.isDirectory) "Folder" else FileClassifier.formatBytes(entry.sizeBytes))
+                                        if (entry.permissions.isNotBlank()) add(entry.permissions)
+                                    }
                                     Text(
-                                        entry.name,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        metaParts.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        if (entry.isDirectory) "Folder" else FileClassifier.formatBytes(entry.sizeBytes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 if (!entry.isDirectory) {
@@ -1027,7 +1073,14 @@ fun RemoteConnectionsSheet(
                         showNewFolderDialog = false
                         scope.launch {
                             isBusy = true
-                            RemoteStorageClient.createDirectory(p, activePassword, currentPath, folderName, context).fold(
+                            RemoteStorageClient.createDirectory(
+                                profile = p,
+                                password = activePassword,
+                                parentDir = currentPath,
+                                folderName = folderName,
+                                context = context,
+                                sshPrivateKey = getSshPrivateKey(p.id)
+                            ).fold(
                                 onSuccess = {
                                     onNotify("Created folder $folderName", false)
                                     loadDirectory(p, activePassword, currentPath)
@@ -1167,7 +1220,13 @@ fun RemoteConnectionsSheet(
                     deleteConfirmEntry = null
                     scope.launch {
                         isBusy = true
-                        RemoteStorageClient.deleteEntry(p, activePassword, entry, context).fold(
+                        RemoteStorageClient.deleteEntry(
+                            profile = p,
+                            password = activePassword,
+                            entry = entry,
+                            context = context,
+                            sshPrivateKey = getSshPrivateKey(p.id)
+                        ).fold(
                             onSuccess = {
                                 onNotify("Deleted ${entry.name}", false)
                                 loadDirectory(p, activePassword, currentPath)
@@ -1243,7 +1302,9 @@ fun RemoteConnectionsSheet(
                             password = activePassword,
                             entry = entry,
                             destFile = tmpFile,
-                            context = context
+                            context = context,
+                            sshPrivateKey = getSshPrivateKey(p.id),
+                            allowResume = true
                         ) { done, total ->
                             transferProgress = RemoteTransferProgress("Saving", entry.name, done, total)
                         }.fold(
@@ -1499,7 +1560,8 @@ private fun CloudProviderLoginPage(
     preset: CloudProviderId,
     existingProfile: RemoteProfile?,
     existingSecret: String,
-    onAuthenticated: (RemoteProfile, String, List<RemoteEntry>) -> Unit,
+    existingSshKey: String = "",
+    onAuthenticated: (RemoteProfile, String, String?, List<RemoteEntry>) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1529,6 +1591,21 @@ private fun CloudProviderLoginPage(
     var password by remember(preset, existingProfile) {
         mutableStateOf(existingSecret)
     }
+    var smbShare by remember(preset, existingProfile) {
+        mutableStateOf(existingProfile?.smbShare.orEmpty())
+    }
+    var smbDomain by remember(preset, existingProfile) {
+        mutableStateOf(existingProfile?.smbDomain.orEmpty())
+    }
+    var sshUseKeyAuth by remember(preset, existingProfile, existingSshKey) {
+        mutableStateOf(existingProfile?.sshUseKeyAuth ?: existingSshKey.isNotBlank())
+    }
+    var sshPrivateKey by remember(preset, existingProfile, existingSshKey) {
+        mutableStateOf(existingSshKey)
+    }
+    var sshHostFingerprint by remember(preset, existingProfile) {
+        mutableStateOf(existingProfile?.sshHostFingerprint.orEmpty())
+    }
     var passwordVisible by remember { mutableStateOf(false) }
     var useTls by remember(preset, existingProfile) {
         mutableStateOf(existingProfile?.useTls ?: preset.defaultUseTls)
@@ -1546,11 +1623,13 @@ private fun CloudProviderLoginPage(
                 (existingProfile != null && existingProfile.protocol != RemoteProtocol.CLOUD_SAF)
         )
     }
-    var showServerSettings by remember(preset, existingProfile) {
+    var showServerSettings by remember(preset, existingProfile, protocol) {
         mutableStateOf(
             preset.requiresCustomHost ||
                 (existingProfile != null && existingProfile.host != preset.defaultHost) ||
-                defaultProto == RemoteProtocol.FTP
+                defaultProto == RemoteProtocol.FTP ||
+                defaultProto == RemoteProtocol.SMB ||
+                defaultProto == RemoteProtocol.SFTP
         )
     }
     var isAuthenticating by remember { mutableStateOf(false) }
@@ -1569,7 +1648,7 @@ private fun CloudProviderLoginPage(
         val cleanedPort: Int
         val cleanedBasePath: String
         val cleanedTls: Boolean
-        if (protocol == RemoteProtocol.WEBDAV || protocol == RemoteProtocol.FTP) {
+        if (protocol.isNetworkShareProtocol) {
             val rawHostInput = host.trim().ifBlank { preset.defaultHost }
             val parsed = RemoteStorageClient.normalizeServerEndpoint(
                 rawHost = rawHostInput,
@@ -1590,7 +1669,13 @@ private fun CloudProviderLoginPage(
         }
         return RemoteProfile(
             id = existingProfile?.id ?: java.util.UUID.randomUUID().toString(),
-            label = label.trim().ifBlank { cleanedHost.ifBlank { preset.displayName } },
+            label = label.trim().ifBlank {
+                if (protocol == RemoteProtocol.SMB && smbShare.isNotBlank()) {
+                    "${cleanedHost.ifBlank { "SMB" }}/${smbShare.trim()}"
+                } else {
+                    cleanedHost.ifBlank { preset.displayName }
+                }
+            },
             protocol = protocol,
             host = cleanedHost,
             port = cleanedPort,
@@ -1599,13 +1684,20 @@ private fun CloudProviderLoginPage(
             useTls = cleanedTls,
             providerId = preset,
             safTreeUri = if (protocol == RemoteProtocol.CLOUD_SAF) safTreeUri else "",
-            rememberLogin = if (protocol == RemoteProtocol.CLOUD_SAF) true else rememberLogin
+            rememberLogin = if (protocol == RemoteProtocol.CLOUD_SAF) true else rememberLogin,
+            smbShare = if (protocol == RemoteProtocol.SMB) smbShare.trim() else "",
+            smbDomain = if (protocol == RemoteProtocol.SMB) smbDomain.trim() else "",
+            sshUseKeyAuth = protocol == RemoteProtocol.SFTP && sshUseKeyAuth,
+            sshHostFingerprint = if (protocol == RemoteProtocol.SFTP) sshHostFingerprint.trim() else ""
         )
     }
 
     fun performOnlineLogin(profileOverride: RemoteProfile? = null, secretOverride: String? = null) {
-        val candidate = profileOverride ?: buildCandidateProfile()
+        var candidate = profileOverride ?: buildCandidateProfile()
         val secretToUse = secretOverride ?: password
+        val keyToUse = if (candidate.protocol == RemoteProtocol.SFTP && candidate.sshUseKeyAuth) {
+            sshPrivateKey.trim()
+        } else ""
         scope.launch {
             isAuthenticating = true
             loginError = null
@@ -1613,11 +1705,18 @@ private fun CloudProviderLoginPage(
                 profile = candidate,
                 password = secretToUse,
                 remotePath = candidate.normalizedBasePath(),
-                context = context
+                context = context,
+                sshPrivateKey = keyToUse,
+                onObservedSshFingerprint = { fp ->
+                    if (fp.isNotBlank() && candidate.sshHostFingerprint.isBlank()) {
+                        candidate = candidate.copy(sshHostFingerprint = fp)
+                        sshHostFingerprint = fp
+                    }
+                }
             ).fold(
                 onSuccess = { loadedEntries ->
                     isAuthenticating = false
-                    onAuthenticated(candidate, secretToUse, loadedEntries)
+                    onAuthenticated(candidate, secretToUse, keyToUse.ifBlank { null }, loadedEntries)
                 },
                 onFailure = { err ->
                     isAuthenticating = false
@@ -1628,6 +1727,7 @@ private fun CloudProviderLoginPage(
     }
 
     var showCloudFolderBrowser by remember { mutableStateOf(false) }
+    var showSshKeyPicker by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -1733,7 +1833,8 @@ private fun CloudProviderLoginPage(
                     preset.supportsSystemCloudAppLink ||
                     preset == CloudProviderId.CUSTOM ||
                     preset == CloudProviderId.SYNOLOGY_NAS ||
-                    preset == CloudProviderId.QNAP_NAS
+                    preset == CloudProviderId.QNAP_NAS ||
+                    preset == CloudProviderId.HIDRIVE
                 if (hasMultipleMethods && isAppFirstCloudDrive) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -1777,6 +1878,42 @@ private fun CloudProviderLoginPage(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (preset == CloudProviderId.CUSTOM ||
+                                preset == CloudProviderId.SYNOLOGY_NAS ||
+                                preset == CloudProviderId.QNAP_NAS
+                            ) {
+                                FilterChip(
+                                    selected = protocol == RemoteProtocol.SMB,
+                                    onClick = {
+                                        protocol = RemoteProtocol.SMB
+                                        portText = "445"
+                                        useTls = false
+                                        showServerSettings = true
+                                        loginError = null
+                                    },
+                                    label = { Text("SMB2 / SMB3") },
+                                    modifier = Modifier.testTag("protocol_chip_smb")
+                                )
+                            }
+                            if (preset == CloudProviderId.CUSTOM ||
+                                preset == CloudProviderId.SYNOLOGY_NAS ||
+                                preset == CloudProviderId.QNAP_NAS ||
+                                preset == CloudProviderId.HIDRIVE
+                            ) {
+                                FilterChip(
+                                    selected = protocol == RemoteProtocol.SFTP,
+                                    onClick = {
+                                        protocol = RemoteProtocol.SFTP
+                                        if (preset == CloudProviderId.HIDRIVE) host = "sftp.hidrive.strato.com"
+                                        portText = "22"
+                                        useTls = true
+                                        showServerSettings = true
+                                        loginError = null
+                                    },
+                                    label = { Text("SFTP (SSH)") },
+                                    modifier = Modifier.testTag("protocol_chip_sftp")
+                                )
+                            }
                             if (preset.supportsSystemCloudAppLink && isAppFirstCloudDrive) {
                                 FilterChip(
                                     selected = protocol == RemoteProtocol.CLOUD_SAF,
@@ -1818,14 +1955,15 @@ private fun CloudProviderLoginPage(
                                     selected = protocol == RemoteProtocol.WEBDAV,
                                     onClick = {
                                         protocol = RemoteProtocol.WEBDAV
-                                        if (host == preset.defaultHost && preset == CloudProviderId.MEGA) {
+                                        if (preset == CloudProviderId.HIDRIVE) host = "webdav.hidrive.strato.com"
+                                        else if (host == preset.defaultHost && preset == CloudProviderId.MEGA) {
                                             host = "127.0.0.1"
                                         }
-                                        portText = preset.defaultPort.toString()
-                                        useTls = preset.defaultUseTls
+                                        portText = if (preset == CloudProviderId.CUSTOM || preset == CloudProviderId.SYNOLOGY_NAS || preset == CloudProviderId.QNAP_NAS) "443" else preset.defaultPort.toString()
+                                        useTls = true
                                         loginError = null
                                     },
-                                    label = { Text(if (isAppFirstCloudDrive) "WebDAV Bridge (User/Pass)" else "Username & Password") }
+                                    label = { Text(if (isAppFirstCloudDrive) "WebDAV Bridge (User/Pass)" else "WebDAV") }
                                 )
                             }
                             if (preset == CloudProviderId.CUSTOM ||
@@ -1936,15 +2074,40 @@ private fun CloudProviderLoginPage(
                         } else {
                             val isApiMode = protocol.isApiBearerToken
                             val isBridgeWebDav = protocol == RemoteProtocol.WEBDAV && directApiProtoForPreset != null
-                            val userFieldLabel = if (isBridgeWebDav) {
-                                "WebDAV Username / Email"
-                            } else {
-                                preset.usernameLabel
+                            val userFieldLabel = when {
+                                isBridgeWebDav -> "WebDAV Username / Email"
+                                protocol == RemoteProtocol.SMB -> "SMB Username (blank for Guest)"
+                                protocol == RemoteProtocol.SFTP -> "SSH Username"
+                                else -> preset.usernameLabel
                             }
                             val passFieldLabel = when {
                                 isApiMode -> preset.secretLabel
                                 isBridgeWebDav -> "WebDAV Password"
+                                protocol == RemoteProtocol.SFTP && sshUseKeyAuth -> "Key Passphrase (optional)"
                                 else -> preset.secretLabel
+                            }
+
+                            if (protocol == RemoteProtocol.SFTP) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    FilterChip(
+                                        selected = !sshUseKeyAuth,
+                                        onClick = { sshUseKeyAuth = false },
+                                        label = { Text("Password Auth") },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                    FilterChip(
+                                        selected = sshUseKeyAuth,
+                                        onClick = { sshUseKeyAuth = true },
+                                        label = { Text("SSH Private Key") },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("cloud_login_ssh_key_toggle")
+                                    )
+                                }
                             }
 
                             OutlinedTextField(
@@ -1965,7 +2128,7 @@ private fun CloudProviderLoginPage(
                                 },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
+                                    keyboardType = if (protocol == RemoteProtocol.SMB || protocol == RemoteProtocol.SFTP) KeyboardType.Text else KeyboardType.Email,
                                     imeAction = ImeAction.Next
                                 ),
                                 keyboardActions = KeyboardActions(
@@ -1975,6 +2138,34 @@ private fun CloudProviderLoginPage(
                                     .fillMaxWidth()
                                     .testTag("cloud_login_username_input")
                             )
+
+                            if (protocol == RemoteProtocol.SFTP && sshUseKeyAuth) {
+                                OutlinedTextField(
+                                    value = sshPrivateKey,
+                                    onValueChange = {
+                                        sshPrivateKey = it
+                                        loginError = null
+                                    },
+                                    label = { Text("PEM / OpenSSH Private Key") },
+                                    placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_login_ssh_key_input")
+                                )
+                                OutlinedButton(
+                                    onClick = { showSshKeyPicker = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cloud_login_ssh_key_import_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (sshPrivateKey.isBlank()) "Import Private Key File (.pem / id_ed25519)" else "Replace Private Key File")
+                                }
+                            }
 
                             OutlinedTextField(
                                 value = password,
@@ -2010,6 +2201,32 @@ private fun CloudProviderLoginPage(
                                     .fillMaxWidth()
                                     .testTag("cloud_login_password_input")
                             )
+
+                            if (protocol == RemoteProtocol.SMB) {
+                                OutlinedTextField(
+                                    value = smbShare,
+                                    onValueChange = {
+                                        smbShare = it
+                                        loginError = null
+                                    },
+                                    label = { Text("SMB Share Name (Required)") },
+                                    placeholder = { Text("e.g. Media, Public, Users") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_login_smb_share_input")
+                                )
+                                OutlinedTextField(
+                                    value = smbDomain,
+                                    onValueChange = { smbDomain = it },
+                                    label = { Text("Workgroup / AD Domain (Optional)") },
+                                    placeholder = { Text("WORKGROUP") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cloud_login_smb_domain_input")
+                                )
+                            }
 
                             if (!showServerSettings) {
                                 Row(
@@ -2080,17 +2297,27 @@ private fun CloudProviderLoginPage(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
-                                if (protocol == RemoteProtocol.WEBDAV || protocol == RemoteProtocol.FTP) {
+                                if (protocol.isNetworkShareProtocol) {
                                     OutlinedTextField(
                                         value = host,
                                         onValueChange = {
                                             host = it
                                             loginError = null
                                         },
-                                        label = { Text("Server Host / HTTPS URL") },
-                                        placeholder = { Text("e.g. cloud.example.com or 192.168.1.50") },
+                                        label = {
+                                            Text(
+                                                when (protocol) {
+                                                    RemoteProtocol.SMB -> "SMB Host / IP Address"
+                                                    RemoteProtocol.SFTP -> "SSH Host / IP Address"
+                                                    else -> "Server Host / HTTPS URL"
+                                                }
+                                            )
+                                        },
+                                        placeholder = { Text("e.g. 192.168.1.50 or nas.local") },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("cloud_login_host_input")
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
@@ -2104,7 +2331,7 @@ private fun CloudProviderLoginPage(
                                         OutlinedTextField(
                                             value = basePath,
                                             onValueChange = { basePath = it },
-                                            label = { Text("Root Path") },
+                                            label = { Text(if (protocol == RemoteProtocol.SMB) "Subfolder" else "Root Path") },
                                             singleLine = true,
                                             modifier = Modifier.weight(1.55f)
                                         )
@@ -2119,6 +2346,43 @@ private fun CloudProviderLoginPage(
                                         ) {
                                             Text("Use HTTPS (TLS)", style = MaterialTheme.typography.bodySmall)
                                             Switch(checked = useTls, onCheckedChange = { useTls = it })
+                                        }
+                                    }
+                                    if (protocol == RemoteProtocol.SFTP && sshHostFingerprint.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Security,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        "Pinned SSH Host Key",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    )
+                                                    Text(
+                                                        sshHostFingerprint,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                TextButton(onClick = { sshHostFingerprint = "" }) {
+                                                    Text("Reset")
+                                                }
+                                            }
                                         }
                                     }
                                 } else {
@@ -2237,6 +2501,11 @@ private fun CloudProviderLoginPage(
                             val canSubmit = when {
                                 protocol.isApiBearerToken -> password.isNotBlank()
                                 protocol == RemoteProtocol.FTP -> host.trim().isNotEmpty()
+                                protocol == RemoteProtocol.SMB -> host.trim().isNotEmpty() &&
+                                    (smbShare.trim().isNotEmpty() || basePath.trim('/', '\\').isNotEmpty())
+                                protocol == RemoteProtocol.SFTP -> host.trim().isNotEmpty() &&
+                                    username.trim().isNotEmpty() &&
+                                    (if (sshUseKeyAuth) sshPrivateKey.trim().isNotEmpty() else password.isNotEmpty())
                                 else -> host.trim().isNotEmpty() && (username.trim().isNotEmpty() || password.isNotEmpty())
                             }
                             Button(
@@ -2269,6 +2538,40 @@ private fun CloudProviderLoginPage(
                 }
             }
         }
+    }
+
+    if (showSshKeyPicker) {
+        PaneVaultFileBrowserDialog(
+            mode = PaneVaultBrowserMode.OPEN_FILE,
+            title = "Select SSH Private Key",
+            subtitle = "Choose a PEM or OpenSSH private key (max 128 KB)",
+            onFilesSelected = { nodes ->
+                showSshKeyPicker = false
+                val picked = nodes.firstOrNull() ?: return@PaneVaultFileBrowserDialog
+                scope.launch {
+                    val keyText = runCatching {
+                        if (picked.uri != null) {
+                            context.contentResolver.openInputStream(picked.uri)?.use { ins ->
+                                ins.readBytes().take(128 * 1024).toByteArray().toString(Charsets.UTF_8)
+                            }.orEmpty()
+                        } else {
+                            val file = java.io.File(picked.path)
+                            if (file.length() > 128 * 1024) error("Key file is too large (> 128 KB)")
+                            file.readText(Charsets.UTF_8)
+                        }
+                    }.getOrElse { err ->
+                        loginError = err.message ?: "Unable to read SSH private key"
+                        ""
+                    }
+                    if (keyText.isNotBlank()) {
+                        sshPrivateKey = keyText.trim()
+                        sshUseKeyAuth = true
+                        loginError = null
+                    }
+                }
+            },
+            onDismiss = { showSshKeyPicker = false }
+        )
     }
 
     if (showCloudFolderBrowser) {

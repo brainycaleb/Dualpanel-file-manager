@@ -56,13 +56,59 @@ enum class ArchiveFormat(
     DEB("DEB", "deb", ArchiveCategory.ARCHIVAL_ONLY, false, false, false, false, false, false),
     UNKNOWN("Archive", "", ArchiveCategory.ARCHIVAL_AND_COMPRESSION, false, false, false, false, false, true);
 
+    val magicSignature: String
+        get() = when (this) {
+            ZIP, ZIP_STORE, JAR -> "50 4B 03 04 (PK\\x03\\x04)"
+            SEVEN_Z -> "37 7A BC AF 27 1C"
+            TAR_GZ -> "1F 8B -> ustar @257"
+            TAR_BZ2 -> "42 5A 68 (BZh) -> ustar"
+            TAR_XZ -> "FD 37 7A 58 5A 00 -> ustar"
+            TAR_LZMA -> "5D 00 ... -> ustar"
+            TAR -> "ustar @ offset 257"
+            ISO -> "CD001 @ 32769 (PVD)"
+            CPIO -> "070701 / 070702 / 070707"
+            AR, DEB -> "!<arch>\\n"
+            GZIP -> "1F 8B"
+            BZIP2 -> "42 5A 68 (BZh)"
+            XZ -> "FD 37 7A 58 5A 00"
+            LZMA -> "5D 00 ..."
+            RAR -> "52 61 72 21 1A 07 (Rar!)"
+            IMG -> "MBR 55 AA / FAT BPB"
+            TAR_Z, Z_UNIX -> "1F 9D / 1F A0"
+            TAR_LZ4, LZ4_FRAMED -> "04 22 4D 18"
+            TAR_SNAPPY, SNAPPY_FRAMED -> "FF 06 00 00 sNaPpY"
+            BROTLI -> "Raw Brotli stream"
+            UNKNOWN -> "Header sniffing fallback"
+        }
+
+    val repairStrategy: String
+        get() = when (this) {
+            ZIP, ZIP_STORE, JAR -> "LFH carving (PK\\x03\\x04) + lenient inflate + EOCD rebuild"
+            SEVEN_Z, RAR -> "Entry-by-entry salvage into clean ZIP"
+            TAR -> "512-byte POSIX/ustar block resync"
+            TAR_GZ, TAR_BZ2, TAR_XZ, TAR_LZMA -> "Lenient stream salvage + TAR block resync"
+            GZIP, BZIP2, XZ, LZMA -> "Lenient prefix recovery before corruption"
+            else -> "Verify stream / convert to ZIP"
+        }
+
     companion object {
         fun creatableForCategory(category: ArchiveCategory): List<ArchiveFormat> =
             entries.filter { it.supportsCreate && it.category == category }
 
         fun convertibleTargets(): List<ArchiveFormat> =
             listOf(ZIP, SEVEN_Z, TAR_GZ, TAR_XZ, TAR_BZ2, TAR, ZIP_STORE, ISO, CPIO, AR)
+
+        fun documentedFormats(): List<ArchiveFormat> =
+            entries.filter { it != UNKNOWN }
     }
+}
+
+object ArchiveEngineSpecs {
+    const val MAX_ENTRIES_INSPECT = 2_000
+    const val MAX_ENTRIES_EXTRACT = 100_000
+    const val MAX_EXTRACT_GIB = 20
+    const val STREAM_BUFFER_KB = 64
+    const val MIN_SPLIT_PART_BYTES = 65_536L
 }
 
 enum class ZipEncryptionMode(val label: String) {

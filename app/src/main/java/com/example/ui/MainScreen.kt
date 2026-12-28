@@ -2147,7 +2147,11 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             is ViewerTarget.PropertiesSheet -> FilePropertiesSheet(
                 info = target.info,
                 rootEnabled = rootActive,
-                onApplyChmod = { mode -> viewModel.applyChmod(target.info.node, mode) },
+                oppositeDirPath = viewModel.getOppositePane().currentPath,
+                onApplyChmod = { mode, rec -> viewModel.applyChmod(target.info.node, mode, rec) },
+                onApplyChown = { ownerGrp, rec -> viewModel.applyChown(target.info.node, ownerGrp, rec) },
+                onApplySelinux = { seCtx, rec -> viewModel.applySelinuxContext(target.info.node, seCtx, rec) },
+                onCreateSymlink = { dir, linkName -> viewModel.createSymlinkForNode(target.info.node, dir, linkName) },
                 onOpenHexEditor = viewModel::openHexEditor,
                 onOpenAsArchive = { viewModel.openNodeAs(activePaneId, it, OpenAsMode.ARCHIVE) },
                 onDismiss = viewModel::dismissViewer
@@ -2813,8 +2817,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             activePaneFiles = activePane.files,
             selectedPaneNodes = selectedNodes,
             getPassword = viewModel::getRemoteSessionPassword,
+            getSshPrivateKey = viewModel::getRemoteSshPrivateKey,
             hasSavedLogin = viewModel::hasRemoteSavedLogin,
             onSaveProfile = viewModel::saveRemoteProfile,
+            onUpdateSshFingerprint = viewModel::updateRemoteSshFingerprint,
             onTouchConnected = viewModel::touchRemoteProfileConnected,
             onSignOutProfile = viewModel::signOutRemoteProfile,
             onDeleteProfile = viewModel::deleteRemoteProfile,

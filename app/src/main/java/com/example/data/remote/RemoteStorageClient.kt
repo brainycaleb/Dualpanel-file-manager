@@ -75,6 +75,8 @@ object RemoteStorageClient {
             runCatching { URI(cleaned) }.getOrNull()
         } else if (cleaned.contains("/") || cleaned.contains(":")) {
             val defaultScheme = when {
+                protocol == RemoteProtocol.SMB -> "smb"
+                protocol == RemoteProtocol.SFTP -> "sftp"
                 protocol == RemoteProtocol.FTP -> "ftp"
                 currentUseTls -> "https"
                 else -> "http"
@@ -86,8 +88,8 @@ object RemoteStorageClient {
         if (candidateUri != null && !candidateUri.host.isNullOrBlank()) {
             val scheme = candidateUri.scheme?.lowercase(Locale.ROOT)
             val resolvedTls = when (scheme) {
-                "https", "ftps", "davs" -> true
-                "http", "ftp", "dav" -> false
+                "https", "ftps", "davs", "sftp", "ssh" -> true
+                "http", "ftp", "dav", "smb" -> false
                 else -> currentUseTls
             }
             val resolvedPort = if (candidateUri.port in 1..65535) {
@@ -97,6 +99,8 @@ object RemoteStorageClient {
                     "https", "davs" -> 443
                     "http", "dav" -> 80
                     "ftp" -> 21
+                    "smb" -> 445
+                    "sftp", "ssh" -> 22
                     else -> currentPort.coerceIn(1, 65535)
                 }
             } else {
@@ -108,7 +112,7 @@ object RemoteStorageClient {
                 host = candidateUri.host,
                 port = resolvedPort,
                 basePath = resolvedPath,
-                useTls = if (protocol == RemoteProtocol.FTP) false else resolvedTls
+                useTls = if (protocol == RemoteProtocol.FTP || protocol == RemoteProtocol.SMB) false else resolvedTls
             )
         }
         val plainHost = cleaned.trimEnd('/')
@@ -116,7 +120,7 @@ object RemoteStorageClient {
             host = plainHost,
             port = currentPort.coerceIn(1, 65535),
             basePath = currentBasePath,
-            useTls = if (protocol == RemoteProtocol.FTP) false else currentUseTls
+            useTls = if (protocol == RemoteProtocol.FTP || protocol == RemoteProtocol.SMB) false else currentUseTls
         )
     }
 
@@ -147,7 +151,9 @@ object RemoteStorageClient {
         profile: RemoteProfile,
         password: String,
         remotePath: String,
-        context: Context? = null
+        context: Context? = null,
+        sshPrivateKey: String = "",
+        onObservedSshFingerprint: (String) -> Unit = {}
     ): Result<List<RemoteEntry>> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
             val ctx = context ?: return@withContext Result.failure(
@@ -158,6 +164,8 @@ object RemoteStorageClient {
         runCatching {
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavList(profile, password, remotePath)
+                RemoteProtocol.SMB -> SmbStorageTransport.listDirectory(profile, password, remotePath)
+                RemoteProtocol.SFTP -> SftpStorageTransport.listDirectory(profile, password, remotePath, sshPrivateKey, onObservedSshFingerprint)
                 RemoteProtocol.FTP -> ftpList(profile, password, remotePath)
                 RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveList(password, remotePath)
                 RemoteProtocol.ONEDRIVE_API -> oneDriveList(password, remotePath)
@@ -198,6 +206,8 @@ object RemoteStorageClient {
         entry: RemoteEntry,
         destFile: File,
         context: Context? = null,
+        sshPrivateKey: String = "",
+        allowResume: Boolean = true,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
@@ -208,11 +218,23 @@ object RemoteStorageClient {
         }
         runCatching {
             destFile.parentFile?.mkdirs()
-            val staging = FileEngineSafety.buildPartialStagingFile(destFile)
+            val deterministicResumeFile = File(destFile.parentFile ?: File("."), ".${destFile.name}${FileEngineSafety.PARTIAL_SUFFIX}")
+            val staging = if (allowResume && (profile.protocol == RemoteProtocol.SMB || profile.protocol == RemoteProtocol.SFTP)) {
+                deterministicResumeFile
+            } else {
+                FileEngineSafety.buildPartialStagingFile(destFile)
+            }
             var promoted = false
             try {
                 when (profile.protocol) {
                     RemoteProtocol.WEBDAV -> webDavDownload(profile, password, entry.remotePath, staging, entry.sizeBytes, onProgress)
+                    RemoteProtocol.SMB -> {
+                        val resumeOffset = if (allowResume && staging.exists()) staging.length() else 0L
+                        SmbStorageTransport.downloadToFile(profile, password, entry.remotePath, staging, entry.sizeBytes, resumeOffset, onProgress)
+                    }
+                    RemoteProtocol.SFTP -> SftpStorageTransport.downloadToFile(
+                        profile, password, entry.remotePath, staging, entry.sizeBytes, sshPrivateKey, allowResume, onProgress
+                    )
                     RemoteProtocol.FTP -> ftpDownload(profile, password, entry.remotePath, staging, entry.sizeBytes, onProgress)
                     RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveDownload(password, entry, staging, onProgress)
                     RemoteProtocol.ONEDRIVE_API -> oneDriveDownload(password, entry, staging, onProgress)
@@ -229,7 +251,10 @@ object RemoteStorageClient {
                 OperationLog.info("Remote", "Downloaded ${destFile.name} from ${profile.label}")
                 destFile
             } finally {
-                if (!promoted && staging.exists()) runCatching { staging.delete() }
+                // Keep deterministic SMB/SFTP .pvpart file on failure so the user can resume from exact byte offset!
+                if (!promoted && staging.exists() && !(allowResume && (profile.protocol == RemoteProtocol.SMB || profile.protocol == RemoteProtocol.SFTP))) {
+                    runCatching { staging.delete() }
+                }
             }
         }.onFailure { err ->
             OperationLog.error("Remote", "Download failed: ${entry.remotePath}", err)
@@ -242,6 +267,7 @@ object RemoteStorageClient {
         password: String,
         entry: RemoteEntry,
         destUri: Uri,
+        sshPrivateKey: String = "",
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
@@ -250,7 +276,16 @@ object RemoteStorageClient {
         runCatching {
             val tmpFile = File.createTempFile("pv_remote_dl_", ".part", context.cacheDir)
             try {
-                downloadEntryToFile(profile, password, entry, tmpFile, context, onProgress).getOrThrow()
+                downloadEntryToFile(
+                    profile = profile,
+                    password = password,
+                    entry = entry,
+                    destFile = tmpFile,
+                    context = context,
+                    sshPrivateKey = sshPrivateKey,
+                    allowResume = false,
+                    onProgress = onProgress
+                ).getOrThrow()
                 context.contentResolver.openOutputStream(destUri, "wt")?.use { out ->
                     FileInputStream(tmpFile).use { inp -> inp.copyTo(out) }
                     out.flush()
@@ -268,6 +303,7 @@ object RemoteStorageClient {
         remoteDir: String,
         sourceFile: File,
         context: Context? = null,
+        sshPrivateKey: String = "",
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
@@ -287,6 +323,8 @@ object RemoteStorageClient {
             val targetPath = joinRemotePath(remoteDir, cleanName)
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavUpload(profile, password, targetPath, sourceFile, onProgress)
+                RemoteProtocol.SMB -> SmbStorageTransport.uploadFile(profile, password, targetPath, sourceFile, onProgress = onProgress)
+                RemoteProtocol.SFTP -> SftpStorageTransport.uploadFile(profile, password, targetPath, sourceFile, sshPrivateKey, allowResume = true, onProgress = onProgress)
                 RemoteProtocol.FTP -> ftpUpload(profile, password, targetPath, sourceFile, onProgress)
                 RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveUpload(password, remoteDir, cleanName, sourceFile, onProgress)
                 RemoteProtocol.ONEDRIVE_API -> oneDriveUpload(password, remoteDir, cleanName, sourceFile, onProgress)
@@ -309,6 +347,7 @@ object RemoteStorageClient {
         displayName: String,
         sizeBytes: Long,
         mimeType: String,
+        sshPrivateKey: String = "",
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val cleanName = sanitizeFileName(displayName)
@@ -329,7 +368,7 @@ object RemoteStorageClient {
                 context.contentResolver.openInputStream(sourceUri)?.use { inp ->
                     FileOutputStream(staging).use { out -> inp.copyTo(out) }
                 } ?: error("Cannot read selected file $cleanName")
-                uploadFile(profile, password, remoteDir, staging, context, onProgress).getOrThrow()
+                uploadFile(profile, password, remoteDir, staging, context, sshPrivateKey, onProgress).getOrThrow()
             } finally {
                 runCatching { staging.delete() }
             }
@@ -342,7 +381,8 @@ object RemoteStorageClient {
         password: String,
         parentDir: String,
         folderName: String,
-        context: Context? = null
+        context: Context? = null,
+        sshPrivateKey: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
             val ctx = context ?: return@withContext Result.failure(
@@ -360,6 +400,8 @@ object RemoteStorageClient {
             val targetPath = joinRemotePath(parentDir, cleanName)
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavMkcol(profile, password, targetPath)
+                RemoteProtocol.SMB -> SmbStorageTransport.createDirectory(profile, password, targetPath)
+                RemoteProtocol.SFTP -> SftpStorageTransport.createDirectory(profile, password, targetPath, sshPrivateKey)
                 RemoteProtocol.FTP -> ftpMkdir(profile, password, targetPath)
                 RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveCreateFolder(password, parentDir, cleanName)
                 RemoteProtocol.ONEDRIVE_API -> oneDriveCreateFolder(password, parentDir, cleanName)
@@ -377,7 +419,8 @@ object RemoteStorageClient {
         profile: RemoteProfile,
         password: String,
         entry: RemoteEntry,
-        context: Context? = null
+        context: Context? = null,
+        sshPrivateKey: String = ""
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (profile.protocol == RemoteProtocol.CLOUD_SAF) {
             val ctx = context ?: return@withContext Result.failure(
@@ -388,6 +431,8 @@ object RemoteStorageClient {
         runCatching {
             when (profile.protocol) {
                 RemoteProtocol.WEBDAV -> webDavDelete(profile, password, entry.remotePath)
+                RemoteProtocol.SMB -> SmbStorageTransport.deleteEntry(profile, password, entry.remotePath, entry.isDirectory)
+                RemoteProtocol.SFTP -> SftpStorageTransport.deleteEntry(profile, password, entry.remotePath, entry.isDirectory, sshPrivateKey)
                 RemoteProtocol.FTP -> ftpDelete(profile, password, entry.remotePath, entry.isDirectory)
                 RemoteProtocol.GOOGLE_DRIVE_API -> googleDriveDelete(password, entry)
                 RemoteProtocol.ONEDRIVE_API -> oneDriveDelete(password, entry)

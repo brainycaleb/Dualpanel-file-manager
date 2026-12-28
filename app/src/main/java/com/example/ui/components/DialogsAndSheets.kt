@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -93,6 +95,7 @@ import com.example.data.AppPreferences
 import com.example.data.ArchiveEntryInfo
 import com.example.data.BackendType
 import com.example.data.FileClassifier
+import com.example.data.LinuxPosixMetadataEngine
 import com.example.data.FileNode
 import com.example.data.FilePropertiesInfo
 import com.example.data.InlineTelemetry
@@ -1382,12 +1385,44 @@ fun ArchiveInspectorSheet(
 fun FilePropertiesSheet(
     info: FilePropertiesInfo,
     rootEnabled: Boolean,
-    onApplyChmod: (String) -> Unit,
+    oppositeDirPath: String = "",
+    onApplyChmod: (mode: String, recursive: Boolean) -> Unit,
+    onApplyChown: (ownerGroup: String, recursive: Boolean) -> Unit = { _, _ -> },
+    onApplySelinux: (seContext: String, recursive: Boolean) -> Unit = { _, _ -> },
+    onCreateSymlink: (destDir: String, linkName: String) -> Unit = { _, _ -> },
     onOpenHexEditor: (com.example.data.FileNode) -> Unit = {},
     onOpenAsArchive: (com.example.data.FileNode) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    var chmodInput by remember { mutableStateOf("644") }
+    val initialOctal = remember(info) {
+        info.posixMetadata?.octalMode?.takeIf { it.isNotBlank() }
+            ?: info.node.posixOctal.takeIf { it.isNotBlank() }
+            ?: if (info.node.isDirectory) "0755" else "0644"
+    }
+    var chmodInput by remember(info) { mutableStateOf(initialOctal) }
+    var recursiveChmod by remember { mutableStateOf(false) }
+    var chownInput by remember(info) {
+        val meta = info.posixMetadata
+        mutableStateOf(
+            if (meta != null && meta.uid >= 0 && meta.gid >= 0) "${meta.uid}:${meta.gid}" else "0:0"
+        )
+    }
+    var seContextInput by remember(info) {
+        mutableStateOf(info.posixMetadata?.selinuxContext.orEmpty())
+    }
+    var showCreateSymlinkDialog by remember { mutableStateOf(false) }
+    var symlinkNameDraft by remember(info) { mutableStateOf("${info.node.name}.link") }
+
+    val parsedModeBits = LinuxPosixMetadataEngine.parseOctalMode(chmodInput)
+        ?: (if (info.node.isDirectory) 0b111_101_101 else 0b110_100_100)
+
+    fun toggleModeBit(bitMask: Int) {
+        val updated = parsedModeBits xor bitMask
+        chmodInput = LinuxPosixMetadataEngine.formatOctal(updated)
+    }
+
+    val meta = info.posixMetadata
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1400,7 +1435,33 @@ fun FilePropertiesSheet(
                 FileThumbnail(node = info.node, sizeDp = 44)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(info.node.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            info.node.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (info.node.isSymlink || meta?.isSymlink == true) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (info.isBrokenSymlink) MaterialTheme.colorScheme.errorContainer
+                                else MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = if (info.isBrokenSymlink) "BROKEN LINK" else "SYMLINK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (info.isBrokenSymlink) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(info.node.mimeType, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (info.magicDescription.isNotBlank()) {
                         Text(
@@ -1411,23 +1472,35 @@ fun FilePropertiesSheet(
                     }
                 }
             }
-            if (!info.node.isDirectory) {
+            if (!info.node.isDirectory || (info.node.backend == BackendType.LOCAL && oppositeDirPath.isNotBlank() && !oppositeDirPath.contains("!/"))) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { onDismiss(); onOpenHexEditor(info.node) },
-                        modifier = Modifier.weight(1f).testTag("props_hex_btn")
-                    ) {
-                        Text("Edit in Hex", maxLines = 1)
+                    if (!info.node.isDirectory) {
+                        OutlinedButton(
+                            onClick = { onDismiss(); onOpenHexEditor(info.node) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("props_hex_btn")
+                        ) {
+                            Text("Edit in Hex", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onDismiss(); onOpenAsArchive(info.node) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("props_archive_btn")
+                        ) {
+                            Text("Browse Archive", maxLines = 1)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onDismiss(); onOpenAsArchive(info.node) },
-                        modifier = Modifier.weight(1f).testTag("props_archive_btn")
-                    ) {
-                        Text("Browse Archive", maxLines = 1)
+                    if (!info.node.isVirtualArchiveEntry && info.node.backend == BackendType.LOCAL && oppositeDirPath.isNotBlank() && !oppositeDirPath.contains("!/")) {
+                        OutlinedButton(
+                            onClick = { showCreateSymlinkDialog = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("props_symlink_btn")
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Symlink", maxLines = 1)
+                        }
                     }
                 }
             }
@@ -1436,6 +1509,12 @@ fun FilePropertiesSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             PropertyRow("Path", info.node.path)
+            if (info.symlinkTarget.isNotBlank()) {
+                PropertyRow(
+                    if (info.isBrokenSymlink) "Symlink Target (Missing)" else "Symlink Target",
+                    info.symlinkTarget
+                )
+            }
             PropertyRow(
                 "Size",
                 if (info.node.isDirectory && info.totalDirSize != null) {
@@ -1457,8 +1536,63 @@ fun FilePropertiesSheet(
                 )
             }
             PropertyRow("Modified", FileClassifier.formatDateFull(info.node.lastModifiedMillis))
-            PropertyRow("Permissions", "${info.node.permissions}  •  owner: ${info.node.owner.ifBlank { "—" }}")
+            PropertyRow(
+                "Permissions",
+                buildString {
+                    append(info.node.permissions)
+                    val oct = meta?.octalMode?.takeIf { it.isNotBlank() } ?: info.node.posixOctal
+                    if (oct.isNotBlank()) append(" ($oct)")
+                    append("  •  owner: ${info.node.owner.ifBlank { "—" }}")
+                }
+            )
             PropertyRow("Backend", info.node.backend.name)
+
+            if (meta != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Linux Filesystem & Inode Telemetry",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        PropertyRow("Node Type", "${meta.nodeKindLabel} (${meta.symbolicMode})")
+                        if (meta.uid >= 0) {
+                            PropertyRow("UID : GID", "${meta.ownerLabel} : ${meta.groupLabel}")
+                        }
+                        if (meta.inode > 0L) {
+                            PropertyRow(
+                                "Inode / Links / Disk",
+                                "ino ${meta.inode} • ${meta.linkCount} hard link(s) • ${FileClassifier.formatBytes(meta.diskUsageBytes)} on disk"
+                            )
+                        }
+                        if (meta.filesystemType.isNotBlank()) {
+                            PropertyRow(
+                                "Filesystem & Mount",
+                                "${meta.filesystemType} @ ${meta.mountPoint} (${meta.mountFlagsSummary})"
+                            )
+                        }
+                        if (meta.selinuxContext.isNotBlank()) {
+                            PropertyRow("SELinux Context", meta.selinuxContext)
+                        }
+                        if (meta.accessMillis > 0L || meta.changeMillis > 0L) {
+                            PropertyRow(
+                                "Linux Timestamps",
+                                "atime: ${FileClassifier.formatDateFull(meta.accessMillis)}\nctime: ${FileClassifier.formatDateFull(meta.changeMillis)}"
+                            )
+                        }
+                    }
+                }
+            }
+
             if (info.crc32.isNotBlank() && info.crc32 != "—") {
                 PropertyRow("CRC-32", info.crc32)
             }
@@ -1497,22 +1631,160 @@ fun FilePropertiesSheet(
                 }
             }
 
-            if (rootEnabled && info.node.backend != BackendType.SAF) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (!info.node.isVirtualArchiveEntry && info.node.backend != BackendType.SAF) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedTextField(
-                        value = chmodInput,
-                        onValueChange = { chmodInput = it.filter { ch -> ch in '0'..'7' }.take(4) },
-                        label = { Text("chmod (octal)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = { onApplyChmod(chmodInput) }) {
-                        Text("Apply")
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("POSIX Permissions Editor", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                LinuxPosixMetadataEngine.formatSymbolicMode(
+                                    isDirectory = info.node.isDirectory,
+                                    isSymlink = info.node.isSymlink,
+                                    modeBits = parsedModeBits
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalPaneVaultStyle.current.monoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        val scopeRows = listOf(
+                            "Owner" to 6,
+                            "Group" to 3,
+                            "Others" to 0
+                        )
+                        scopeRows.forEach { (scopeLabel, shift) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    scopeLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                listOf("Read" to 4, "Write" to 2, "Exec" to 1).forEach { (permLabel, mask) ->
+                                    val bit = mask shl shift
+                                    val isOn = (parsedModeBits and bit) != 0
+                                    FilterChip(
+                                        selected = isOn,
+                                        onClick = { toggleModeBit(bit) },
+                                        label = { Text(permLabel, maxLines = 1) },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "SUID" to 0b100_000_000_000,
+                                "SGID" to 0b010_000_000_000,
+                                "Sticky" to 0b001_000_000_000
+                            ).forEach { (lbl, bit) ->
+                                val isOn = (parsedModeBits and bit) != 0
+                                FilterChip(
+                                    selected = isOn,
+                                    onClick = { toggleModeBit(bit) },
+                                    label = { Text(lbl, maxLines = 1) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        if (info.node.isDirectory) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { recursiveChmod = !recursiveChmod },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Apply recursively to subfolders & files", style = MaterialTheme.typography.bodySmall)
+                                Checkbox(checked = recursiveChmod, onCheckedChange = { recursiveChmod = it })
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = chmodInput,
+                                onValueChange = { chmodInput = it.filter { ch -> ch in '0'..'7' }.take(4) },
+                                label = { Text("Octal mode (e.g. 0755)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("props_chmod_input")
+                            )
+                            Button(
+                                onClick = { onApplyChmod(chmodInput, recursiveChmod) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("props_chmod_apply_btn")
+                            ) {
+                                Text("Apply")
+                            }
+                        }
+                        if (rootEnabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = chownInput,
+                                    onValueChange = { chownInput = it },
+                                    label = { Text("chown (uid:gid)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = { onApplyChown(chownInput, recursiveChmod) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("props_chown_apply_btn")
+                                ) {
+                                    Text("Set Owner")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = seContextInput,
+                                    onValueChange = { seContextInput = it },
+                                    label = { Text("chcon (SELinux)") },
+                                    placeholder = { Text("u:object_r:app_data_file:s0") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = { onApplySelinux(seContextInput, recursiveChmod) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Set Label")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1533,6 +1805,42 @@ fun FilePropertiesSheet(
                 )
             }
         }
+    }
+
+    if (showCreateSymlinkDialog) {
+        val targetFolder = oppositeDirPath.ifBlank { java.io.File(info.node.path).parent.orEmpty() }
+        AlertDialog(
+            onDismissRequest = { showCreateSymlinkDialog = false },
+            title = { Text("Create Linux Symbolic Link") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Create a symbolic link in $targetFolder pointing to ${info.node.path}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = symlinkNameDraft,
+                        onValueChange = { symlinkNameDraft = it },
+                        label = { Text("Symlink filename") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = symlinkNameDraft.trim().isNotEmpty(),
+                    onClick = {
+                        showCreateSymlinkDialog = false
+                        onCreateSymlink(targetFolder, symlinkNameDraft.trim())
+                    }
+                ) { Text("Create Link") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateSymlinkDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

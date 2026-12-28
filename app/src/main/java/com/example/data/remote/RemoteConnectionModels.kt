@@ -5,6 +5,8 @@ import java.util.UUID
 
 enum class RemoteProtocol(val label: String, val defaultPort: Int) {
     WEBDAV("WebDAV (HTTPS/HTTP)", 443),
+    SMB("SMB2 / SMB3 Share", 445),
+    SFTP("SFTP (SSH)", 22),
     FTP("FTP", 21),
     CLOUD_SAF("Cloud App Drive (System Auth)", 443),
     GOOGLE_DRIVE_API("Google Drive API", 443),
@@ -17,17 +19,21 @@ enum class RemoteProtocol(val label: String, val defaultPort: Int) {
 
     val isCloudProvider: Boolean
         get() = this == CLOUD_SAF || isApiBearerToken
+
+    val isNetworkShareProtocol: Boolean
+        get() = this == SMB || this == SFTP || this == WEBDAV || this == FTP
 }
 
 enum class CloudProviderCategory(
     val label: String,
     val description: String
 ) {
-    ALL("All", "All organized cloud drives, WebDAV clouds & servers"),
+    ALL("All", "All cloud drives, SMB2/SMB3 shares, SFTP & WebDAV servers"),
+    NETWORK_SHARES("SMB & SFTP", "Native SMB2/SMB3 network shares, Samba & SSH/SFTP hosts"),
     CLOUD_DRIVE("Cloud Drives", "Major personal & team cloud storage services"),
     WEBDAV_CLOUD("WebDAV Clouds", "Hosted cloud drives with direct Username & Password login"),
     SELF_HOSTED("Nextcloud & NAS", "Self-hosted cloud suites and network storage appliances"),
-    CUSTOM("FTP / Custom", "Custom WebDAV (HTTP/HTTPS) or Passive FTP endpoints")
+    CUSTOM("FTP / Custom", "Custom SMB, SFTP, WebDAV (HTTP/HTTPS) or Passive FTP endpoints")
 }
 
 @Immutable
@@ -59,6 +65,42 @@ enum class CloudProviderId(
     val authHint: String = "",
     val hostPresets: List<CloudHostPreset> = emptyList()
 ) {
+    SMB_SHARE(
+        displayName = "SMB2 / SMB3 Share",
+        subtitle = "Native Windows, macOS, Samba, Router USB & NAS network shares (:445)",
+        shortBadge = "SMB",
+        brandColorArgb = 0xFF0078D7,
+        category = CloudProviderCategory.NETWORK_SHARES,
+        defaultProtocol = RemoteProtocol.SMB,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "",
+        defaultPort = 445,
+        defaultBasePath = "/",
+        defaultUseTls = false,
+        requiresCustomHost = true,
+        authBadge = "SMB2 / SMB3 Dialect",
+        usernameLabel = "Username (blank for Guest)",
+        secretLabel = "Password",
+        authHint = "Connect directly via native SMB 2.0.2–3.1.1 with share mounting, optional domain/workgroup, and resumable transfers."
+    ),
+    SFTP_SERVER(
+        displayName = "SFTP (OpenSSH)",
+        subtitle = "Encrypted SSH file transfer with password or PEM/Ed25519 key auth (:22)",
+        shortBadge = "SSH",
+        brandColorArgb = 0xFF10B981,
+        category = CloudProviderCategory.NETWORK_SHARES,
+        defaultProtocol = RemoteProtocol.SFTP,
+        supportsSystemCloudAppLink = false,
+        defaultHost = "",
+        defaultPort = 22,
+        defaultBasePath = "/",
+        defaultUseTls = true,
+        requiresCustomHost = true,
+        authBadge = "Password / SSH Key",
+        usernameLabel = "SSH Username",
+        secretLabel = "Password / Key Passphrase",
+        authHint = "Connect via native SFTP with password or private key authentication, host key fingerprint pinning, and resume support."
+    ),
     GOOGLE_DRIVE(
         displayName = "Google Drive",
         subtitle = "Direct account login to browse, upload & download files",
@@ -195,7 +237,7 @@ enum class CloudProviderId(
     ),
     HIDRIVE(
         displayName = "IONOS HiDrive",
-        subtitle = "Direct WebDAV HTTPS login (webdav.hidrive.strato.com)",
+        subtitle = "Direct WebDAV HTTPS / SFTP / SMB login (webdav.hidrive.strato.com)",
         shortBadge = "HD",
         brandColorArgb = 0xFF003D8F,
         category = CloudProviderCategory.WEBDAV_CLOUD,
@@ -204,10 +246,14 @@ enum class CloudProviderId(
         defaultHost = "webdav.hidrive.strato.com",
         defaultPort = 443,
         defaultBasePath = "/",
-        authBadge = "Username & Password",
+        authBadge = "WebDAV / SFTP",
         usernameLabel = "HiDrive Username",
         secretLabel = "HiDrive Password",
-        authHint = "Sign in with your HiDrive username and password over encrypted HTTPS WebDAV."
+        authHint = "Sign in with your HiDrive username and password over encrypted HTTPS WebDAV or SFTP.",
+        hostPresets = listOf(
+            CloudHostPreset("WebDAV HTTPS (:443)", "webdav.hidrive.strato.com", 443, useTls = true, protocol = RemoteProtocol.WEBDAV),
+            CloudHostPreset("SFTP (:22)", "sftp.hidrive.strato.com", 22, useTls = true, protocol = RemoteProtocol.SFTP)
+        )
     ),
     FOUR_SHARED(
         displayName = "4shared",
@@ -261,21 +307,24 @@ enum class CloudProviderId(
     ),
     SYNOLOGY_NAS(
         displayName = "Synology NAS",
-        subtitle = "DSM WebDAV Server (HTTPS :5006 / HTTP :5005) or FTP",
+        subtitle = "SMB2/3 (:445), SFTP (:22), DSM WebDAV (:5006/:5005) or FTP (:21)",
         shortBadge = "SY",
         brandColorArgb = 0xFF0086E5,
         category = CloudProviderCategory.SELF_HOSTED,
-        defaultProtocol = RemoteProtocol.WEBDAV,
+        defaultProtocol = RemoteProtocol.SMB,
         supportsSystemCloudAppLink = false,
         defaultHost = "",
-        defaultPort = 5006,
+        defaultPort = 445,
         defaultBasePath = "/",
+        defaultUseTls = false,
         requiresCustomHost = true,
-        authBadge = "Username & Password",
+        authBadge = "SMB / SFTP / WebDAV",
         usernameLabel = "DSM Username",
         secretLabel = "DSM Password",
-        authHint = "Connect to Synology DiskStation using WebDAV HTTPS (port 5006), WebDAV HTTP (port 5005), or FTP (port 21).",
+        authHint = "Connect to Synology DiskStation using native SMB2/3 (port 445), SFTP (port 22), WebDAV HTTPS (5006), or FTP (21).",
         hostPresets = listOf(
+            CloudHostPreset("SMB2/SMB3 (:445)", "", 445, useTls = false, protocol = RemoteProtocol.SMB),
+            CloudHostPreset("SFTP (:22)", "", 22, useTls = true, protocol = RemoteProtocol.SFTP),
             CloudHostPreset("WebDAV HTTPS (:5006)", "", 5006, useTls = true, protocol = RemoteProtocol.WEBDAV),
             CloudHostPreset("WebDAV HTTP (:5005)", "", 5005, useTls = false, protocol = RemoteProtocol.WEBDAV),
             CloudHostPreset("FTP (:21)", "", 21, useTls = false, protocol = RemoteProtocol.FTP)
@@ -283,29 +332,32 @@ enum class CloudProviderId(
     ),
     QNAP_NAS(
         displayName = "QNAP NAS",
-        subtitle = "QTS WebDAV Server (HTTPS :8081 / :443) or FTP",
+        subtitle = "SMB2/3 (:445), SFTP (:22), QTS WebDAV (:8081/:443) or FTP (:21)",
         shortBadge = "QN",
         brandColorArgb = 0xFF0072BC,
         category = CloudProviderCategory.SELF_HOSTED,
-        defaultProtocol = RemoteProtocol.WEBDAV,
+        defaultProtocol = RemoteProtocol.SMB,
         supportsSystemCloudAppLink = false,
         defaultHost = "",
-        defaultPort = 8081,
+        defaultPort = 445,
         defaultBasePath = "/",
+        defaultUseTls = false,
         requiresCustomHost = true,
-        authBadge = "Username & Password",
+        authBadge = "SMB / SFTP / WebDAV",
         usernameLabel = "QTS Username",
         secretLabel = "QTS Password",
-        authHint = "Connect to QNAP QTS using WebDAV HTTPS (port 8081 or 443) or FTP (port 21).",
+        authHint = "Connect to QNAP QTS using native SMB2/3 (445), SFTP (22), WebDAV HTTPS (8081/443), or FTP (21).",
         hostPresets = listOf(
+            CloudHostPreset("SMB2/SMB3 (:445)", "", 445, useTls = false, protocol = RemoteProtocol.SMB),
+            CloudHostPreset("SFTP (:22)", "", 22, useTls = true, protocol = RemoteProtocol.SFTP),
             CloudHostPreset("WebDAV HTTPS (:8081)", "", 8081, useTls = true, protocol = RemoteProtocol.WEBDAV),
             CloudHostPreset("WebDAV HTTPS (:443)", "", 443, useTls = true, protocol = RemoteProtocol.WEBDAV),
             CloudHostPreset("FTP (:21)", "", 21, useTls = false, protocol = RemoteProtocol.FTP)
         )
     ),
     CUSTOM(
-        displayName = "Custom WebDAV / FTP",
-        subtitle = "Apache, Nginx, Caddy, rclone, or any standard WebDAV / FTP server",
+        displayName = "Custom SMB / SFTP / WebDAV / FTP",
+        subtitle = "Any SMB2/SMB3 share, SSH SFTP server, WebDAV endpoint, or FTP host",
         shortBadge = "SV",
         brandColorArgb = 0xFF5C6BC0,
         category = CloudProviderCategory.CUSTOM,
@@ -315,16 +367,17 @@ enum class CloudProviderId(
         defaultPort = 443,
         defaultBasePath = "/",
         requiresCustomHost = true,
-        authBadge = "WebDAV / FTP",
+        authBadge = "SMB / SFTP / WebDAV / FTP",
         usernameLabel = "Username",
         secretLabel = "Password",
-        authHint = "Configure any HTTPS/HTTP WebDAV or Passive FTP server host, port, and user credentials."
+        authHint = "Configure native SMB2/SMB3, OpenSSH SFTP, HTTPS/HTTP WebDAV, or Passive FTP server credentials."
     )
 }
 
 val POPULAR_CLOUD_PROVIDERS: List<CloudProviderId> = CloudProviderId.entries
 
 val ORGANIZED_CLOUD_SECTIONS: List<CloudProviderCategory> = listOf(
+    CloudProviderCategory.NETWORK_SHARES,
     CloudProviderCategory.CLOUD_DRIVE,
     CloudProviderCategory.WEBDAV_CLOUD,
     CloudProviderCategory.SELF_HOSTED,
@@ -332,7 +385,7 @@ val ORGANIZED_CLOUD_SECTIONS: List<CloudProviderCategory> = listOf(
 )
 
 /**
- * Saved remote/cloud drive profile. Passwords and access tokens are persisted ONLY inside
+ * Saved remote/cloud drive profile. Passwords, SSH private keys, and access tokens are persisted ONLY inside
  * [RemoteCredentialVault] encrypted by Android Keystore when [rememberLogin] is true.
  */
 @Immutable
@@ -344,12 +397,23 @@ data class RemoteProfile(
     val port: Int = protocol.defaultPort,
     val basePath: String = "/",
     val username: String = "",
-    val useTls: Boolean = protocol == RemoteProtocol.WEBDAV || protocol.isCloudProvider,
+    val useTls: Boolean = protocol == RemoteProtocol.WEBDAV || protocol.isCloudProvider || protocol == RemoteProtocol.SFTP,
     val providerId: CloudProviderId = CloudProviderId.CUSTOM,
     val safTreeUri: String = "",
     val rememberLogin: Boolean = true,
-    val lastConnectedMillis: Long = 0L
+    val lastConnectedMillis: Long = 0L,
+    val smbShare: String = "",
+    val smbDomain: String = "",
+    val sshUseKeyAuth: Boolean = false,
+    val sshHostFingerprint: String = ""
 ) {
+    fun effectiveSmbShare(): String {
+        val explicit = smbShare.trim().trim('/', '\\')
+        if (explicit.isNotEmpty()) return explicit
+        val cleaned = basePath.trim().replace('\\', '/').trimStart('/')
+        return cleaned.substringBefore('/').trim()
+    }
+
     fun normalizedBasePath(): String {
         val raw = basePath.trim()
         return when (protocol) {
@@ -358,6 +422,14 @@ data class RemoteProfile(
             RemoteProtocol.BOX_API -> raw.ifBlank { "0" }
             RemoteProtocol.DROPBOX_API -> if (raw == "/" || raw.isBlank()) "" else if (raw.startsWith("/")) raw else "/$raw"
             RemoteProtocol.CLOUD_SAF -> safTreeUri.ifBlank { "/" }
+            RemoteProtocol.SMB -> {
+                val p = raw.replace('\\', '/').ifBlank { "/" }
+                if (p.startsWith("/")) p else "/$p"
+            }
+            RemoteProtocol.SFTP -> {
+                val p = raw.ifBlank { "/" }
+                if (p.startsWith("/")) p else "/$p"
+            }
             else -> {
                 val p = raw.ifBlank { "/" }
                 if (p.startsWith("/")) p else "/$p"
@@ -372,6 +444,17 @@ data class RemoteProfile(
             RemoteProtocol.ONEDRIVE_API -> "OneDrive Graph API (${username.ifBlank { "OAuth Token" }})"
             RemoteProtocol.DROPBOX_API -> "Dropbox API v2 (${username.ifBlank { "OAuth Token" }})"
             RemoteProtocol.BOX_API -> "Box Content API v2 (${username.ifBlank { "OAuth Token" }})"
+            RemoteProtocol.SMB -> {
+                val domPrefix = smbDomain.takeIf { it.isNotBlank() }?.let { "$it\\" } ?: ""
+                val userPrefix = username.takeIf { it.isNotBlank() }?.let { "$domPrefix$it@" } ?: ""
+                val shareSeg = effectiveSmbShare().ifBlank { "share" }
+                "smb://$userPrefix$host:$port/$shareSeg${normalizedBasePath().trimEnd('/')}"
+            }
+            RemoteProtocol.SFTP -> {
+                val userPrefix = username.takeIf { it.isNotBlank() }?.let { "$it@" } ?: ""
+                val keyTag = if (sshUseKeyAuth) " [Key]" else ""
+                "sftp://$userPrefix$host:$port${normalizedBasePath()}$keyTag"
+            }
             RemoteProtocol.WEBDAV -> {
                 val scheme = if (useTls) "https" else "http"
                 val userPrefix = username.takeIf { it.isNotBlank() }?.let { "$it@" } ?: ""
@@ -393,7 +476,9 @@ data class RemoteEntry(
     val sizeBytes: Long,
     val lastModifiedMillis: Long = 0L,
     val remoteId: String = "",
-    val mimeType: String = ""
+    val mimeType: String = "",
+    val permissions: String = "",
+    val isSymlink: Boolean = false
 )
 
 @Immutable

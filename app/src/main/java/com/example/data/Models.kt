@@ -57,7 +57,9 @@ data class FileNode(
     val backend: BackendType = BackendType.LOCAL,
     val childCount: Int? = null,
     val archiveContainerPath: String? = null,
-    val archiveEntryPath: String? = null
+    val archiveEntryPath: String? = null,
+    val posixOctal: String = "",
+    val symlinkTarget: String = ""
 ) {
     val isVirtualArchiveEntry: Boolean get() = archiveContainerPath != null
 }
@@ -196,7 +198,10 @@ data class FilePropertiesInfo(
     val fileCount: Int? = null,
     val largestItemName: String? = null,
     val largestItemBytes: Long? = null,
-    val categoryBreakdown: Map<FileCategory, Pair<Int, Long>> = emptyMap()
+    val categoryBreakdown: Map<FileCategory, Pair<Int, Long>> = emptyMap(),
+    val posixMetadata: LinuxPosixMetadata? = null,
+    val symlinkTarget: String = "",
+    val isBrokenSymlink: Boolean = false
 )
 
 @Immutable

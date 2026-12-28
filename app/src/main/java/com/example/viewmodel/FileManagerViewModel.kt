@@ -27,6 +27,7 @@ import com.example.data.FileSystemRepository
 import com.example.data.HistoryEntry
 import com.example.data.InlineTelemetry
 import com.example.data.LayoutMode
+import com.example.data.LinuxPosixMetadataEngine
 import com.example.data.OpenAsMode
 import com.example.data.OperatingModeManager
 import com.example.data.OperationPauseGate
@@ -2920,18 +2921,78 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun applyChmod(node: FileNode, octalMode: String) {
+    fun applyChmod(node: FileNode, octalMode: String, recursive: Boolean = false) {
         viewModelScope.launch {
-            if (!effectiveRootEnabled()) {
-                _events.tryEmit(UiEvent.Snackbar("Enable Root Mode to modify POSIX permissions", isError = true))
-                return@launch
-            }
-            rootShell.chmod(node.path, octalMode).fold(
-                onSuccess = {
-                    _events.tryEmit(UiEvent.Snackbar("Updated permissions to $octalMode"))
+            LinuxPosixMetadataEngine.applyChmod(
+                path = node.path,
+                octalMode = octalMode,
+                recursive = recursive,
+                rootShell = rootShell,
+                rootEnabled = effectiveRootEnabled()
+            ).fold(
+                onSuccess = { normalized ->
+                    _events.tryEmit(UiEvent.Snackbar("Updated mode to $normalized"))
                     refreshBoth()
+                    if (_viewerTarget.value is ViewerTarget.PropertiesSheet) {
+                        inspectProperties(node)
+                    }
                 },
                 onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "chmod failed", isError = true)) }
+            )
+        }
+    }
+
+    fun applyChown(node: FileNode, ownerGroup: String, recursive: Boolean = false) {
+        viewModelScope.launch {
+            if (!effectiveRootEnabled()) {
+                _events.tryEmit(UiEvent.Snackbar("Enable Root Mode to change UID/GID ownership", isError = true))
+                return@launch
+            }
+            LinuxPosixMetadataEngine.applyChown(node.path, ownerGroup, recursive, rootShell).fold(
+                onSuccess = {
+                    _events.tryEmit(UiEvent.Snackbar("Updated ownership to $ownerGroup"))
+                    refreshBoth()
+                    if (_viewerTarget.value is ViewerTarget.PropertiesSheet) {
+                        inspectProperties(node)
+                    }
+                },
+                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "chown failed", isError = true)) }
+            )
+        }
+    }
+
+    fun applySelinuxContext(node: FileNode, seContext: String, recursive: Boolean = false) {
+        viewModelScope.launch {
+            if (!effectiveRootEnabled()) {
+                _events.tryEmit(UiEvent.Snackbar("Enable Root Mode to modify SELinux context", isError = true))
+                return@launch
+            }
+            LinuxPosixMetadataEngine.applySelinuxContext(node.path, seContext, recursive, rootShell).fold(
+                onSuccess = {
+                    _events.tryEmit(UiEvent.Snackbar("Updated SELinux context"))
+                    refreshBoth()
+                    if (_viewerTarget.value is ViewerTarget.PropertiesSheet) {
+                        inspectProperties(node)
+                    }
+                },
+                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "chcon failed", isError = true)) }
+            )
+        }
+    }
+
+    fun createSymlinkForNode(targetNode: FileNode, destDirPath: String, linkName: String) {
+        viewModelScope.launch {
+            repository.createSymlink(
+                parentDir = destDirPath,
+                linkName = linkName,
+                targetPath = targetNode.path,
+                rootEnabled = effectiveRootEnabled()
+            ).fold(
+                onSuccess = {
+                    _events.tryEmit(UiEvent.Snackbar("Created symlink $linkName → ${targetNode.name}"))
+                    refreshBoth()
+                },
+                onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Symlink failed", isError = true)) }
             )
         }
     }
@@ -5555,7 +5616,11 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
     fun closeRemoteSheet() { _showRemoteSheet.value = false }
 
-    fun saveRemoteProfile(profile: RemoteProfile, sessionPassword: String) {
+    fun saveRemoteProfile(
+        profile: RemoteProfile,
+        sessionPassword: String,
+        sshPrivateKey: String? = null
+    ) {
         OperationLog.action("Remote", "Saved remote profile", target = "${profile.label} (${profile.protocol})")
         if (profile.safTreeUri.isNotBlank()) {
             runCatching {
@@ -5566,7 +5631,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         viewModelScope.launch {
-            _remoteProfiles.value = remoteConnectionsRepository.saveProfile(profile, sessionPassword)
+            _remoteProfiles.value = remoteConnectionsRepository.saveProfile(
+                profile = profile,
+                sessionPassword = sessionPassword,
+                sessionSshPrivateKey = sshPrivateKey
+            )
+        }
+    }
+
+    fun updateRemoteSshFingerprint(profileId: String, fingerprint: String) {
+        viewModelScope.launch {
+            _remoteProfiles.value = remoteConnectionsRepository.updateSshHostFingerprint(profileId, fingerprint)
         }
     }
 
@@ -5593,6 +5668,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun getRemoteSessionPassword(profileId: String): String =
         remoteConnectionsRepository.getSessionPassword(profileId)
+
+    fun getRemoteSshPrivateKey(profileId: String): String =
+        remoteConnectionsRepository.getSshPrivateKey(profileId)
 
     fun hasRemoteSavedLogin(profile: RemoteProfile): Boolean =
         remoteConnectionsRepository.hasSavedLogin(profile)
@@ -5634,14 +5712,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 if (pane.backend == BackendType.SAF && pane.currentUri != null && !pane.currentPath.contains("!/")) {
                     val parentDoc = DocumentFile.fromTreeUri(ctx, pane.currentUri)
                         ?: error("Active SAF folder is not writable")
-                    val staged = File(ctx.cacheDir, "pv_dl_${System.currentTimeMillis()}_$cleanName")
+                    val sshKey = getRemoteSshPrivateKey(profile.id)
+                    val staged = File(ctx.cacheDir, "pv_dl_${profile.id}_${cleanName.hashCode()}.pvpart")
                     try {
                         RemoteStorageClient.downloadEntryToFile(
                             profile = profile,
                             password = password,
                             entry = entry,
                             destFile = staged,
-                            context = ctx
+                            context = ctx,
+                            sshPrivateKey = sshKey,
+                            allowResume = true
                         ) { done, total ->
                             onProgress(RemoteTransferProgress("Downloading", cleanName, done, total))
                         }.getOrThrow()
@@ -5692,7 +5773,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         password = password,
                         entry = entry,
                         destFile = destFile,
-                        context = ctx
+                        context = ctx,
+                        sshPrivateKey = getRemoteSshPrivateKey(profile.id),
+                        allowResume = true
                     ) { done, total ->
                         onProgress(RemoteTransferProgress("Downloading", destFile.name, done, total))
                     }.getOrThrow()
@@ -5723,7 +5806,9 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 password = password,
                 entry = entry,
                 destFile = destFile,
-                context = ctx
+                context = ctx,
+                sshPrivateKey = getRemoteSshPrivateKey(profile.id),
+                allowResume = true
             ) { done, total ->
                 onProgress(RemoteTransferProgress("Opening", cleanName, done, total))
             }
@@ -5770,6 +5855,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             val files = nodes.filter { !it.isDirectory }
             var uploaded = 0
             var firstError: String? = null
+            val sshKey = getRemoteSshPrivateKey(profile.id)
             for (node in files) {
                 val res = if (node.backend == BackendType.SAF && node.uri != null && !node.isVirtualArchiveEntry) {
                     RemoteStorageClient.uploadFromUri(
@@ -5780,7 +5866,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                         sourceUri = node.uri,
                         displayName = node.name,
                         sizeBytes = node.sizeBytes,
-                        mimeType = node.mimeType
+                        mimeType = node.mimeType,
+                        sshPrivateKey = sshKey
                     ) { done, total ->
                         onProgress(RemoteTransferProgress("Uploading", node.name, done, total))
                     }
@@ -5792,7 +5879,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                                 password = password,
                                 remoteDir = remoteDir,
                                 sourceFile = localFile,
-                                context = ctx
+                                context = ctx,
+                                sshPrivateKey = sshKey
                             ) { done, total ->
                                 onProgress(RemoteTransferProgress("Uploading", node.name, done, total))
                             }
@@ -5820,6 +5908,7 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
+            val sshKey = getRemoteSshPrivateKey(profile.id)
             var uploaded = 0
             var firstError: String? = null
             for (uri in uris) {
@@ -5835,7 +5924,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     sourceUri = uri,
                     displayName = displayName,
                     sizeBytes = sizeBytes,
-                    mimeType = mime
+                    mimeType = mime,
+                    sshPrivateKey = sshKey
                 ) { done, total ->
                     onProgress(RemoteTransferProgress("Uploading", displayName, done, total))
                 }
