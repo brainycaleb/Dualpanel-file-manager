@@ -19,8 +19,8 @@ android {
     minSdk = 28
     targetSdk = 37
     // Play Console version & naming scheme: keep applicationId/namespace fixed and advance monotonically from Play Console (18 -> 35)
-    versionCode = 35
-    versionName = "35.0"
+    versionCode = 36
+    versionName = "36.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
