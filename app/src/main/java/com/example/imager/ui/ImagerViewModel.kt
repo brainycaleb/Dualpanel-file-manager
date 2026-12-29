@@ -735,7 +735,15 @@ class ImagerViewModel(application: Application) : AndroidViewModel(application) 
                     onLog = { m, k -> addLog(m, k) }
                 )
                 addLog("Recovered $count file(s) saved inside PaneVault -> DPF/Imager_Recovery/$stamp", ImagerLogKind.SUCCESS)
-                _state.update { it.copy(isBusy = false, busyTitle = "", progressFraction = 1f) }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        busyTitle = "",
+                        progressFraction = 1f,
+                        lastExtractedDir = destDir.absolutePath,
+                        lastExtractedCount = count
+                    )
+                }
             } catch (err: Throwable) {
                 addLog("Extraction error: ${UsbMassStorageEngine.formatHumanReadableError(err)}", ImagerLogKind.ERROR)
                 _state.update { it.copy(isBusy = false, busyTitle = "") }

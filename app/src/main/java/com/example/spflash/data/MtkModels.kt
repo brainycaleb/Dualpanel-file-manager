@@ -294,6 +294,7 @@ data class SpFlashUiState(
     val writeMemoryConfig: MtkWriteMemoryConfig = MtkWriteMemoryConfig(),
     val memoryTestConfig: MtkMemoryTestConfig = MtkMemoryTestConfig(),
     val options: MtkSpOptions = MtkSpOptions(),
+    val showSimulationTestKits: Boolean = true,
     val progress: MtkOperationProgress = MtkOperationProgress(),
     val logs: List<MtkLogLine> = emptyList(),
     val showConfirmDangerDialog: Boolean = false,

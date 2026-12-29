@@ -387,10 +387,21 @@ fun TextCodeEditorViewer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val parentFolder = remember(currentTab.node.path, currentTab.isNewUnsaved) {
+                        if (currentTab.isNewUnsaved) {
+                            currentTab.node.path.substringBeforeLast('/').substringAfterLast('/').ifBlank { "current folder" }
+                        } else {
+                            null
+                        }
+                    }
                     Text(
-                        text = "$languageLabel • ${lines.size} lines • ${(editorFontSizeSp / 13.5f * 100).toInt()}%",
+                        text = if (parentFolder != null) {
+                            "Unsaved • Save to $parentFolder • $languageLabel"
+                        } else {
+                            "$languageLabel • ${lines.size} lines • ${(editorFontSizeSp / 13.5f * 100).toInt()}%"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (parentFolder != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

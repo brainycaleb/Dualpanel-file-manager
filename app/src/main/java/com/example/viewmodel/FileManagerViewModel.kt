@@ -3475,6 +3475,20 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         openHexEditor(node)
     }
 
+    private fun resolveActiveLocalWorkingDir(): File {
+        val activePane = getActivePane()
+        if (activePane.backend == BackendType.LOCAL &&
+            activePane.currentPath.isNotBlank() &&
+            !activePane.currentPath.contains("::")
+        ) {
+            val candidate = File(activePane.currentPath)
+            if (candidate.exists() && candidate.isDirectory && candidate.canWrite()) {
+                return candidate
+            }
+        }
+        return repository.workspaceDir
+    }
+
     fun createNewIdeFile(
         defaultExt: String,
         starterContent: String,
@@ -3483,34 +3497,39 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return
         viewModelScope.launch {
             val cleanExt = defaultExt.trimStart('.').ifBlank { "txt" }
-            val workspace = repository.workspaceDir
+            val targetDir = resolveActiveLocalWorkingDir()
             val rawName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
-            val targetFile = withContext(Dispatchers.IO) {
+            val (targetFile, alreadyExists) = withContext(Dispatchers.IO) {
                 val baseName = if (rawName != null) {
                     if (rawName.contains('.')) rawName else "$rawName.$cleanExt"
                 } else {
                     var idx = 1
-                    var candidate = File(workspace, "untitled_$idx.$cleanExt")
-                    while (candidate.exists()) {
+                    var candidate = File(targetDir, "untitled_$idx.$cleanExt")
+                    while (candidate.exists() || _editorTabs.value.any { it.node.path == candidate.absolutePath }) {
                         idx++
-                        candidate = File(workspace, "untitled_$idx.$cleanExt")
+                        candidate = File(targetDir, "untitled_$idx.$cleanExt")
                     }
                     candidate.name
                 }
-                val file = File(workspace, baseName.replace('/', '_'))
-                if (!file.exists()) {
-                    file.writeText(starterContent, Charsets.UTF_8)
-                }
-                file
+                val sanitized = baseName.replace('/', '_').replace('\\', '_')
+                val file = File(targetDir, sanitized)
+                file to file.exists()
             }
             val ext = targetFile.extension.ifBlank { cleanExt }
+            val content = if (alreadyExists) {
+                runCatching {
+                    withContext(Dispatchers.IO) { targetFile.readText(Charsets.UTF_8) }
+                }.getOrDefault(starterContent)
+            } else {
+                starterContent
+            }
             val node = FileNode(
                 id = "local_${targetFile.absolutePath}",
                 name = targetFile.name,
                 path = targetFile.absolutePath,
                 isDirectory = false,
-                sizeBytes = targetFile.length(),
-                lastModifiedMillis = targetFile.lastModified(),
+                sizeBytes = if (alreadyExists) targetFile.length() else content.toByteArray(Charsets.UTF_8).size.toLong(),
+                lastModifiedMillis = if (alreadyExists) targetFile.lastModified() else System.currentTimeMillis(),
                 mimeType = FileClassifier.mimeTypeForExtension(ext),
                 extension = ext,
                 category = FileCategory.TEXT_CODE,
@@ -3518,11 +3537,16 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 isWritable = true,
                 backend = BackendType.LOCAL
             )
-            val content = runCatching {
-                withContext(Dispatchers.IO) { targetFile.readText(Charsets.UTF_8) }
-            }.getOrDefault(starterContent)
-            refreshBoth()
-            openTextEditorTab(node = node, content = content, isReadOnly = false)
+            openTextEditorTab(
+                node = node,
+                content = content,
+                isReadOnly = false,
+                isNewUnsaved = !alreadyExists
+            )
+            if (!alreadyExists) {
+                val folderLabel = targetDir.name.ifBlank { "current folder" }
+                _events.tryEmit(UiEvent.Snackbar("New draft ready — tap Save to create in $folderLabel"))
+            }
         }
     }
 
@@ -3559,6 +3583,17 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         _viewerTarget.value = ViewerTarget.HexEditor(node = node, isReadOnly = readOnly)
     }
 
+    fun openFileInHexEditorByPath(path: String) {
+        if (path.isBlank()) return
+        val f = File(path).canonicalFile
+        if (f.exists() && f.isFile) {
+            val node = repository.fileNodeFromLocal(f)
+            openHexEditor(node)
+        } else {
+            _events.tryEmit(UiEvent.Snackbar("Target binary file not found: ${f.name}", isError = true))
+        }
+    }
+
     suspend fun loadHexBytes(node: FileNode): Result<Pair<ByteArray, Boolean>> =
         repository.readBinaryForHex(node, effectiveRootEnabled())
 
@@ -3579,7 +3614,12 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun openTextEditorTab(node: FileNode, content: String, isReadOnly: Boolean) {
+    fun openTextEditorTab(
+        node: FileNode,
+        content: String,
+        isReadOnly: Boolean,
+        isNewUnsaved: Boolean = false
+    ) {
         if (!guardFeature(preferences.value.featureTextEditorEnabled, "Text & Code Editor")) return
         val existing = _editorTabs.value.firstOrNull { it.id == node.id }
         if (existing == null) {
@@ -3591,7 +3631,8 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                     content = content,
                     originalContent = content,
                     isReadOnly = isReadOnly,
-                    useCrlf = useCrlf
+                    useCrlf = useCrlf,
+                    isNewUnsaved = isNewUnsaved
                 )
             }
         }
@@ -3635,13 +3676,42 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             repository.writeTextFile(node, newContent, effectiveRootEnabled()).fold(
                 onSuccess = {
+                    val savedBytes = newContent.toByteArray(Charsets.UTF_8).size.toLong()
+                    val updatedNode = if (node.backend == BackendType.LOCAL) {
+                        val f = File(node.path)
+                        node.copy(
+                            sizeBytes = if (f.exists()) f.length() else savedBytes,
+                            lastModifiedMillis = if (f.exists()) f.lastModified() else System.currentTimeMillis()
+                        )
+                    } else {
+                        node.copy(sizeBytes = savedBytes, lastModifiedMillis = System.currentTimeMillis())
+                    }
                     _editorTabs.update { tabs ->
                         tabs.map {
-                            if (it.id == node.id) it.copy(content = newContent, originalContent = newContent) else it
+                            if (it.id == node.id) {
+                                it.copy(
+                                    node = updatedNode,
+                                    content = newContent,
+                                    originalContent = newContent,
+                                    isNewUnsaved = false
+                                )
+                            } else {
+                                it
+                            }
                         }
                     }
+                    val activeTarget = _viewerTarget.value
+                    if (activeTarget is ViewerTarget.TextEditor && activeTarget.node.id == node.id) {
+                        _viewerTarget.value = ViewerTarget.TextEditor(updatedNode, newContent, activeTarget.isReadOnly)
+                    }
                     followArchiveRedirectIfNeeded(_activePaneId.value)
-                    _events.tryEmit(UiEvent.Snackbar("Saved ${node.name}"))
+                    val folderLabel = if (node.backend == BackendType.LOCAL) {
+                        File(node.path).parentFile?.name?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    val msg = if (folderLabel != null) "Saved ${node.name} in $folderLabel" else "Saved ${node.name}"
+                    _events.tryEmit(UiEvent.Snackbar(msg))
                     refreshBoth()
                 },
                 onFailure = { _events.tryEmit(UiEvent.Snackbar(it.message ?: "Failed to save file", isError = true)) }
@@ -3817,6 +3887,10 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
             prefsRepo.setCrossfadeSeconds(seconds)
             _events.tryEmit(UiEvent.Snackbar(if (seconds == 0) "Crossfade disabled" else "Crossfade set to ${seconds}s"))
         }
+    }
+
+    fun saveLyricsFontSize(sizeSp: Float) {
+        viewModelScope.launch { prefsRepo.setLyricsFontSizeSp(sizeSp.coerceIn(12f, 36f)) }
     }
 
     fun saveSubtitleScale(scale: Float) {
@@ -4619,6 +4693,29 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
                 label = "Add-ons",
                 subtitle = "DPF / Add-ons",
                 path = repository.addonsDir.absolutePath,
+                backend = BackendType.LOCAL
+            )
+        )
+    }
+
+    fun openPathInActivePane(path: String, label: String = "Storage") {
+        if (path.isBlank()) return
+        val f = File(path).canonicalFile
+        val filesRoot = getApplication<Application>().filesDir.canonicalPath
+        if (!f.exists() && f.path.startsWith(filesRoot)) {
+            f.mkdirs()
+        }
+        if (!f.exists() || !f.isDirectory) {
+            _events.tryEmit(UiEvent.Snackbar("Folder not found: ${f.name}", isError = true))
+            return
+        }
+        navigateToLocation(
+            _activePaneId.value,
+            StorageLocation(
+                id = "cross_${f.name}_${f.hashCode()}",
+                label = if (label.isNotBlank()) label else f.name,
+                subtitle = f.parent ?: f.absolutePath,
+                path = f.absolutePath,
                 backend = BackendType.LOCAL
             )
         )
@@ -5614,6 +5711,18 @@ class FileManagerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             prefsRepo.setShowImagerLauncherShortcut(show)
             OperatingModeManager.syncImagerLauncherVisibility(getApplication(), mode, show)
+        }
+    }
+
+    fun setShowSimulationTestKits(show: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShowSimulationTestKits(show)
+            _events.tryEmit(
+                UiEvent.Snackbar(
+                    if (show) "Simulation test kits shown across flashing tools"
+                    else "Simulation test kits hidden across flashing tools"
+                )
+            )
         }
     }
 

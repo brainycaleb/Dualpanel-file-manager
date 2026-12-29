@@ -255,9 +255,10 @@ data class EditorTab(
     val originalContent: String,
     val isReadOnly: Boolean,
     val wordWrap: Boolean = true,
-    val useCrlf: Boolean = false
+    val useCrlf: Boolean = false,
+    val isNewUnsaved: Boolean = false
 ) {
-    val isDirty: Boolean get() = content != originalContent
+    val isDirty: Boolean get() = isNewUnsaved || content != originalContent
 }
 
 @Immutable
@@ -357,6 +358,7 @@ data class AppPreferences(
     val eqPreampDb: Float = 0f,
     val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
     val crossfadeSeconds: Int = 5,
+    val lyricsFontSizeSp: Float = 16f,
     val subtitleFontScale: Float = 1.0f,
     val activeCustomThemeId: String = "",
     val activeUiFontId: String = "",
@@ -377,6 +379,7 @@ data class AppPreferences(
     val showValhallaLauncherShortcut: Boolean = false,
     val showSpFlashLauncherShortcut: Boolean = false,
     val showImagerLauncherShortcut: Boolean = false,
+    val showSimulationTestKits: Boolean = true,
     val promptAdminFullName: String = "Chinoso Caleb Amechi",
     val subtitleBgStyle: String = "GLASSY_DARK",
     val subtitleTextColor: String = "WHITE",
@@ -415,5 +418,5 @@ data class AppPreferences(
     val loggingMaxFileSizeKb: Int = 2048,
     val loggingCaptureStackTraces: Boolean = true,
     val loggingCaptureCrashes: Boolean = true,
-    val operatingMode: PaneVaultMode = PaneVaultMode.WORKSTATION
+    val operatingMode: PaneVaultMode = PaneVaultMode.EVERYDAY
 )

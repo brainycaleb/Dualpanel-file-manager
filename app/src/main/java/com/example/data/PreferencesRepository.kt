@@ -31,6 +31,7 @@ class PreferencesRepository(private val context: Context) {
         val EQ_PREAMP = floatPreferencesKey("eq_preamp_db")
         val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val CROSSFADE_SEC = intPreferencesKey("crossfade_seconds")
+        val LYRICS_FONT_SIZE_SP = floatPreferencesKey("lyrics_font_size_sp")
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_font_scale")
         val ACTIVE_CUSTOM_THEME_ID = stringPreferencesKey("active_custom_theme_id")
         val ACTIVE_UI_FONT_ID = stringPreferencesKey("active_ui_font_id")
@@ -84,6 +85,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_VALHALLA_LAUNCHER = booleanPreferencesKey("show_valhalla_launcher")
         val SHOW_SPFLASH_LAUNCHER = booleanPreferencesKey("show_spflash_launcher")
         val SHOW_IMAGER_LAUNCHER = booleanPreferencesKey("show_imager_launcher")
+        val SHOW_SIMULATION_TEST_KITS = booleanPreferencesKey("show_simulation_test_kits")
         val PROMPT_ADMIN_FULL_NAME = stringPreferencesKey("prompt_admin_full_name")
         val SUBTITLE_BG_STYLE = stringPreferencesKey("subtitle_bg_style")
         val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
@@ -119,6 +121,7 @@ class PreferencesRepository(private val context: Context) {
             eqPreampDb = (prefs[Keys.EQ_PREAMP] ?: 0f).coerceIn(-12f, 12f),
             eqBandsDb = parsedBands,
             crossfadeSeconds = (prefs[Keys.CROSSFADE_SEC] ?: 5).coerceIn(0, 30),
+            lyricsFontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE_SP] ?: 16f).coerceIn(12f, 36f),
             subtitleFontScale = (prefs[Keys.SUBTITLE_SCALE] ?: 1.0f).coerceIn(0.5f, 3.0f),
             activeCustomThemeId = prefs[Keys.ACTIVE_CUSTOM_THEME_ID].orEmpty(),
             activeUiFontId = prefs[Keys.ACTIVE_UI_FONT_ID].orEmpty(),
@@ -139,6 +142,7 @@ class PreferencesRepository(private val context: Context) {
             showValhallaLauncherShortcut = prefs[Keys.SHOW_VALHALLA_LAUNCHER] ?: false,
             showSpFlashLauncherShortcut = prefs[Keys.SHOW_SPFLASH_LAUNCHER] ?: false,
             showImagerLauncherShortcut = prefs[Keys.SHOW_IMAGER_LAUNCHER] ?: false,
+            showSimulationTestKits = prefs[Keys.SHOW_SIMULATION_TEST_KITS] ?: true,
             promptAdminFullName = prefs[Keys.PROMPT_ADMIN_FULL_NAME]?.takeIf { it.isNotBlank() } ?: "Chinoso Caleb Amechi",
             subtitleBgStyle = prefs[Keys.SUBTITLE_BG_STYLE] ?: "GLASSY_DARK",
             subtitleTextColor = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
@@ -176,8 +180,8 @@ class PreferencesRepository(private val context: Context) {
             loggingCaptureStackTraces = prefs[Keys.LOGGING_STACK_TRACES] ?: true,
             loggingCaptureCrashes = prefs[Keys.LOGGING_CRASHES] ?: true,
             operatingMode = runCatching {
-                PaneVaultMode.valueOf(prefs[Keys.OPERATING_MODE] ?: PaneVaultMode.WORKSTATION.name)
-            }.getOrDefault(PaneVaultMode.WORKSTATION)
+                prefs[Keys.OPERATING_MODE]?.let { PaneVaultMode.valueOf(it) } ?: PaneVaultMode.EVERYDAY
+            }.getOrDefault(PaneVaultMode.EVERYDAY)
         )
     }
 
@@ -230,6 +234,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCrossfadeSeconds(seconds: Int) {
         context.paneVaultDataStore.edit { it[Keys.CROSSFADE_SEC] = seconds.coerceIn(0, 30) }
+    }
+
+    suspend fun setLyricsFontSizeSp(sizeSp: Float) {
+        context.paneVaultDataStore.edit { it[Keys.LYRICS_FONT_SIZE_SP] = sizeSp.coerceIn(12f, 36f) }
     }
 
     suspend fun setSubtitleFontScale(scale: Float) {
@@ -310,6 +318,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowImagerLauncherShortcut(show: Boolean) {
         context.paneVaultDataStore.edit { it[Keys.SHOW_IMAGER_LAUNCHER] = show }
+    }
+
+    suspend fun setShowSimulationTestKits(show: Boolean) {
+        context.paneVaultDataStore.edit { it[Keys.SHOW_SIMULATION_TEST_KITS] = show }
     }
 
     suspend fun setPromptAdminFullName(name: String) {

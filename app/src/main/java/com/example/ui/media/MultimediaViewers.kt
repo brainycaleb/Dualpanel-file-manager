@@ -674,10 +674,22 @@ fun AudioPlayerViewer(
     }
 
     val audioAccent = LocalPaneVaultColors.current.musicPlayerAccent
-    val pulseTransition = rememberInfiniteTransition(label = "eqPulse")
-    val barA by pulseTransition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse), label = "a")
-    val barB by pulseTransition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(560, easing = LinearEasing), RepeatMode.Reverse), label = "b")
-    val barC by pulseTransition.animateFloat(0.4f, 0.95f, infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse), label = "c")
+    val barA: Float
+    val barB: Float
+    val barC: Float
+    if (isPlaying) {
+        val pulseTransition = rememberInfiniteTransition(label = "eqPulse")
+        val a by pulseTransition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse), label = "a")
+        val b by pulseTransition.animateFloat(0.9f, 0.3f, infiniteRepeatable(tween(560, easing = LinearEasing), RepeatMode.Reverse), label = "b")
+        val c by pulseTransition.animateFloat(0.4f, 0.95f, infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse), label = "c")
+        barA = a
+        barB = b
+        barC = c
+    } else {
+        barA = 0.18f
+        barB = 0.18f
+        barC = 0.18f
+    }
 
     val isAmoled = LocalPaneVaultColors.current.isAmoled
     Column(

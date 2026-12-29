@@ -922,7 +922,7 @@ class AddonRepository(private val context: Context) {
         ### B. `file_report`
         Generates a **Markdown**, **JSON**, or **CSV** audit report for selected files or a folder.
         - `reportFormat`: `"markdown"`, `"json"`, or `"csv"`
-        - `includeHashes`: Adds MD5 & SHA-256 checksums (files up to 25 MB)
+        - `includeHashes`: Adds full-stream MD5 & SHA-256 checksums
         - `includeDuplicates`: Groups identical files by SHA-256
         - `includeTextStats`: Adds line & word counts for text files
 

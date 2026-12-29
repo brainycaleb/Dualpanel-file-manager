@@ -167,6 +167,7 @@ object FileEngineSafety {
             if (!probe.exists()) return@runCatching Long.MAX_VALUE
             val stat = StatFs(probe.absolutePath)
             val avail = stat.availableBytes
+            if (avail <= 0L) return@runCatching Long.MAX_VALUE
             val needed = (requiredBytes.coerceAtLeast(0L)) + safetyHeadroomBytes
             if (requiredBytes > 0L && avail < needed) {
                 error(
@@ -268,6 +269,10 @@ object FileEngineSafety {
         val snap = capturePermissions(src)
         dst.parentFile?.mkdirs()
         val staging = buildPartialStagingFile(dst)
+        val swapBak = if (dst.exists()) {
+            File(dst.parentFile ?: File("."), ".${dst.name}.swapbak.${System.nanoTime().toString(36)}")
+        } else null
+        var movedOldToBak = false
         var ok = false
         try {
             FileInputStream(src).use { inp ->
@@ -276,15 +281,45 @@ object FileEngineSafety {
                     out.fd.sync()
                 }
             }
-            if (dst.exists()) dst.delete()
+            if (swapBak != null && dst.exists()) {
+                if (dst.renameTo(swapBak)) {
+                    movedOldToBak = true
+                } else {
+                    FileInputStream(dst).use { inp ->
+                        FileOutputStream(swapBak).use { out ->
+                            inp.copyTo(out, 64 * 1024)
+                            out.fd.sync()
+                        }
+                    }
+                    movedOldToBak = true
+                    dst.delete()
+                }
+            }
             if (!staging.renameTo(dst)) {
-                staging.copyTo(dst, overwrite = true)
+                FileInputStream(staging).use { inp ->
+                    FileOutputStream(dst).use { out ->
+                        inp.copyTo(out, 64 * 1024)
+                        out.fd.sync()
+                    }
+                }
                 staging.delete()
             }
             applyPermissions(dst, snap)
             ok = true
         } finally {
-            if (!ok && staging.exists()) runCatching { staging.delete() }
+            if (!ok) {
+                if (staging.exists()) runCatching { staging.delete() }
+                if (movedOldToBak && swapBak != null && swapBak.exists() && !dst.exists()) {
+                    runCatching {
+                        if (!swapBak.renameTo(dst)) {
+                            swapBak.copyTo(dst, overwrite = true)
+                            swapBak.delete()
+                        }
+                    }
+                }
+            } else if (swapBak != null && swapBak.exists()) {
+                runCatching { swapBak.delete() }
+            }
         }
     }
 }
@@ -305,7 +340,12 @@ class TransactionJournalRepository(private val filesDir: File) {
 
     private val lock = Any()
     private val journalFile: File get() = File(filesDir, JOURNAL_FILENAME)
+    private val journalBackupFile: File get() = File(filesDir, "$JOURNAL_FILENAME.bak")
     val backupRootDir: File get() = File(filesDir, BACKUP_DIRNAME).apply { mkdirs() }
+
+    @Volatile
+    var recoveredFromBackupOnLastLoad: Boolean = false
+        private set
 
     private val _records = MutableStateFlow<List<TransactionRecord>>(emptyList())
     val records: StateFlow<List<TransactionRecord>> = _records.asStateFlow()
@@ -466,16 +506,52 @@ class TransactionJournalRepository(private val filesDir: File) {
         }
     }
 
-    private fun readFromDisk(): List<TransactionRecord> {
-        if (!journalFile.exists()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(journalFile.readText(Charsets.UTF_8))
-            buildList {
-                for (i in 0 until arr.length()) {
-                    parseRecord(arr.optJSONObject(i))?.let(::add)
-                }
+    private fun parseJournalFile(file: File): Result<List<TransactionRecord>> = runCatching {
+        val raw = file.readText(Charsets.UTF_8).trim()
+        if (raw.isEmpty()) error("Empty journal file")
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                parseRecord(arr.optJSONObject(i))?.let(::add)
             }
-        }.getOrDefault(emptyList())
+        }
+    }
+
+    private fun readFromDisk(): List<TransactionRecord> {
+        recoveredFromBackupOnLastLoad = false
+        if (journalFile.exists()) {
+            val primary = parseJournalFile(journalFile)
+            if (primary.isSuccess) return primary.getOrThrow()
+            OperationLog.warn(
+                "Journal",
+                "Primary transaction journal damaged; attempting backup recovery",
+                detail = primary.exceptionOrNull()?.message
+            )
+        }
+        if (journalBackupFile.exists()) {
+            val backup = parseJournalFile(journalBackupFile)
+            if (backup.isSuccess) {
+                recoveredFromBackupOnLastLoad = true
+                runCatching {
+                    val rawBak = journalBackupFile.readText(Charsets.UTF_8)
+                    val tmpRestore = File(filesDir, "$JOURNAL_FILENAME.restore.tmp")
+                    FileOutputStream(tmpRestore).use { out ->
+                        out.write(rawBak.toByteArray(Charsets.UTF_8))
+                        out.fd.sync()
+                    }
+                    if (!tmpRestore.renameTo(journalFile)) {
+                        FileOutputStream(journalFile).use { out ->
+                            out.write(rawBak.toByteArray(Charsets.UTF_8))
+                            out.fd.sync()
+                        }
+                        tmpRestore.delete()
+                    }
+                }
+                OperationLog.warn("Journal", "Recovered transaction journal from verified backup")
+                return backup.getOrThrow()
+            }
+        }
+        return emptyList()
     }
 
     private fun writeToDisk(records: List<TransactionRecord>) {
@@ -483,17 +559,39 @@ class TransactionJournalRepository(private val filesDir: File) {
             filesDir.mkdirs()
             val arr = JSONArray()
             records.forEach { arr.put(serializeRecord(it)) }
+            val payloadBytes = arr.toString(2).toByteArray(Charsets.UTF_8)
+
+            // 1. Stage & fsync the new journal before touching the current primary or backup
             val tmp = File(filesDir, "$JOURNAL_FILENAME.tmp")
             FileOutputStream(tmp).use { out ->
-                out.write(arr.toString(2).toByteArray(Charsets.UTF_8))
+                out.write(payloadBytes)
                 out.fd.sync()
             }
-            if (!tmp.renameTo(journalFile)) {
-                if (journalFile.exists()) journalFile.delete()
-                if (!tmp.renameTo(journalFile)) {
-                    tmp.copyTo(journalFile, overwrite = true)
-                    tmp.delete()
+
+            // 2. Preserve current valid primary journal into synced .bak before replacement
+            if (journalFile.exists() && parseJournalFile(journalFile).isSuccess) {
+                val bakTmp = File(filesDir, "$JOURNAL_FILENAME.bak.tmp")
+                val existingBytes = journalFile.readBytes()
+                FileOutputStream(bakTmp).use { out ->
+                    out.write(existingBytes)
+                    out.fd.sync()
                 }
+                if (!bakTmp.renameTo(journalBackupFile)) {
+                    FileOutputStream(journalBackupFile).use { out ->
+                        out.write(existingBytes)
+                        out.fd.sync()
+                    }
+                    bakTmp.delete()
+                }
+            }
+
+            // 3. Replace primary cleanly without unconditionally unlinking before replacement
+            if (!tmp.renameTo(journalFile)) {
+                FileOutputStream(journalFile).use { out ->
+                    out.write(payloadBytes)
+                    out.fd.sync()
+                }
+                tmp.delete()
             }
         }.onFailure { err ->
             OperationLog.error("Journal", "Failed to persist transaction journal to disk", err)

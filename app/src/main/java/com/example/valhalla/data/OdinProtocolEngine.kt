@@ -79,51 +79,12 @@ object OdinProtocolEngine {
     private const val DEST_PHONE = 0
     private const val DEST_MODEM = 1
 
-    private class OdinUsbTransport(
-        val connection: UsbDeviceConnection,
-        val usbInterface: UsbInterface,
-        val epIn: UsbEndpoint,
-        val epOut: UsbEndpoint
-    ) : AutoCloseable {
+    internal interface OdinTransport : AutoCloseable {
+        fun writeRaw(bytes: ByteArray, length: Int = bytes.size, timeoutMs: Int = DATA_TIMEOUT_MS)
+        fun readExact(length: Int, timeoutMs: Int = CONTROL_TIMEOUT_MS): ByteArray
+        fun readBulkUpTo(buf: ByteArray, maxLen: Int, timeoutMs: Int = DATA_TIMEOUT_MS): Int
 
-        fun writeRaw(bytes: ByteArray, length: Int = bytes.size, timeoutMs: Int = DATA_TIMEOUT_MS) {
-            var offset = 0
-            while (offset < length) {
-                val chunk = minOf(length - offset, MAX_USB_BULK_CHUNK)
-                val slice = if (offset == 0 && chunk == bytes.size) {
-                    bytes
-                } else {
-                    bytes.copyOfRange(offset, offset + chunk)
-                }
-                val sent = connection.bulkTransfer(epOut, slice, chunk, timeoutMs)
-                if (sent <= 0) {
-                    error("USB OTG bulk OUT transfer failed (sent=$sent at offset=$offset/$length)")
-                }
-                offset += sent
-            }
-        }
-
-        fun readExact(length: Int, timeoutMs: Int = CONTROL_TIMEOUT_MS): ByteArray {
-            val out = ByteArray(length)
-            var offset = 0
-            val tmp = ByteArray(minOf(length, MAX_USB_BULK_CHUNK))
-            while (offset < length) {
-                val want = minOf(tmp.size, length - offset)
-                val got = connection.bulkTransfer(epIn, tmp, want, timeoutMs)
-                if (got <= 0) {
-                    error("USB OTG bulk IN read timeout/failure (got=$got, expected=$length, received=$offset)")
-                }
-                System.arraycopy(tmp, 0, out, offset, got)
-                offset += got
-            }
-            return out
-        }
-
-        fun sendControl(
-            packetType: Int,
-            requestType: Int,
-            vararg args: Int
-        ) {
+        fun sendControl(packetType: Int, requestType: Int, vararg args: Int) {
             val buf = ByteBuffer.allocate(CONTROL_PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
             buf.putInt(packetType)
             buf.putInt(requestType)
@@ -155,6 +116,51 @@ object OdinProtocolEngine {
             if (replyStr != "LOKE") {
                 error("Unexpected Odin handshake reply: '$replyStr' (expected 'LOKE')")
             }
+        }
+    }
+
+    private class OdinUsbTransport(
+        val connection: UsbDeviceConnection,
+        val usbInterface: UsbInterface,
+        val epIn: UsbEndpoint,
+        val epOut: UsbEndpoint
+    ) : OdinTransport {
+
+        override fun writeRaw(bytes: ByteArray, length: Int, timeoutMs: Int) {
+            var offset = 0
+            while (offset < length) {
+                val chunk = minOf(length - offset, MAX_USB_BULK_CHUNK)
+                val slice = if (offset == 0 && chunk == bytes.size) {
+                    bytes
+                } else {
+                    bytes.copyOfRange(offset, offset + chunk)
+                }
+                val sent = connection.bulkTransfer(epOut, slice, chunk, timeoutMs)
+                if (sent <= 0) {
+                    error("USB OTG bulk OUT transfer failed (sent=$sent at offset=$offset/$length)")
+                }
+                offset += sent
+            }
+        }
+
+        override fun readExact(length: Int, timeoutMs: Int): ByteArray {
+            val out = ByteArray(length)
+            var offset = 0
+            val tmp = ByteArray(minOf(length, MAX_USB_BULK_CHUNK))
+            while (offset < length) {
+                val want = minOf(tmp.size, length - offset)
+                val got = connection.bulkTransfer(epIn, tmp, want, timeoutMs)
+                if (got <= 0) {
+                    error("USB OTG bulk IN read timeout/failure (got=$got, expected=$length, received=$offset)")
+                }
+                System.arraycopy(tmp, 0, out, offset, got)
+                offset += got
+            }
+            return out
+        }
+
+        override fun readBulkUpTo(buf: ByteArray, maxLen: Int, timeoutMs: Int): Int {
+            return runCatching { connection.bulkTransfer(epIn, buf, maxLen, timeoutMs) }.getOrDefault(-1)
         }
 
         override fun close() {
@@ -281,7 +287,7 @@ object OdinProtocolEngine {
         return OdinUsbTransport(conn, intf, epIn, epOut)
     }
 
-    private fun dumpPitInternal(transport: OdinUsbTransport, sourceLabel: String): PitTable {
+    private fun dumpPitInternal(transport: OdinTransport, sourceLabel: String): PitTable {
         transport.sendControl(PKT_PIT, PIT_DUMP)
         val (_, pitSize) = transport.readResponse()
         require(pitSize in 28..(2 * 1024 * 1024)) { "Invalid PIT size returned by device: $pitSize bytes" }
@@ -309,22 +315,34 @@ object OdinProtocolEngine {
     ): Result<PitTable> = runCatching {
         onLog("SetupConnection..", OdinLogKind.PORT)
         openTransport(context, device).use { transport ->
-            transport.sendHandshake()
-            onLog("Odin engine v(ID:4.000)..", OdinLogKind.PORT)
-            onLog("Initialzation..", OdinLogKind.PORT)
-            transport.sendControl(PKT_SESSION, SESSION_BEGIN, 0x05)
-            val (_, devProto) = transport.readResponse()
-            onLog("Protocol revision: 0x${devProto.toString(16)}", OdinLogKind.PORT)
-            onLog("Get PIT for mapping..", OdinLogKind.PORT)
-            val pit = dumpPitInternal(transport, "Live Device (${device.productId.toString(16).uppercase()})")
-            transport.sendControl(PKT_END_SESSION, END_SESSION)
-            runCatching { transport.readResponse() }
-            onLog("PIT received: ${pit.entryCount} partitions (${pit.rawBytes.size} bytes)", OdinLogKind.SUCCESS)
-            OperationLog.info("Valhalla", "Dumped live PIT from device", detail = "entries=${pit.entryCount}")
-            pit
+            readDevicePitWithTransport(
+                transport = transport,
+                sourceLabel = "Live Device (${device.productId.toString(16).uppercase()})",
+                onLog = onLog
+            ).getOrThrow()
         }
     }.onFailure { err ->
         OperationLog.error("Valhalla", "Live PIT dump failed", throwable = err, detail = err.message)
+    }
+
+    internal suspend fun readDevicePitWithTransport(
+        transport: OdinTransport,
+        sourceLabel: String = "Simulated Device",
+        onLog: (String, OdinLogKind) -> Unit = { _, _ -> }
+    ): Result<PitTable> = runCatching {
+        transport.sendHandshake()
+        onLog("Odin engine v(ID:4.000)..", OdinLogKind.PORT)
+        onLog("Initialzation..", OdinLogKind.PORT)
+        transport.sendControl(PKT_SESSION, SESSION_BEGIN, 0x05)
+        val (_, devProto) = transport.readResponse()
+        onLog("Protocol revision: 0x${devProto.toString(16)}", OdinLogKind.PORT)
+        onLog("Get PIT for mapping..", OdinLogKind.PORT)
+        val pit = dumpPitInternal(transport, sourceLabel)
+        transport.sendControl(PKT_END_SESSION, END_SESSION)
+        runCatching { transport.readResponse() }
+        onLog("PIT received: ${pit.entryCount} partitions (${pit.rawBytes.size} bytes)", OdinLogKind.SUCCESS)
+        OperationLog.info("Valhalla", "Dumped live PIT from device", detail = "entries=${pit.entryCount}")
+        pit
     }
 
     suspend fun flashFirmware(
@@ -338,6 +356,40 @@ object OdinProtocolEngine {
         onPitLoaded: (PitTable) -> Unit,
         onProgress: (OdinFlashProgress) -> Unit
     ): Result<Unit> {
+        return runCatching {
+            onBanner(OdinBannerState.CONNECTING, "Handshake")
+            onLog("SetupConnection..", OdinLogKind.PORT)
+            openTransport(context, device).use { transport ->
+                flashFirmwareWithTransport(
+                    transport = transport,
+                    deviceDescription = if (options.deviceInfo) describeDevice(device).replace("\n", " | ") else null,
+                    slots = slots,
+                    options = options,
+                    customPit = customPit,
+                    rawStreamOpener = { slot -> FirmwarePackageParser.openRawImageStream(context, slot) },
+                    tarStreamOpener = { slot -> FirmwarePackageParser.openTarStream(context, slot) },
+                    onLog = onLog,
+                    onBanner = onBanner,
+                    onPitLoaded = onPitLoaded,
+                    onProgress = onProgress
+                ).getOrThrow()
+            }
+        }
+    }
+
+    internal suspend fun flashFirmwareWithTransport(
+        transport: OdinTransport,
+        deviceDescription: String? = null,
+        slots: List<FirmwareSlotState>,
+        options: OdinOptions,
+        customPit: PitTable?,
+        rawStreamOpener: (FirmwareSlotState) -> InputStream,
+        tarStreamOpener: (FirmwareSlotState) -> org.apache.commons.compress.archivers.tar.TarArchiveInputStream,
+        onLog: (String, OdinLogKind) -> Unit,
+        onBanner: (OdinBannerState, String) -> Unit,
+        onPitLoaded: (PitTable) -> Unit,
+        onProgress: (OdinFlashProgress) -> Unit
+    ): Result<Unit> {
         val startedAt = System.currentTimeMillis()
         return runCatching {
             val orderedSlots = slots.sortedBy { it.slot.sortOrder }
@@ -346,68 +398,66 @@ object OdinProtocolEngine {
             }.coerceAtLeast(1L)
 
             onBanner(OdinBannerState.CONNECTING, "Handshake")
-            onLog("SetupConnection..", OdinLogKind.PORT)
             OperationLog.action(
                 "Valhalla",
                 if (options.dryRunOnly) "Starting DRY-RUN verification" else "Starting Odin OTG flash",
                 detail = "slots=${orderedSlots.joinToString(",") { it.slot.code }} total=${totalPayloadBytes}B autoReboot=${options.autoReboot} rePart=${options.rePartition} nandErase=${options.nandErase}"
             )
 
-            openTransport(context, device).use { transport ->
-                // 1. Handshake ("ODIN" -> "LOKE")
-                transport.sendHandshake()
-                onLog("Initialzation..", OdinLogKind.PORT)
-                if (options.deviceInfo) {
-                    onLog(describeDevice(device).replace("\n", " | "), OdinLogKind.OSM)
-                }
+            // 1. Handshake ("ODIN" -> "LOKE")
+            transport.sendHandshake()
+            onLog("Initialzation..", OdinLogKind.PORT)
+            if (!deviceDescription.isNullOrBlank()) {
+                onLog(deviceDescription, OdinLogKind.OSM)
+            }
 
-                // 2. Begin session
-                transport.sendControl(PKT_SESSION, SESSION_BEGIN, 0x05)
-                val (_, protoResp) = transport.readResponse()
-                val packetSize = if (protoResp >= 2) DEFAULT_TRANSFER_BLOCK_SIZE else 131_072
-                onLog("Connected protocol=${protoResp} block=${packetSize / 1024}KB", OdinLogKind.PORT)
+            // 2. Begin session
+            transport.sendControl(PKT_SESSION, SESSION_BEGIN, 0x05)
+            val (_, protoResp) = transport.readResponse()
+            val packetSize = if (protoResp >= 2) DEFAULT_TRANSFER_BLOCK_SIZE else 131_072
+            onLog("Connected protocol=${protoResp} block=${packetSize / 1024}KB", OdinLogKind.PORT)
 
-                // Query device type
-                transport.sendControl(PKT_SESSION, SESSION_DEVICE_TYPE)
+            // Query device type
+            transport.sendControl(PKT_SESSION, SESSION_DEVICE_TYPE)
+            runCatching { transport.readResponse() }
+
+            // Set total bytes & negotiated packet size
+            transport.sendControlWithLongTotal(PKT_SESSION, SESSION_TOTAL_BYTES, totalPayloadBytes)
+            runCatching { transport.readResponse() }
+            transport.sendControl(PKT_SESSION, SESSION_SET_PACKET_SIZE, packetSize)
+            runCatching { transport.readResponse() }
+            if (options.tFlash) {
+                transport.sendControl(PKT_SESSION, SESSION_ENABLE_TFLASH, 1)
                 runCatching { transport.readResponse() }
+                onLog("T-Flash mode enabled", OdinLogKind.WARN)
+            }
 
-                // Set total bytes & negotiated packet size
-                transport.sendControlWithLongTotal(PKT_SESSION, SESSION_TOTAL_BYTES, totalPayloadBytes)
-                runCatching { transport.readResponse() }
-                transport.sendControl(PKT_SESSION, SESSION_SET_PACKET_SIZE, packetSize)
-                runCatching { transport.readResponse() }
-                if (options.tFlash) {
-                    transport.sendControl(PKT_SESSION, SESSION_ENABLE_TFLASH, 1)
-                    runCatching { transport.readResponse() }
-                    onLog("T-Flash mode enabled", OdinLogKind.WARN)
-                }
+            // 3. Read or flash PIT
+            onBanner(OdinBannerState.PIT_DUMP, "PIT Mapping")
+            onLog("Get PIT for mapping..", OdinLogKind.PORT)
+            val activePit = if (options.rePartition && customPit != null && !options.dryRunOnly) {
+                onLog("Re-Partition requested: uploading ${customPit.sourceLabel}..", OdinLogKind.WARN)
+                flashPitInternal(transport, customPit)
+                customPit
+            } else {
+                dumpPitInternal(transport, "Device PIT").also { onPitLoaded(it) }
+            }
+            onLog("Firmware update start..", OdinLogKind.PORT)
+            onBanner(OdinBannerState.FLASHING, if (options.dryRunOnly) "DRY-RUN" else "FLASHING")
 
-                // 3. Read or flash PIT
-                onBanner(OdinBannerState.PIT_DUMP, "PIT Mapping")
-                onLog("Get PIT for mapping..", OdinLogKind.PORT)
-                val activePit = if (options.rePartition && customPit != null && !options.dryRunOnly) {
-                    onLog("Re-Partition requested: uploading ${customPit.sourceLabel}..", OdinLogKind.WARN)
-                    flashPitInternal(transport, customPit)
-                    customPit
-                } else {
-                    dumpPitInternal(transport, "Device PIT").also { onPitLoaded(it) }
-                }
-                onLog("Firmware update start..", OdinLogKind.PORT)
-                onBanner(OdinBannerState.FLASHING, if (options.dryRunOnly) "DRY-RUN" else "FLASHING")
+            // 4. Stream every raw image or TAR entry from each selected slot
+            val hasCustomOrRaw = orderedSlots.any {
+                it.isRawImage || it.md5Status == Md5Status.RAW_IMAGE || it.md5Status == Md5Status.UNSIGNED_TAR
+            }
+            if (hasCustomOrRaw) {
+                onLog(
+                    "Custom/unsigned image(s) queued — target Samsung bootloader must be UNLOCKED.",
+                    OdinLogKind.WARN
+                )
+            }
 
-                // 4. Stream every raw image or TAR entry from each selected slot
-                val hasCustomOrRaw = orderedSlots.any {
-                    it.isRawImage || it.md5Status == Md5Status.RAW_IMAGE || it.md5Status == Md5Status.UNSIGNED_TAR
-                }
-                if (hasCustomOrRaw) {
-                    onLog(
-                        "Custom/unsigned image(s) queued — target Samsung bootloader must be UNLOCKED.",
-                        OdinLogKind.WARN
-                    )
-                }
-
-                var globalTransferred = 0L
-                val ioBuf = ByteArray(packetSize)
+            var globalTransferred = 0L
+            val ioBuf = ByteArray(packetSize)
 
                 suspend fun streamPartition(
                     slot: FirmwareSlotState,
@@ -512,7 +562,7 @@ object OdinProtocolEngine {
                             )
                             continue
                         }
-                        FirmwarePackageParser.openRawImageStream(context, slot).use { rawStream ->
+                        rawStreamOpener(slot).use { rawStream ->
                             streamPartition(
                                 slot = slot,
                                 entryName = entryName,
@@ -524,7 +574,7 @@ object OdinProtocolEngine {
                         }
                     } else {
                         onLog("SingleDownload. [${slot.slot.code}] ${slot.fileName}", OdinLogKind.PORT)
-                        FirmwarePackageParser.openTarStream(context, slot).use { tar ->
+                        tarStreamOpener(slot).use { tar ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val entry = tar.nextEntry ?: break
@@ -593,8 +643,7 @@ object OdinProtocolEngine {
                     if (options.dryRunOnly) "Dry-run succeeded" else "Odin flash succeeded",
                     detail = "bytes=$globalTransferred elapsed=${totalElapsed}ms"
                 )
-            }
-        }.onFailure { err ->
+            }.onFailure { err ->
             if (err is CancellationException) {
                 OperationLog.warn("Valhalla", "Flash cancelled by user")
                 throw err
@@ -603,7 +652,7 @@ object OdinProtocolEngine {
         }
     }
 
-    private fun flashPitInternal(transport: OdinUsbTransport, pit: PitTable) {
+    private fun flashPitInternal(transport: OdinTransport, pit: PitTable) {
         transport.sendControl(PKT_PIT, PIT_FLASH)
         transport.readResponse()
         transport.sendControl(PKT_PIT, PIT_CHUNK, pit.rawBytes.size)
@@ -645,7 +694,7 @@ object OdinProtocolEngine {
                 while (transferred < total) {
                     currentCoroutineContext().ensureActive()
                     val want = minOf(buf.size.toLong(), total - transferred).toInt()
-                    val got = runCatching { transport.connection.bulkTransfer(transport.epIn, buf, want, DATA_TIMEOUT_MS) }.getOrDefault(-1)
+                    val got = transport.readBulkUpTo(buf, want, DATA_TIMEOUT_MS)
                     if (got <= 0) break
                     fos.write(buf, 0, got)
                     transferred += got

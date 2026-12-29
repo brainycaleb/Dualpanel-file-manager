@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +21,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
@@ -31,7 +31,7 @@ import kotlin.math.sin
 
 /**
  * Real-time dynamic visualizer rendering dancing waveform spectrum bars
- * that pulse organically with music playback.
+ * that pulse organically with music playback. Animations stop completely when paused.
  */
 @Composable
 fun DancingWaveformVisualizer(
@@ -40,16 +40,21 @@ fun DancingWaveformVisualizer(
     modifier: Modifier = Modifier,
     barCount: Int = 28
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "waveform")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
-    )
+    val phase = if (isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "waveform")
+        val animatedPhase by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "phase"
+        )
+        animatedPhase
+    } else {
+        0f
+    }
 
     Canvas(modifier = modifier.fillMaxWidth().height(36.dp)) {
         val width = size.width
@@ -59,7 +64,6 @@ fun DancingWaveformVisualizer(
 
         for (i in 0 until barCount) {
             val progress = i.toFloat() / barCount.toFloat()
-            // Multi-frequency sine simulation
             val wave = if (isPlaying) {
                 val s1 = sin(phase + progress * 5.0).toFloat()
                 val s2 = sin(phase * 1.8 + progress * 8.0).toFloat()
@@ -94,7 +98,7 @@ fun DancingWaveformVisualizer(
 
 /**
  * Vinyl turntable album disc with realistic grooves, center label art,
- * continuous rotation on playback, and ambient aura glow.
+ * continuous GPU-accelerated rotation on playback, and ambient aura glow.
  */
 @Composable
 fun VinylTurntableDisc(
@@ -104,26 +108,34 @@ fun VinylTurntableDisc(
     discSize: Dp = 220.dp,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-
-    val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "aura"
-    )
+    val rotation: Float
+    val auraPulse: Float
+    if (isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
+        val animatedRotation by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "rotation"
+        )
+        val animatedAura by infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "aura"
+        )
+        rotation = animatedRotation
+        auraPulse = animatedAura
+    } else {
+        rotation = 0f
+        auraPulse = 0.22f
+    }
 
     Box(
         modifier = modifier.size(discSize),
@@ -148,7 +160,7 @@ fun VinylTurntableDisc(
         Box(
             modifier = Modifier
                 .size(discSize)
-                .rotate(if (isPlaying) rotation else 0f)
+                .graphicsLayer { rotationZ = rotation }
                 .shadow(16.dp, CircleShape)
                 .background(Color(0xFF111111), CircleShape)
                 .border(2.dp, Color(0xFF282828), CircleShape),

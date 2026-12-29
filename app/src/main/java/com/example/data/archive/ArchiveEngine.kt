@@ -215,6 +215,14 @@ object ArchiveEngine {
     }
 
     internal fun resolveSafeChild(root: File, entryName: String): File {
+        if (entryName.contains('\u0000')) {
+            throw SecurityException("Blocked unsafe archive entry path (null byte): $entryName")
+        }
+        val normalizedRaw = entryName.replace('\\', '/')
+        val rawSegments = normalizedRaw.split('/')
+        if (rawSegments.any { it == ".." } || Regex("^[A-Za-z]:").containsMatchIn(normalizedRaw)) {
+            throw SecurityException("Blocked unsafe archive entry path: $entryName")
+        }
         val canonicalRoot = root.canonicalPath
         val cleaned = sanitizeEntryName(entryName)
         if (cleaned.isEmpty()) return root

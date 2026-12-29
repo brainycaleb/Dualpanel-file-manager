@@ -134,7 +134,11 @@ data class UsbDriveInfo(
     val sectorSizeBytes: Int = 512,
     val isHardwareWriteProtected: Boolean = false,
     val unitReady: Boolean = false,
-    val senseSummary: String = ""
+    val senseSummary: String = "",
+    val usbSpeedLabel: String = "USB OTG",
+    val maxLun: Int = 0,
+    val scsiVersion: String = "SCSI-2 / SPC",
+    val deviceTypeLabel: String = "Direct Access Block Device"
 ) {
     val totalBytes: Long get() = totalSectors * sectorSizeBytes.toLong()
 }
@@ -300,7 +304,9 @@ data class ImagerUiState(
     val logs: List<ImagerLogLine> = emptyList(),
     val showLogsSheet: Boolean = false,
     val pickerMode: ImagerPickerMode? = null,
-    val hasDismissedSafetyNotice: Boolean = false
+    val hasDismissedSafetyNotice: Boolean = false,
+    val lastExtractedDir: String? = null,
+    val lastExtractedCount: Int = 0
 ) {
     val selectedDrive: UsbDriveInfo?
         get() = attachedDrives.firstOrNull { it.deviceKey == selectedDriveKey } ?: attachedDrives.firstOrNull()

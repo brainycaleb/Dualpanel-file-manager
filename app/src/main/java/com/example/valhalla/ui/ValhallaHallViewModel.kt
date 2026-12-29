@@ -44,6 +44,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,6 +114,23 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
         }
         registerUsbReceiver()
         scanUsbDevices(requestPermissionIfNeeded = false)
+        viewModelScope.launch {
+            prefsRepo.preferencesFlow
+                .map { it.showSimulationTestKits }
+                .distinctUntilChanged()
+                .collect { show ->
+                    _state.update { st ->
+                        st.copy(
+                            showSimulationTestKits = show,
+                            options = if (!show && st.options.dryRunOnly) {
+                                st.options.copy(dryRunOnly = false)
+                            } else {
+                                st.options
+                            }
+                        )
+                    }
+                }
+        }
     }
 
     private fun extractUsbDevice(intent: Intent): UsbDevice? =
@@ -185,6 +204,17 @@ class ValhallaHallViewModel(application: Application) : AndroidViewModel(applica
 
     fun updateOptions(transform: (OdinOptions) -> OdinOptions) {
         _state.update { it.copy(options = transform(it.options)) }
+    }
+
+    fun setShowSimulationTestKits(show: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShowSimulationTestKits(show)
+            addOsmLog(
+                if (show) "Simulation test kits shown."
+                else "Simulation test kits hidden (Dry-Run disabled).",
+                OdinLogKind.OSM
+            )
+        }
     }
 
     fun toggleSlotEnabled(slot: OdinSlotType, enabled: Boolean) {

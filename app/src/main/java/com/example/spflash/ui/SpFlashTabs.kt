@@ -869,6 +869,8 @@ fun SpConsoleChipTab(
 @Composable
 fun SpFlashOptionsDialog(
     options: MtkSpOptions,
+    showSimulationTestKits: Boolean = true,
+    onToggleShowSimulationTestKits: (Boolean) -> Unit = {},
     onUpdateOptions: ((MtkSpOptions) -> MtkSpOptions) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -889,9 +891,13 @@ fun SpFlashOptionsDialog(
                 OptionSwitchRow("Auto-Reboot After Operation", options.rebootDeviceAfterOp) { v ->
                     onUpdateOptions { it.copy(rebootDeviceAfterOp = v) }
                 }
-                OptionSwitchRow("Dry-Run Verification (No USB Writes)", options.dryRunSimulateOnly) { v ->
-                    onUpdateOptions { it.copy(dryRunSimulateOnly = v) }
+                if (showSimulationTestKits) {
+                    OptionSwitchRow("Dry-Run Verification (No USB Writes)", options.dryRunSimulateOnly) { v ->
+                        onUpdateOptions { it.copy(dryRunSimulateOnly = v) }
+                    }
                 }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                OptionSwitchRow("Show Simulation Test Kits", showSimulationTestKits, onToggleShowSimulationTestKits)
             }
         },
         confirmButton = {

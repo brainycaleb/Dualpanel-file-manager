@@ -326,6 +326,7 @@ data class OdinUiState(
     val bannerSubtext: String = "",
     val progress: OdinFlashProgress = OdinFlashProgress(),
     val options: OdinOptions = OdinOptions(),
+    val showSimulationTestKits: Boolean = true,
     val slots: Map<OdinSlotType, FirmwareSlotState> = OdinSlotType.entries.associateWith { FirmwareSlotState(it) },
     val pitTable: PitTable? = null,
     val pitFileName: String? = null,

@@ -59,10 +59,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import android.content.Intent
+import com.example.MainActivity
 import androidx.compose.ui.unit.dp
 import com.example.imager.data.DestructiveRepairAction
 import com.example.imager.data.DriveHealthStatus
@@ -299,8 +302,13 @@ fun ImagerWriteTab(
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(drive.displayName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                                 Text(
-                                    "${OsIsoAnalyzer.formatSize(drive.totalBytes)} • ${drive.sectorSizeBytes}B sectors • ${drive.senseSummary}",
+                                    "${OsIsoAnalyzer.formatSize(drive.totalBytes)} • ${drive.sectorSizeBytes}B • ${drive.usbSpeedLabel}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont)
+                                )
+                                Text(
+                                    "${drive.deviceTypeLabel} • ${drive.scsiVersion}${if (drive.maxLun > 0) " • Multi-LUN (Max LUN ${drive.maxLun})" else ""} • ${drive.senseSummary}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (!drive.hasPermission) {
                                     OutlinedButton(onClick = { viewModel.requestUsbPermission(drive) }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -548,6 +556,7 @@ fun ImagerRecoveryTab(
     viewModel: ImagerViewModel,
     monoFont: FontFamily
 ) {
+    val ctx = LocalContext.current
     val filtered = remember(state.recoveredFiles, state.recoveryCategoryFilter) {
         state.recoveredFiles.filter {
             state.recoveryCategoryFilter == RecoverCategory.ALL || it.category == state.recoveryCategoryFilter
@@ -600,6 +609,66 @@ fun ImagerRecoveryTab(
                     Text(
                         state.damagedImgName?.let { "Loaded Dump: $it" } ?: "Load Damaged .IMG / .BIN Dump from PaneVault"
                     )
+                }
+
+                if (state.damagedImgPath != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(ctx, MainActivity::class.java).apply {
+                                putExtra(MainActivity.EXTRA_OPEN_HEX_PATH, state.damagedImgPath)
+                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            }
+                            ctx.startActivity(intent)
+                        },
+                        enabled = !state.isBusy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Inspect Disk Dump in Hex Editor")
+                    }
+                }
+            }
+        }
+
+        if (state.lastExtractedDir != null) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text(
+                                "Extraction Finished: ${state.lastExtractedCount} file(s) saved",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Text(
+                            "Directory: ${state.lastExtractedDir}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = monoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                val intent = Intent(ctx, MainActivity::class.java).apply {
+                                    putExtra(MainActivity.EXTRA_NAVIGATE_PATH, state.lastExtractedDir)
+                                    putExtra(MainActivity.EXTRA_NAVIGATE_LABEL, "Imager Recovery")
+                                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                }
+                                ctx.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open in PaneVault Dual-Pane")
+                        }
+                    }
                 }
             }
         }

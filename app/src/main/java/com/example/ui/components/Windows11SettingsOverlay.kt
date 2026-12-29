@@ -144,6 +144,7 @@ fun Windows11SettingsOverlay(
     onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit = {},
     onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit = {},
     onToggleShowImagerLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowSimulationTestKits: (Boolean) -> Unit = {},
     onSetPromptAdminFullName: (String) -> Unit = {},
     onSetDefaultVideoPlayer: () -> Unit = {},
     onSetDefaultMusicPlayer: () -> Unit = {},
@@ -245,6 +246,7 @@ fun Windows11SettingsOverlay(
                     onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
                     onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
                     onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
+                    onToggleShowSimulationTestKits = onToggleShowSimulationTestKits,
                     onSetFeatureEnabled = onSetFeatureEnabled,
                     onSetEqEnabled = onSetEqEnabled,
                     onClearSearch = { globalQuery = "" }
@@ -354,6 +356,7 @@ fun Windows11SettingsOverlay(
                             onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
                             onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
                             onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
+                            onToggleShowSimulationTestKits = onToggleShowSimulationTestKits,
                             onSetPromptAdminFullName = onSetPromptAdminFullName,
                             onSetDefaultVideoPlayer = onSetDefaultVideoPlayer,
                             onSetDefaultMusicPlayer = onSetDefaultMusicPlayer,
@@ -438,6 +441,7 @@ fun Windows11SettingsOverlay(
                             onToggleShowValhallaLauncherShortcut = onToggleShowValhallaLauncherShortcut,
                             onToggleShowSpFlashLauncherShortcut = onToggleShowSpFlashLauncherShortcut,
                             onToggleShowImagerLauncherShortcut = onToggleShowImagerLauncherShortcut,
+                            onToggleShowSimulationTestKits = onToggleShowSimulationTestKits,
                             onSetPromptAdminFullName = onSetPromptAdminFullName,
                             onSetDefaultVideoPlayer = onSetDefaultVideoPlayer,
                             onSetDefaultMusicPlayer = onSetDefaultMusicPlayer,
@@ -497,6 +501,7 @@ private fun SettingsDetailContent(
     onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit = {},
     onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit = {},
     onToggleShowImagerLauncherShortcut: (Boolean) -> Unit = {},
+    onToggleShowSimulationTestKits: (Boolean) -> Unit = {},
     onSetPromptAdminFullName: (String) -> Unit = {},
     onSetDefaultVideoPlayer: () -> Unit = {},
     onSetDefaultMusicPlayer: () -> Unit = {},
@@ -934,6 +939,14 @@ private fun SettingsDetailContent(
                             onCheckedChange = onToggleShowImagerLauncherShortcut,
                             tag = "toggle_imager_launcher_shortcut"
                         )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        SettingsSwitchRow(
+                            title = "Show Simulation Test Kits",
+                            subtitle = "Display Dry-Run verification controls and simulation banners inside SP Flash Tool & Valhalla Hall",
+                            checked = preferences.showSimulationTestKits,
+                            onCheckedChange = onToggleShowSimulationTestKits,
+                            tag = "toggle_show_simulation_test_kits"
+                        )
                     }
                 }
 
@@ -1043,19 +1056,60 @@ private fun SettingsDetailContent(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         AboutInfoRow(
-                            label = "SP Flash Tool & God-Mode",
-                            value = "MediaTek BROM/Preloader flashing with God-Mode Unsigned DA unlock and human-readable error diagnostics.",
+                            label = "SP Flash Tool v5.2224 & God-Mode",
+                            value = "MediaTek BROM/Preloader flashing with God-Mode Unsigned DA unlock, startup safety notice, and human-readable error diagnostics.",
                             mono = mono
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         AboutInfoRow(
                             label = "Workstation Launcher Controls",
-                            value = "Valhalla Hall, SP Flash Tool, and Imager require Workstation Mode and offer opt-in App Launcher icon toggles.",
+                            value = "Valhalla Hall, SP Flash Tool, and Imager are strictly gated to Workstation Mode with opt-in App Launcher icon toggles.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Phase 1–2: Security & Reliability",
+                            value = "Fixed SHA-256 verification, bounded eBook restore, fail-closed Workstation access, credential-vault recovery, narrower FileProvider paths, safer transaction journals, and Odin, archive, interruption & USB recovery tests.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Phase 3: Architecture Refinement",
+                            value = "Modularized major presentation & logic flows behind explicit subsystem interfaces: FileTransferSubsystem, ArchiveStudioSubsystem, RemoteCloudSubsystem, and SearchAnalyticsSubsystem.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Phase 4: Recovery & Hardware",
+                            value = "Full-capacity Imager carving (up to 64 MiB/file) & rescue .img cloning, exFAT/NTFS \$MFT/ext4 parsers, SCSI/GET_MAX_LUN/USB speed telemetry, and 1-tap navigation to Dual-Pane Browser & Hex Editor.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Music Player Lyrics Studio",
+                            value = "Added persistent lyrics font zoom (A-/A+/tap-to-reset, 12sp–36sp) and edge-to-edge Fullscreen Synced Lyrics Mode with tap-to-seek LRC lines and mini transport.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Text IDE Draft-First Saving",
+                            value = "New Text IDE files remain unsaved drafts with a destination folder hint and save directly into the active pane's current working folder when Save is clicked.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Tour Default & Performance",
+                            value = "Skipping or dismissing the first-launch tour defaults to Everyday Mode. Paused idle animations, GPU-layered turntable rotation, and memoized track metadata deliver smoother playback.",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutInfoRow(
+                            label = "Test Kits & MTK Simulations",
+                            value = "Restored MtkProtocolSimulationTest covering BROM/Secure Boot/DA/checksum/Format flows, plus a global Show Simulation Test Kits toggle in Settings and flashing Options (auto-clears Dry-Run when hidden).",
                             mono = mono
                         )
                     }
 
-                    var showEditAdminNameDialog by remember { mutableStateOf(false) }
                     SettingsSectionCard(title = "Credits & Prompt Administration") {
                         AboutInfoRow(
                             label = "AI Engineering Credit",
@@ -1070,72 +1124,28 @@ private fun SettingsDetailContent(
                         Spacer(modifier = Modifier.height(6.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Spacer(modifier = Modifier.height(6.dp))
-                        val resolvedAdminName = preferences.promptAdminFullName.ifBlank { "Chinoso Caleb Amechi" }
+                        AboutInfoRow(
+                            label = "Code Inspector & Quality Assurance",
+                            value = "ChatGPT",
+                            mono = mono
+                        )
+                        AboutInfoRow(
+                            label = "QA Responsibilities",
+                            value = "Code Inspection, Architecture Reviews & Quality Assurance",
+                            mono = mono
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(6.dp))
                         AboutInfoRow(
                             label = "The Prompt Admin",
-                            value = resolvedAdminName,
+                            value = "Chinoso Caleb Amechi",
                             mono = mono
                         )
                         AboutInfoRow(
                             label = "Prompt Admin Email",
                             value = "Brainycaleb@gmail.com",
                             mono = mono
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = { showEditAdminNameDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_edit_prompt_admin_name_btn")
-                        ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Edit Prompt Admin Full Name")
-                        }
-                    }
-                    if (showEditAdminNameDialog) {
-                        var draftName by remember(preferences.promptAdminFullName) {
-                            mutableStateOf(preferences.promptAdminFullName.ifBlank { "Chinoso Caleb Amechi" })
-                        }
-                        AlertDialog(
-                            onDismissRequest = { showEditAdminNameDialog = false },
-                            title = { Text("The Prompt Admin — Full Name") },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "Enter your full name to display alongside Brainycaleb@gmail.com in PaneVault About credits.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    OutlinedTextField(
-                                        value = draftName,
-                                        onValueChange = { draftName = it },
-                                        label = { Text("Full Name") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        onSetPromptAdminFullName(draftName)
-                                        showEditAdminNameDialog = false
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text("Save")
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = { showEditAdminNameDialog = false },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text("Cancel")
-                                }
-                            }
                         )
                     }
 
@@ -1313,6 +1323,7 @@ private fun GlobalSettingsSearchResults(
     onToggleShowValhallaLauncherShortcut: (Boolean) -> Unit,
     onToggleShowSpFlashLauncherShortcut: (Boolean) -> Unit,
     onToggleShowImagerLauncherShortcut: (Boolean) -> Unit,
+    onToggleShowSimulationTestKits: (Boolean) -> Unit,
     onSetFeatureEnabled: (String, Boolean) -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
     onClearSearch: () -> Unit
@@ -1374,6 +1385,14 @@ private fun GlobalSettingsSearchResults(
             preferences.showImagerLauncherShortcut && preferences.operatingMode.isWorkstation,
             preferences.operatingMode.isWorkstation,
             onToggleShowImagerLauncherShortcut
+        ),
+        QuickToggleMatch(
+            "Show Simulation Test Kits",
+            "Display Dry-Run verification controls & simulation banners in flashing tools",
+            "Apps & Packages",
+            preferences.showSimulationTestKits,
+            true,
+            onToggleShowSimulationTestKits
         )
     )
     val matchingToggles = remember(q, preferences, rootStatus) {
@@ -1393,8 +1412,10 @@ private fun GlobalSettingsSearchResults(
     val hasQuickLink = q.contains("storage") || q.contains("saf") || q.contains("permission") ||
         q.contains("scale") || q.contains("font") || q.contains("theme") ||
         q.contains("about") || q.contains("what") || q.contains("new") || q.contains("changelog") ||
-        q.contains("credit") || q.contains("gemini") || q.contains("admin") ||
-        q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") || q.contains("workstation")
+        q.contains("credit") || q.contains("gemini") || q.contains("chatgpt") || q.contains("inspector") ||
+        q.contains("quality") || q.contains("qa") || q.contains("admin") ||
+        q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") || q.contains("workstation") ||
+        q.contains("simulat") || q.contains("test") || q.contains("kit") || q.contains("dry")
 
     if (matchingCategories.isEmpty() && matchingToggles.isEmpty() && matchingFeatures.isEmpty() && !hasQuickLink) {
         SettingsSectionCard(title = "No matching settings") {
@@ -1463,8 +1484,10 @@ private fun GlobalSettingsSearchResults(
         SettingsSectionCard(title = "Quick Links") {
             val linkTarget = when {
                 q.contains("about") || q.contains("what") || q.contains("new") || q.contains("changelog") ||
-                    q.contains("credit") || q.contains("gemini") || q.contains("admin") -> Win11SettingsCategory.ABOUT
-                q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") -> Win11SettingsCategory.APPS
+                    q.contains("credit") || q.contains("gemini") || q.contains("chatgpt") || q.contains("inspector") ||
+                    q.contains("quality") || q.contains("qa") || q.contains("admin") -> Win11SettingsCategory.ABOUT
+                q.contains("valhalla") || q.contains("flash") || q.contains("imager") || q.contains("launcher") ||
+                    q.contains("simulat") || q.contains("test") || q.contains("kit") || q.contains("dry") -> Win11SettingsCategory.APPS
                 q.contains("workstation") -> Win11SettingsCategory.SYSTEM
                 q.contains("scale") || q.contains("font") -> Win11SettingsCategory.DISPLAY
                 q.contains("theme") -> Win11SettingsCategory.PERSONALIZATION

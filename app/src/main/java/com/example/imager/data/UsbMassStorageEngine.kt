@@ -209,10 +209,17 @@ object UsbMassStorageEngine {
                     sectorSizeBytes = scsi.sectorSize,
                     isHardwareWriteProtected = scsi.isReadOnly,
                     unitReady = scsi.unitReady,
-                    senseSummary = scsi.writeProtectNote
+                    senseSummary = scsi.writeProtectNote,
+                    usbSpeedLabel = scsi.usbSpeedLabel,
+                    maxLun = scsi.maxLun,
+                    scsiVersion = scsi.scsiVersion,
+                    deviceTypeLabel = scsi.scsiDeviceType
                 )
             }.getOrElse { err ->
-                base.copy(senseSummary = formatHumanReadableError(err))
+                base.copy(
+                    senseSummary = formatHumanReadableError(err),
+                    usbSpeedLabel = classifyUsbSpeed(ifaceTriple.second.maxPacketSize)
+                )
             }
         }
     }
@@ -263,6 +270,13 @@ object UsbMassStorageEngine {
             else -> raw
         }
     }
+
+    internal fun classifyUsbSpeed(maxPacketSize: Int): String = when (maxPacketSize) {
+        1024 -> "USB 3.x SuperSpeed (5+ Gbps)"
+        512 -> "USB 2.0 High-Speed (480 Mbps)"
+        64 -> "USB 1.1 Full-Speed (12 Mbps)"
+        else -> "USB ($maxPacketSize B/pkt)"
+    }
 }
 
 class UsbScsiBlockDevice(
@@ -284,6 +298,14 @@ class UsbScsiBlockDevice(
         private set
     var unitReady: Boolean = false
         private set
+    var scsiDeviceType: String = "Direct-access block device"
+        private set
+    var scsiVersion: String = "SCSI-2"
+        private set
+    var maxLun: Int = 0
+        private set
+    val usbSpeedLabel: String
+        get() = UsbMassStorageEngine.classifyUsbSpeed(bulkIn.maxPacketSize)
 
     override var sectorSize: Int = 512
         private set
@@ -304,9 +326,39 @@ class UsbScsiBlockDevice(
         }
         val inqData = executeScsi(inqCdb, 36, dataIn = true, timeoutMs = 4000)
         if (inqData.size >= 36) {
+            val devType = inqData[0].toInt() and 0x1F
+            scsiDeviceType = when (devType) {
+                0x00 -> "Direct-access block device (SBC)"
+                0x04 -> "Write-once device (WORM)"
+                0x05 -> "CD/DVD-ROM device (MMC)"
+                0x07 -> "Optical memory device"
+                0x0E -> "Simplified direct-access device (RBC)"
+                else -> "SCSI device (type 0x%02X)".format(devType)
+            }
+            val ver = inqData[2].toInt() and 0x07
+            scsiVersion = when (ver) {
+                0x02 -> "SCSI-2"
+                0x03 -> "SPC (SCSI-3)"
+                0x04 -> "SPC-2"
+                0x05 -> "SPC-3"
+                0x06 -> "SPC-4"
+                0x07 -> "SPC-5"
+                else -> "SCSI (ANSI 0x%02X)".format(ver)
+            }
             vendor = String(inqData, 8, 8, Charsets.US_ASCII).trim()
             product = String(inqData, 16, 16, Charsets.US_ASCII).trim()
             revision = String(inqData, 32, 4, Charsets.US_ASCII).trim()
+        }
+
+        // Detect Multi-LUN via USB BOT Get Max LUN (0xA1, 0xFE)
+        val lunBuf = ByteArray(1)
+        val lunRes = runCatching {
+            connection.controlTransfer(0xA1, 0xFE, 0, usbInterface.id, lunBuf, 1, 1000)
+        }.getOrDefault(-1)
+        if (lunRes >= 1) {
+            maxLun = (lunBuf[0].toInt() and 0x0F).coerceIn(0, 15)
+        } else {
+            maxLun = 0
         }
 
         // 2. TEST UNIT READY (0x00) with retry

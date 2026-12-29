@@ -260,6 +260,8 @@ fun SpFlashScreen(
     if (showOptionsDialog) {
         SpFlashOptionsDialog(
             options = state.options,
+            showSimulationTestKits = state.showSimulationTestKits,
+            onToggleShowSimulationTestKits = viewModel::setShowSimulationTestKits,
             onUpdateOptions = viewModel::updateOptions,
             onDismiss = { showOptionsDialog = false }
         )
@@ -868,7 +870,8 @@ private fun SpFlashBottomBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (state.options.dryRunSimulateOnly) {
+        val showDryRunBadge = state.showSimulationTestKits && state.options.dryRunSimulateOnly
+        if (showDryRunBadge) {
             Surface(
                 color = MtkAmber.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(6.dp)
@@ -882,6 +885,7 @@ private fun SpFlashBottomBar(
                     Text("DRY-RUN", color = MtkAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
+            Spacer(Modifier.weight(1f))
         } else {
             val totalCheckedBytes = state.scatter?.partitions?.filter { it.enabled }?.sumOf {
                 it.resolvedSizeBytes.coerceAtLeast(it.partitionSize)
@@ -898,11 +902,6 @@ private fun SpFlashBottomBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (state.options.dryRunSimulateOnly) Spacer(Modifier.weight(1f))
-        }
-
-        if (state.options.dryRunSimulateOnly) {
-            Spacer(Modifier.weight(1f))
         }
 
         Button(

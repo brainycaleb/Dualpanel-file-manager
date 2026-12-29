@@ -48,12 +48,17 @@ object OperatingModeManager {
     const val SPFLASH_LAUNCHER_ALIAS = "com.example.spflash.SpFlashLauncherAlias"
     const val IMAGER_LAUNCHER_ALIAS = "com.example.imager.ImagerLauncherAlias"
 
-    private val _currentMode = MutableStateFlow(PaneVaultMode.WORKSTATION)
+    private val _currentMode = MutableStateFlow(PaneVaultMode.EVERYDAY)
     val currentMode: StateFlow<PaneVaultMode> = _currentMode.asStateFlow()
 
     fun setMode(mode: PaneVaultMode) {
         _currentMode.value = mode
     }
+
+    fun shouldPermitToolAccess(
+        mode: PaneVaultMode?,
+        predicate: (PaneVaultMode) -> Boolean
+    ): Boolean = mode != null && predicate(mode)
 
     /**
      * Shows Valhalla Hall in the Android app launcher ONLY when both Workstation Mode

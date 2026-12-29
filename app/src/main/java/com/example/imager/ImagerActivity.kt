@@ -36,52 +36,12 @@ class ImagerActivity : ComponentActivity() {
 
         setContent {
             PaneVaultSyncedTheme {
-                val prefsRepo = remember { PreferencesRepository(applicationContext) }
-                val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
-                val scope = rememberCoroutineScope()
-                val mode = prefs?.operatingMode
-                if (mode != null && !mode.allowsImager()) {
-                    AlertDialog(
-                        onDismissRequest = { finish() },
-                        title = { Text("Workstation Mode Required") },
-                        text = {
-                            Text(
-                                "All flashing and disk imaging tools in PaneVault (including Imager) are accessible only in Workstation Mode."
-                            )
-                        },
-                        confirmButton = {
-                            Button(onClick = {
-                                scope.launch {
-                                    val newMode = PaneVaultMode.WORKSTATION
-                                    prefsRepo.setOperatingMode(newMode)
-                                    OperatingModeManager.setMode(newMode)
-                                    OperatingModeManager.syncValhallaLauncherVisibility(
-                                        applicationContext,
-                                        newMode,
-                                        prefs?.showValhallaLauncherShortcut == true
-                                    )
-                                    OperatingModeManager.syncSpFlashLauncherVisibility(
-                                        applicationContext,
-                                        newMode,
-                                        prefs?.showSpFlashLauncherShortcut == true
-                                    )
-                                    OperatingModeManager.syncImagerLauncherVisibility(
-                                        applicationContext,
-                                        newMode,
-                                        prefs?.showImagerLauncherShortcut == true
-                                    )
-                                }
-                            }) {
-                                Text("Switch to Workstation Mode")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { finish() }) {
-                                Text("Exit")
-                            }
-                        }
-                    )
-                } else {
+                com.example.ui.components.WorkstationAccessGate(
+                    toolName = "Imager",
+                    requiredDescription = "All flashing and disk imaging tools in PaneVault (including Imager) are accessible only in Workstation Mode.",
+                    allowsTool = { it.allowsImager() },
+                    onExit = { finish() }
+                ) {
                     val state by viewModel.state.collectAsStateWithLifecycle()
                     ImagerScreen(
                         state = state,

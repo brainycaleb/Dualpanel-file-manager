@@ -158,6 +158,7 @@ import com.example.data.FileNode
 import com.example.data.LayoutMode
 import com.example.data.OpenAsMode
 import com.example.data.PaneId
+import com.example.data.PaneVaultMode
 import com.example.data.PlayStoreHelper
 import com.example.data.RootAvailability
 import com.example.data.ThemeMode
@@ -374,6 +375,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShortcutsDialog by remember { mutableStateOf(false) }
     var showIntroTour by remember { mutableStateOf(false) }
+    var introTourIsFirstLaunch by remember { mutableStateOf(false) }
     var introTourAutoChecked by remember { mutableStateOf(false) }
     var storageSheetPane by remember { mutableStateOf<PaneId?>(null) }
 
@@ -381,6 +383,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
         if (preferencesLoaded && !introTourAutoChecked) {
             introTourAutoChecked = true
             if (!preferences.hasCompletedIntroTour) {
+                introTourIsFirstLaunch = true
                 showIntroTour = true
             }
         }
@@ -2210,6 +2213,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onCreatePlaylist = { name, nodes -> viewModel.createPlaylist(name, MediaPlaylistKind.AUDIO, nodes) },
                 onEditMetadata = { viewModel.openMetadataEditor(it, false) },
                 onEditLyrics = { viewModel.openMetadataEditor(it, true) },
+                onSaveLyricsFontSize = viewModel::saveLyricsFontSize,
                 onShare = viewModel::shareNode,
                 onStopAndClose = viewModel::stopAudioPlayback,
                 onMinimize = viewModel::dismissViewer
@@ -2565,6 +2569,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onToggleShowValhallaLauncherShortcut = viewModel::setShowValhallaLauncherShortcut,
                 onToggleShowSpFlashLauncherShortcut = viewModel::setShowSpFlashLauncherShortcut,
                 onToggleShowImagerLauncherShortcut = viewModel::setShowImagerLauncherShortcut,
+                onToggleShowSimulationTestKits = viewModel::setShowSimulationTestKits,
                 onSetPromptAdminFullName = viewModel::setPromptAdminFullName,
                 onToggleHidden = viewModel::setShowHiddenFiles,
                 onToggleConfirmDelete = viewModel::setConfirmDelete,
@@ -2668,6 +2673,7 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                 onSetEqEnabled = viewModel::setEqEnabled,
                 onOpenIntroTour = {
                     showSettingsSheet = false
+                    introTourIsFirstLaunch = false
                     showIntroTour = true
                 },
                 onClose = { showSettingsSheet = false }
@@ -3217,7 +3223,10 @@ fun MainScreen(viewModel: FileManagerViewModel) {
                     add(CommandAction("layout", "Cycle Layout Mode", "View", "Split vertical / horizontal / single", "F9", icon = Icons.Rounded.ViewColumn) { viewModel.cycleLayoutMode() })
                 }
                 add(CommandAction("settings", "Settings", "System", "Preferences & permissions", "F10", icon = Icons.Rounded.Settings) { showSettingsSheet = true })
-                add(CommandAction("intro_tour", "Interactive App Tour & Strengths", "Help", "Guided walkthrough & capabilities", icon = Icons.Rounded.RocketLaunch) { showIntroTour = true })
+                add(CommandAction("intro_tour", "Interactive App Tour & Strengths", "Help", "Guided walkthrough & capabilities", icon = Icons.Rounded.RocketLaunch) {
+                    introTourIsFirstLaunch = false
+                    showIntroTour = true
+                })
                 add(CommandAction("play_store_update", "Check for Updates (Play Store)", "System", "App or account-free web link", icon = Icons.Rounded.SystemUpdate) { PlayStoreHelper.openPlayStorePage(context) })
                 if (operatingMode.allowsShortcuts() && preferences.featureDesktopShortcutsEnabled) {
                     add(CommandAction("shortcuts", "Keyboard Shortcuts", "Help", "Desktop keybindings", "F1", icon = Icons.Rounded.Keyboard) { showShortcutsDialog = true })
@@ -3243,6 +3252,16 @@ fun MainScreen(viewModel: FileManagerViewModel) {
             onSetLayout = viewModel::setLayoutMode,
             onFinishTour = {
                 showIntroTour = false
+                introTourIsFirstLaunch = false
+                viewModel.setHasCompletedIntroTour(true)
+            },
+            onSkipTour = {
+                val wasFirstLaunch = introTourIsFirstLaunch
+                showIntroTour = false
+                introTourIsFirstLaunch = false
+                if (wasFirstLaunch) {
+                    viewModel.setOperatingMode(PaneVaultMode.EVERYDAY)
+                }
                 viewModel.setHasCompletedIntroTour(true)
             }
         )

@@ -287,60 +287,13 @@ object MtkProtocolEngine {
         return null
     }
 
-    private class MtkUsbTransport(
-        val connection: UsbDeviceConnection,
-        val bundle: CdcInterfaceBundle
-    ) : AutoCloseable {
-
-        fun configureCdcLine(baudRate: Int = 115200) {
-            val ctrlId = bundle.controlInterface?.id ?: bundle.dataInterface.id
-            // CDC SET_LINE_CODING (0x20): dwDTERate (4), bCharFormat=0 (1 stop), bParityType=0 (None), bDataBits=8
-            val lineCoding = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN).apply {
-                putInt(baudRate)
-                put(0.toByte())
-                put(0.toByte())
-                put(8.toByte())
-            }.array()
-            runCatching {
-                connection.controlTransfer(0x21, 0x20, 0, ctrlId, lineCoding, lineCoding.size, 1000)
-            }
-            // CDC SET_CONTROL_LINE_STATE (0x22): DTR=1 | RTS=1 (0x0003)
-            runCatching {
-                connection.controlTransfer(0x21, 0x22, 0x0003, ctrlId, null, 0, 1000)
-            }
-        }
-
-        fun writeBytes(data: ByteArray, length: Int = data.size, timeoutMs: Int = DATA_TIMEOUT_MS) {
-            var offset = 0
-            while (offset < length) {
-                val chunk = minOf(length - offset, MAX_USB_BULK_CHUNK)
-                val slice = if (offset == 0 && chunk == data.size) data else data.copyOfRange(offset, offset + chunk)
-                val sent = connection.bulkTransfer(bundle.epOut, slice, chunk, timeoutMs)
-                if (sent <= 0) {
-                    error("MTK USB bulk OUT failed (sent=$sent at $offset/$length)")
-                }
-                offset += sent
-            }
-        }
+    internal interface MtkTransport : AutoCloseable {
+        fun writeBytes(data: ByteArray, length: Int = data.size, timeoutMs: Int = DATA_TIMEOUT_MS)
+        fun readExact(length: Int, timeoutMs: Int = CONTROL_TIMEOUT_MS): ByteArray
+        fun readBulkUpTo(buf: ByteArray, maxLen: Int, timeoutMs: Int = DATA_TIMEOUT_MS): Int
 
         fun writeByte(value: Byte, timeoutMs: Int = CONTROL_TIMEOUT_MS) {
             writeBytes(byteArrayOf(value), 1, timeoutMs)
-        }
-
-        fun readExact(length: Int, timeoutMs: Int = CONTROL_TIMEOUT_MS): ByteArray {
-            val out = ByteArray(length)
-            var offset = 0
-            val tmp = ByteArray(minOf(length, MAX_USB_BULK_CHUNK))
-            while (offset < length) {
-                val want = minOf(tmp.size, length - offset)
-                val got = connection.bulkTransfer(bundle.epIn, tmp, want, timeoutMs)
-                if (got <= 0) {
-                    error("MTK USB bulk IN timeout/error (got=$got, expected=$length, read=$offset)")
-                }
-                System.arraycopy(tmp, 0, out, offset, got)
-                offset += got
-            }
-            return out
         }
 
         fun echoCommand(cmd: Byte) {
@@ -477,7 +430,6 @@ object MtkProtocolEngine {
 
         fun disableWatchdogBestEffort(onLog: (String, MtkLogKind) -> Unit) {
             runCatching {
-                // Standard MTK RGU WDT_MODE register reset for legacy/modern MT67xx/MT68xx
                 echoCommand(CMD_WRITE32)
                 writeBe32(0x10007000)
                 writeBe32(1)
@@ -486,6 +438,61 @@ object MtkProtocolEngine {
                 readBe16()
                 onLog("Watchdog timer (RGU WDT) disarmed.", MtkLogKind.BROM)
             }
+        }
+    }
+
+    private class MtkUsbTransport(
+        val connection: UsbDeviceConnection,
+        val bundle: CdcInterfaceBundle
+    ) : MtkTransport {
+
+        fun configureCdcLine(baudRate: Int = 115200) {
+            val ctrlId = bundle.controlInterface?.id ?: bundle.dataInterface.id
+            val lineCoding = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(baudRate)
+                put(0.toByte())
+                put(0.toByte())
+                put(8.toByte())
+            }.array()
+            runCatching {
+                connection.controlTransfer(0x21, 0x20, 0, ctrlId, lineCoding, lineCoding.size, 1000)
+            }
+            runCatching {
+                connection.controlTransfer(0x21, 0x22, 0x0003, ctrlId, null, 0, 1000)
+            }
+        }
+
+        override fun writeBytes(data: ByteArray, length: Int, timeoutMs: Int) {
+            var offset = 0
+            while (offset < length) {
+                val chunk = minOf(length - offset, MAX_USB_BULK_CHUNK)
+                val slice = if (offset == 0 && chunk == data.size) data else data.copyOfRange(offset, offset + chunk)
+                val sent = connection.bulkTransfer(bundle.epOut, slice, chunk, timeoutMs)
+                if (sent <= 0) {
+                    error("MTK USB bulk OUT failed (sent=$sent at $offset/$length)")
+                }
+                offset += sent
+            }
+        }
+
+        override fun readExact(length: Int, timeoutMs: Int): ByteArray {
+            val out = ByteArray(length)
+            var offset = 0
+            val tmp = ByteArray(minOf(length, MAX_USB_BULK_CHUNK))
+            while (offset < length) {
+                val want = minOf(tmp.size, length - offset)
+                val got = connection.bulkTransfer(bundle.epIn, tmp, want, timeoutMs)
+                if (got <= 0) {
+                    error("MTK USB bulk IN timeout/error (got=$got, expected=$length, read=$offset)")
+                }
+                System.arraycopy(tmp, 0, out, offset, got)
+                offset += got
+            }
+            return out
+        }
+
+        override fun readBulkUpTo(buf: ByteArray, maxLen: Int, timeoutMs: Int): Int {
+            return connection.bulkTransfer(bundle.epIn, buf, maxLen, timeoutMs)
         }
 
         override fun close() {
@@ -524,25 +531,34 @@ object MtkProtocolEngine {
     ): Result<MtkChipInfo> = runCatching {
         onLog("Opening USB OTG transport to ${device.deviceName} ($usbModeLabel)..", MtkLogKind.INFO)
         openTransport(context, device).use { transport ->
-            transport.performBromHandshake(onLog)
-            val info = transport.readChipInfo(usbModeLabel, onLog)
-            if (disableWdt) {
-                transport.disableWatchdogBestEffort(onLog)
-            }
-            OperationLog.info("SPFlash", "Probed MediaTek SoC ${info.chipName}", detail = "hw=${info.hwCodeHex} sbc=${info.sbcEnabled} daa=${info.daaEnabled}")
-            info
+            probeChipInfoWithTransport(transport, usbModeLabel, disableWdt, onLog).getOrThrow()
         }
     }.onFailure { err ->
         OperationLog.error("SPFlash", "Chip probe failed", throwable = err, detail = err.message)
     }
 
+    internal suspend fun probeChipInfoWithTransport(
+        transport: MtkTransport,
+        usbModeLabel: String,
+        disableWdt: Boolean,
+        onLog: (String, MtkLogKind) -> Unit
+    ): Result<MtkChipInfo> = runCatching {
+        transport.performBromHandshake(onLog)
+        val info = transport.readChipInfo(usbModeLabel, onLog)
+        if (disableWdt) {
+            transport.disableWatchdogBestEffort(onLog)
+        }
+        OperationLog.info("SPFlash", "Probed MediaTek SoC ${info.chipName}", detail = "hw=${info.hwCodeHex} sbc=${info.sbcEnabled} daa=${info.daaEnabled}")
+        info
+    }
+
     private suspend fun uploadAndBootDownloadAgent(
-        context: Context,
-        transport: MtkUsbTransport,
+        transport: MtkTransport,
         da: DaAgentInfo,
         authFile: AuxSecurityFile?,
         chipInfo: MtkChipInfo,
         options: MtkSpOptions,
+        streamOpener: (String?, Uri?) -> InputStream,
         onLog: (String, MtkLogKind) -> Unit,
         onProgress: (MtkOperationProgress) -> Unit
     ) {
@@ -563,7 +579,7 @@ object MtkProtocolEngine {
         }
         if (authFile != null && (chipInfo.slaEnabled || chipInfo.daaEnabled)) {
             onLog("Sending Auth file (${authFile.fileName}) to BROM..", MtkLogKind.BROM)
-            val authBytes = openInputStream(context, authFile.localPath, authFile.uri).use { it.readBytes() }
+            val authBytes = streamOpener(authFile.localPath, authFile.uri).use { it.readBytes() }
             transport.echoCommand(CMD_SEND_AUTH)
             transport.writeBe32(authBytes.size)
             transport.readStatusOrThrow("CMD_SEND_AUTH size")
@@ -587,7 +603,7 @@ object MtkProtocolEngine {
         var runningXor = 0
         var sent = 0
         val buf = ByteArray(16 * 1024)
-        openInputStream(context, da.localPath, da.uri).use { stream ->
+        streamOpener(da.localPath, da.uri).use { stream ->
             while (sent < totalSize) {
                 currentCoroutineContext().ensureActive()
                 val want = minOf(buf.size, totalSize - sent)
@@ -716,104 +732,148 @@ object MtkProtocolEngine {
             OperationLog.action("SPFlash", "Starting MTK ${downloadMode.label}", detail = "platform=${scatter.platform} parts=${activeParts.size} bytes=$totalBytes")
 
             openTransport(context, device).use { transport ->
-                transport.performBromHandshake(onLog)
-                val info = transport.readChipInfo(usbModeLabel, onLog)
-                onChipInfo(info)
-                if (options.disableWdtAfterBrom) {
-                    transport.disableWatchdogBestEffort(onLog)
-                }
-
-                onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
-                uploadAndBootDownloadAgent(context, transport, da, authFile, info, options, onLog, onProgress)
-
-                if (downloadMode == MtkDownloadMode.FORMAT_ALL_DOWNLOAD) {
-                    onLog("Format All + Download: Issuing DA full-flash format (${scatter.storageType.label})..", MtkLogKind.WARN)
-                    sendDaFormatPacket(transport, 0L, 0L, isWholeFlash = true)
-                }
-
-                onBanner(MtkBannerState.FLASHING, downloadMode.label.uppercase(Locale.ROOT))
-                var globalSent = 0L
-                val buf = ByteArray(DEFAULT_DA_CHUNK_SIZE)
-
-                for (part in activeParts) {
-                    currentCoroutineContext().ensureActive()
-                    val partFileSize = part.resolvedLocalPath?.let { File(it).length() } ?: part.resolvedSizeBytes
-                    onLog("Download ${part.partitionName} (${partFileSize}B -> ${part.region} @ ${part.linearStartHex})..", MtkLogKind.DA)
-
-                    // DA Write Packet Header: [0xD6][regionCode][startAddr LE64][size LE64][chunkSize LE32]
-                    val hdr = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN).apply {
-                        put(0xD6.toByte())
-                        put(regionToCode(part.region).toByte())
-                        putLong(part.linearStartAddr)
-                        putLong(partFileSize)
-                        putInt(DEFAULT_DA_CHUNK_SIZE)
-                    }.array()
-                    transport.writeBytes(hdr)
-                    val ack = transport.readExact(1, CONTROL_TIMEOUT_MS)[0]
-                    if (ack != DA_ACK && ack != DA_CONT) {
-                        error("DA rejected write header for ${part.partitionName} (reply=0x${(ack.toInt() and 0xFF).toString(16)})")
-                    }
-
-                    var sentPart = 0L
-                    var lastUi = 0L
-                    openInputStream(context, part.resolvedLocalPath, part.resolvedUri).use { stream ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = stream.read(buf)
-                            if (read <= 0) break
-                            transport.writeBytes(buf, read, DATA_TIMEOUT_MS)
-                            val chunkAck = transport.readExact(1, DATA_TIMEOUT_MS)[0]
-                            if (chunkAck == DA_NACK) {
-                                error("DA reported NACK/write error inside ${part.partitionName} at offset $sentPart")
-                            }
-                            sentPart += read
-                            globalSent += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastUi >= 100L || sentPart >= partFileSize) {
-                                lastUi = now
-                                val elapsed = (now - started).coerceAtLeast(1L)
-                                onProgress(
-                                    MtkOperationProgress(
-                                        active = true,
-                                        phaseLabel = part.partitionName.uppercase(Locale.ROOT),
-                                        currentTarget = part.fileName,
-                                        fraction = (globalSent.toFloat() / totalBytes).coerceIn(0f, 1f),
-                                        bytesTransferred = globalSent,
-                                        totalBytes = totalBytes,
-                                        speedMbps = (globalSent / (1024f * 1024f)) / (elapsed / 1000f),
-                                        elapsedMs = elapsed
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    onLog("Flashed ${part.partitionName} OK ($sentPart bytes).", MtkLogKind.SUCCESS)
-                }
-
-                if (options.rebootDeviceAfterOp) {
-                    onLog("Issuing DA shutdown / reboot command (0xD9)..", MtkLogKind.DA)
-                    runCatching { transport.writeByte(0xD9.toByte(), 1500) }
-                }
-
-                val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                onProgress(
-                    MtkOperationProgress(
-                        active = false,
-                        phaseLabel = "COMPLETE",
-                        currentTarget = "${activeParts.size} partitions",
-                        fraction = 1f,
-                        bytesTransferred = globalSent,
-                        totalBytes = totalBytes,
-                        speedMbps = (globalSent / (1024f * 1024f)) / (elapsed / 1000f),
-                        elapsedMs = elapsed
-                    )
-                )
-                OperationLog.info("SPFlash", "MTK Download succeeded", detail = "parts=${activeParts.size} bytes=$globalSent elapsed=${elapsed}ms")
+                runDownloadWithTransport(
+                    transport = transport,
+                    usbModeLabel = usbModeLabel,
+                    da = da,
+                    scatter = scatter,
+                    partitions = activeParts,
+                    downloadMode = downloadMode,
+                    authFile = authFile,
+                    options = options,
+                    streamOpener = { p, u -> openInputStream(context, p, u) },
+                    onBanner = onBanner,
+                    onChipInfo = onChipInfo,
+                    onLog = onLog,
+                    onProgress = onProgress
+                ).getOrThrow()
             }
         }.onFailure { err ->
             if (err !is CancellationException) {
                 OperationLog.error("SPFlash", "MTK Download failed", throwable = err, detail = err.message)
             }
+        }
+    }
+
+    internal suspend fun runDownloadWithTransport(
+        transport: MtkTransport,
+        usbModeLabel: String,
+        da: DaAgentInfo,
+        scatter: ScatterDocument,
+        partitions: List<ScatterPartition>,
+        downloadMode: MtkDownloadMode,
+        authFile: AuxSecurityFile?,
+        options: MtkSpOptions,
+        streamOpener: (String?, Uri?) -> InputStream = { p, _ ->
+            require(!p.isNullOrBlank()) { "No local file path provided" }
+            File(p).inputStream()
+        },
+        onBanner: (MtkBannerState, String) -> Unit,
+        onChipInfo: (MtkChipInfo) -> Unit,
+        onLog: (String, MtkLogKind) -> Unit,
+        onProgress: (MtkOperationProgress) -> Unit
+    ): Result<Unit> {
+        val started = System.currentTimeMillis()
+        return runCatching {
+            val activeParts = partitions.filter { it.enabled }
+            require(activeParts.isNotEmpty()) { "Check at least one partition in Download tab before flashing." }
+            val totalBytes = activeParts.sumOf { p ->
+                val localSize = p.resolvedLocalPath?.let { File(it).length() } ?: p.resolvedSizeBytes
+                localSize.coerceAtLeast(1L)
+            }.coerceAtLeast(1L)
+
+            transport.performBromHandshake(onLog)
+            val info = transport.readChipInfo(usbModeLabel, onLog)
+            onChipInfo(info)
+            if (options.disableWdtAfterBrom) {
+                transport.disableWatchdogBestEffort(onLog)
+            }
+
+            onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
+            uploadAndBootDownloadAgent(transport, da, authFile, info, options, streamOpener, onLog, onProgress)
+
+            if (downloadMode == MtkDownloadMode.FORMAT_ALL_DOWNLOAD) {
+                onLog("Format All + Download: Issuing DA full-flash format (${scatter.storageType.label})..", MtkLogKind.WARN)
+                sendDaFormatPacket(transport, 0L, 0L, isWholeFlash = true)
+            }
+
+            onBanner(MtkBannerState.FLASHING, downloadMode.label.uppercase(Locale.ROOT))
+            var globalSent = 0L
+            val buf = ByteArray(DEFAULT_DA_CHUNK_SIZE)
+
+            for (part in activeParts) {
+                currentCoroutineContext().ensureActive()
+                val partFileSize = part.resolvedLocalPath?.let { File(it).length() } ?: part.resolvedSizeBytes
+                onLog("Download ${part.partitionName} (${partFileSize}B -> ${part.region} @ ${part.linearStartHex})..", MtkLogKind.DA)
+
+                val hdr = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    put(0xD6.toByte())
+                    put(regionToCode(part.region).toByte())
+                    putLong(part.linearStartAddr)
+                    putLong(partFileSize)
+                    putInt(DEFAULT_DA_CHUNK_SIZE)
+                }.array()
+                transport.writeBytes(hdr)
+                val ack = transport.readExact(1, CONTROL_TIMEOUT_MS)[0]
+                if (ack != DA_ACK && ack != DA_CONT) {
+                    error("DA rejected write header for ${part.partitionName} (reply=0x${(ack.toInt() and 0xFF).toString(16)})")
+                }
+
+                var sentPart = 0L
+                var lastUi = 0L
+                streamOpener(part.resolvedLocalPath, part.resolvedUri).use { stream ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        transport.writeBytes(buf, read, DATA_TIMEOUT_MS)
+                        val chunkAck = transport.readExact(1, DATA_TIMEOUT_MS)[0]
+                        if (chunkAck == DA_NACK) {
+                            error("DA reported NACK/write error inside ${part.partitionName} at offset $sentPart")
+                        }
+                        sentPart += read
+                        globalSent += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastUi >= 100L || sentPart >= partFileSize) {
+                            lastUi = now
+                            val elapsed = (now - started).coerceAtLeast(1L)
+                            onProgress(
+                                MtkOperationProgress(
+                                    active = true,
+                                    phaseLabel = part.partitionName.uppercase(Locale.ROOT),
+                                    currentTarget = part.fileName,
+                                    fraction = (globalSent.toFloat() / totalBytes).coerceIn(0f, 1f),
+                                    bytesTransferred = globalSent,
+                                    totalBytes = totalBytes,
+                                    speedMbps = (globalSent / (1024f * 1024f)) / (elapsed / 1000f),
+                                    elapsedMs = elapsed
+                                )
+                            )
+                        }
+                    }
+                }
+                onLog("Flashed ${part.partitionName} OK ($sentPart bytes).", MtkLogKind.SUCCESS)
+            }
+
+            if (options.rebootDeviceAfterOp) {
+                onLog("Issuing DA shutdown / reboot command (0xD9)..", MtkLogKind.DA)
+                runCatching { transport.writeByte(0xD9.toByte(), 1500) }
+            }
+
+            val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            onProgress(
+                MtkOperationProgress(
+                    active = false,
+                    phaseLabel = "COMPLETE",
+                    currentTarget = "${activeParts.size} partitions",
+                    fraction = 1f,
+                    bytesTransferred = globalSent,
+                    totalBytes = totalBytes,
+                    speedMbps = (globalSent / (1024f * 1024f)) / (elapsed / 1000f),
+                    elapsedMs = elapsed
+                )
+            )
+            OperationLog.info("SPFlash", "MTK Download succeeded", detail = "parts=${activeParts.size} bytes=$globalSent elapsed=${elapsed}ms")
         }
     }
 
@@ -878,7 +938,7 @@ object MtkProtocolEngine {
             if (options.disableWdtAfterBrom) transport.disableWatchdogBestEffort(onLog)
 
             onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
-            uploadAndBootDownloadAgent(context, transport, da, authFile, info, options, onLog, onProgress)
+            uploadAndBootDownloadAgent(transport, da, authFile, info, options, { p, u -> openInputStream(context, p, u) }, onLog, onProgress)
 
             onBanner(MtkBannerState.FORMATTING, "FORMAT")
             onLog("Formatting ${config.region} (begin=0x${startAddr.toULong().toString(16)}, len=0x${lengthBytes.toULong().toString(16)})..", MtkLogKind.WARN)
@@ -937,7 +997,7 @@ object MtkProtocolEngine {
             if (options.disableWdtAfterBrom) transport.disableWatchdogBestEffort(onLog)
 
             onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
-            uploadAndBootDownloadAgent(context, transport, da, authFile, info, options, onLog, onProgress)
+            uploadAndBootDownloadAgent(transport, da, authFile, info, options, { p, u -> openInputStream(context, p, u) }, onLog, onProgress)
 
             onBanner(MtkBannerState.READING_BACK, "READBACK")
             var globalRead = 0L
@@ -972,7 +1032,7 @@ object MtkProtocolEngine {
                     while (rem > 0L) {
                         currentCoroutineContext().ensureActive()
                         val want = minOf(chunkBuf.size.toLong(), rem).toInt()
-                        val got = transport.connection.bulkTransfer(transport.bundle.epIn, chunkBuf, want, DATA_TIMEOUT_MS)
+                        val got = transport.readBulkUpTo(chunkBuf, want, DATA_TIMEOUT_MS)
                         if (got <= 0) error("Readback interrupted at remaining=$rem bytes")
                         fos.write(chunkBuf, 0, got)
                         rem -= got
@@ -1041,7 +1101,7 @@ object MtkProtocolEngine {
             if (options.disableWdtAfterBrom) transport.disableWatchdogBestEffort(onLog)
 
             onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
-            uploadAndBootDownloadAgent(context, transport, da, authFile, info, options, onLog, onProgress)
+            uploadAndBootDownloadAgent(transport, da, authFile, info, options, { p, u -> openInputStream(context, p, u) }, onLog, onProgress)
 
             onBanner(MtkBannerState.WRITING_MEM, "WRITE MEM")
             onLog("Write Memory: ${config.fileName} -> ${config.region} @ 0x${beginAddr.toULong().toString(16)} (${total}B)..", MtkLogKind.DA)
@@ -1117,7 +1177,7 @@ object MtkProtocolEngine {
             if (options.disableWdtAfterBrom) transport.disableWatchdogBestEffort(onLog)
 
             onBanner(MtkBannerState.DA_UPLOAD, "SEND DA")
-            uploadAndBootDownloadAgent(context, transport, da, authFile, info, options, onLog, onProgress)
+            uploadAndBootDownloadAgent(transport, da, authFile, info, options, { p, u -> openInputStream(context, p, u) }, onLog, onProgress)
 
             onBanner(MtkBannerState.MEM_TESTING, "MEM TEST")
             val suites = buildList {
@@ -1161,7 +1221,7 @@ object MtkProtocolEngine {
     }
 
     private fun sendDaFormatPacket(
-        transport: MtkUsbTransport,
+        transport: MtkTransport,
         startAddr: Long,
         lengthBytes: Long,
         isWholeFlash: Boolean,

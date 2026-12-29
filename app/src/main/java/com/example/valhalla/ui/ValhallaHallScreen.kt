@@ -234,6 +234,7 @@ fun ValhallaHallScreen(
                             }
                         },
                         onOpenAdvancedMod = viewModel::openAdvancedModSheet,
+                        onToggleShowSimulationTestKits = viewModel::setShowSimulationTestKits,
                         modifier = Modifier
                             .weight(0.47f)
                             .fillMaxHeight()
@@ -298,6 +299,7 @@ fun ValhallaHallScreen(
                             }
                         },
                         onOpenAdvancedMod = viewModel::openAdvancedModSheet,
+                        onToggleShowSimulationTestKits = viewModel::setShowSimulationTestKits,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 340.dp, max = 440.dp)
@@ -862,6 +864,7 @@ private fun ValhallaLeftConsolePanel(
     onRestore: (PitEntry) -> Unit,
     onPickTargetPit: (FirmwareEntry) -> Unit,
     onOpenAdvancedMod: () -> Unit,
+    onToggleShowSimulationTestKits: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tabLabels = listOf("Log", "Options", "Pit", "Files (${state.allParsedEntries.size})")
@@ -901,6 +904,8 @@ private fun ValhallaLeftConsolePanel(
                         options = state.options,
                         enabled = !state.isFlashing,
                         advancedModEnabled = state.advancedModEnabled,
+                        showSimulationTestKits = state.showSimulationTestKits,
+                        onToggleShowSimulationTestKits = onToggleShowSimulationTestKits,
                         onOpenAdvancedMod = onOpenAdvancedMod,
                         onUpdateOptions = onUpdateOptions
                     )
@@ -968,6 +973,8 @@ private fun OdinOptionsTab(
     options: OdinOptions,
     enabled: Boolean,
     advancedModEnabled: Boolean,
+    showSimulationTestKits: Boolean = true,
+    onToggleShowSimulationTestKits: (Boolean) -> Unit = {},
     onOpenAdvancedMod: () -> Unit,
     onUpdateOptions: ((OdinOptions) -> OdinOptions) -> Unit
 ) {
@@ -1002,13 +1009,24 @@ private fun OdinOptionsTab(
             tag = "opt_device_info"
         ) { c -> onUpdateOptions { it.copy(deviceInfo = c) } }
 
+        if (showSimulationTestKits) {
+            OdinOptionRow(
+                label = "Read-Only Dry Run",
+                subtitle = "Handshake, dump PIT & verify payload without writing bytes",
+                checked = options.dryRunOnly,
+                enabled = enabled,
+                tag = "opt_dry_run"
+            ) { c -> onUpdateOptions { it.copy(dryRunOnly = c) } }
+        }
+
         OdinOptionRow(
-            label = "Read-Only Dry Run",
-            subtitle = "Handshake, dump PIT & verify payload without writing bytes",
-            checked = options.dryRunOnly,
-            enabled = enabled,
-            tag = "opt_dry_run"
-        ) { c -> onUpdateOptions { it.copy(dryRunOnly = c) } }
+            label = "Show Simulation Test Kits",
+            subtitle = "Display Dry-Run controls & simulation banners across flashing tools",
+            checked = showSimulationTestKits,
+            enabled = true,
+            tag = "toggle_valhalla_sim_kits",
+            onCheckedChange = onToggleShowSimulationTestKits
+        )
 
         if (advancedModEnabled) {
             HorizontalDivider(

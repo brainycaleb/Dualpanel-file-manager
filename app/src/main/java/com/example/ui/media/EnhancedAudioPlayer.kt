@@ -2,11 +2,12 @@ package com.example.ui.media
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -55,6 +57,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -70,6 +74,8 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TextDecrease
+import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Button
@@ -91,6 +97,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -157,11 +166,15 @@ fun EnhancedAudioPlayerViewer(
     onCreatePlaylist: (String, List<FileNode>) -> Unit = { _, _ -> },
     onEditMetadata: (FileNode) -> Unit,
     onEditLyrics: (FileNode) -> Unit = { onEditMetadata(it) },
+    onSaveLyricsFontSize: (Float) -> Unit = {},
     onShare: (FileNode) -> Unit,
     onStopAndClose: () -> Unit,
     onMinimize: () -> Unit
 ) {
-    BackHandler(onBack = onMinimize)
+    var showFullscreenLyrics by remember { mutableStateOf(false) }
+    BackHandler {
+        if (showFullscreenLyrics) showFullscreenLyrics = false else onMinimize()
+    }
     val state by AudioPlaybackController.state.collectAsStateWithLifecycle()
     val ext = LocalPaneVaultColors.current
     val style = LocalPaneVaultStyle.current
@@ -198,6 +211,15 @@ fun EnhancedAudioPlayerViewer(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showLyricsView by remember { mutableStateOf(false) }
+    var lyricsFontSizeSp by remember(preferences.lyricsFontSizeSp) {
+        mutableFloatStateOf(preferences.lyricsFontSizeSp.coerceIn(12f, 36f))
+    }
+
+    fun updateLyricsFontSize(newSize: Float) {
+        val clamped = newSize.coerceIn(12f, 36f)
+        lyricsFontSizeSp = clamped
+        onSaveLyricsFontSize(clamped)
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -217,9 +239,15 @@ fun EnhancedAudioPlayerViewer(
         idx
     }
     val lyricsListState = rememberLazyListState()
+    val fullscreenLyricsListState = rememberLazyListState()
     LaunchedEffect(activeLyricIndex, showLyricsView) {
         if (showLyricsView && activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.size) {
             lyricsListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(activeLyricIndex, showFullscreenLyrics) {
+        if (showFullscreenLyrics && activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.size) {
+            fullscreenLyricsListState.animateScrollToItem((activeLyricIndex - 2).coerceAtLeast(0))
         }
     }
 
@@ -237,18 +265,31 @@ fun EnhancedAudioPlayerViewer(
         AudioPlaybackController.updateCrossfade(preferences.crossfadeSeconds)
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "vinylSpin")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spinAngle"
-    )
-
-    val displayTitle = state.currentTags?.title?.ifBlank { current.name.substringBeforeLast('.') }
-        ?: current.name.substringBeforeLast('.')
-    val displayArtist = state.currentTags?.artist?.ifBlank { state.playlistLabel.ifBlank { "PaneVault Music" } }
-        ?: state.playlistLabel.ifBlank { "PaneVault Music" }
+    val displayTitle = remember(state.currentTags?.title, current.name) {
+        state.currentTags?.title?.ifBlank { current.name.substringBeforeLast('.') }
+            ?: current.name.substringBeforeLast('.')
+    }
+    val displayArtist = remember(state.currentTags?.artist, state.playlistLabel) {
+        state.currentTags?.artist?.ifBlank { state.playlistLabel.ifBlank { "PaneVault Music" } }
+            ?: state.playlistLabel.ifBlank { "PaneVault Music" }
+    }
+    val tagMeta = remember(state.currentTags?.album, state.currentTags?.year, state.currentTags?.bpm, state.currentTags?.discNumber) {
+        buildList {
+            state.currentTags?.album?.takeIf { it.isNotBlank() }?.let { add(it) }
+            state.currentTags?.year?.takeIf { it.isNotBlank() }?.let { add(it) }
+            state.currentTags?.bpm?.takeIf { it > 0 }?.let { add("$it BPM") }
+            state.currentTags?.discNumber?.takeIf { it.isNotBlank() }?.let { add("Disc $it") }
+        }.joinToString(" • ")
+    }
+    val fmtInfo = remember(state.audioFormatInfo, current.extension, state.currentTags?.sampleRateHz, state.currentTags?.bitrateKbps) {
+        state.audioFormatInfo.ifBlank {
+            buildList {
+                add(current.extension.uppercase(Locale.ROOT).ifBlank { "AUDIO" })
+                state.currentTags?.sampleRateHz?.takeIf { it > 0 }?.let { add(String.format(Locale.US, "%.1f kHz", it / 1000f)) }
+                state.currentTags?.bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
+            }.joinToString(" • ")
+        }
+    }
     val isOffline = state.currentTags?.isOfflineSaved == true
     val isFavorite = current.id in favoriteIds
     val safeDur = state.durationMs.coerceAtLeast(1L)
@@ -358,24 +399,59 @@ fun EnhancedAudioPlayerViewer(
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = musicAccent
                                 )
-                                Surface(
-                                    color = musicAccent.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { onEditLyrics(current) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    IconButton(
+                                        onClick = { updateLyricsFontSize(lyricsFontSizeSp - 2f) },
+                                        enabled = lyricsFontSizeSp > 12f,
+                                        modifier = Modifier.testTag("lyrics_inline_font_dec_btn")
                                     ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics", tint = musicAccent, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Edit / Sync", style = MaterialTheme.typography.labelSmall, color = musicAccent)
+                                        Icon(
+                                            Icons.Rounded.TextDecrease,
+                                            contentDescription = "Decrease lyrics font size",
+                                            tint = if (lyricsFontSizeSp > 12f) onBg else mutedInk.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { updateLyricsFontSize(lyricsFontSizeSp + 2f) },
+                                        enabled = lyricsFontSizeSp < 36f,
+                                        modifier = Modifier.testTag("lyrics_inline_font_inc_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.TextIncrease,
+                                            contentDescription = "Increase lyrics font size",
+                                            tint = if (lyricsFontSizeSp < 36f) onBg else mutedInk.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showFullscreenLyrics = true },
+                                        modifier = Modifier.testTag("lyrics_fullscreen_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Fullscreen,
+                                            contentDescription = "Fullscreen lyrics",
+                                            tint = musicAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onEditLyrics(current) },
+                                        modifier = Modifier.testTag("lyrics_inline_edit_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Edit,
+                                            contentDescription = "Edit and sync lyrics",
+                                            tint = musicAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             if (parsedLyrics.isEmpty()) {
                                 Column(
                                     modifier = Modifier.fillMaxSize(),
@@ -397,17 +473,19 @@ fun EnhancedAudioPlayerViewer(
                                 LazyColumn(
                                     state = lyricsListState,
                                     modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy((lyricsFontSizeSp * 0.45f).dp)
                                 ) {
                                     itemsIndexed(parsedLyrics) { idx, line ->
                                         val isCurrent = idx == activeLyricIndex
+                                        val lineFontSize = if (isCurrent) (lyricsFontSizeSp + 3f).sp else lyricsFontSizeSp.sp
+                                        val lineLineHeight = if (isCurrent) ((lyricsFontSizeSp + 3f) * 1.28f).sp else (lyricsFontSizeSp * 1.32f).sp
                                         Text(
                                             text = line.text.ifBlank { "♪" },
-                                            style = if (isCurrent) {
+                                            style = (if (isCurrent) {
                                                 MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                                             } else {
                                                 MaterialTheme.typography.bodyLarge
-                                            },
+                                            }).copy(fontSize = lineFontSize, lineHeight = lineLineHeight),
                                             color = if (isCurrent) musicAccent else mutedInk,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -489,12 +567,6 @@ fun EnhancedAudioPlayerViewer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val tagMeta = buildList {
-                            state.currentTags?.album?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            state.currentTags?.year?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            state.currentTags?.bpm?.takeIf { it > 0 }?.let { add("$it BPM") }
-                            state.currentTags?.discNumber?.takeIf { it.isNotBlank() }?.let { add("Disc $it") }
-                        }.joinToString(" • ")
                         if (tagMeta.isNotBlank()) {
                             Text(
                                 text = tagMeta,
@@ -503,13 +575,6 @@ fun EnhancedAudioPlayerViewer(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        val fmtInfo = state.audioFormatInfo.ifBlank {
-                            buildList {
-                                add(current.extension.uppercase(Locale.ROOT).ifBlank { "AUDIO" })
-                                state.currentTags?.sampleRateHz?.takeIf { it > 0 }?.let { add(String.format(Locale.US, "%.1f kHz", it / 1000f)) }
-                                state.currentTags?.bitrateKbps?.takeIf { it > 0 }?.let { add("$it kbps") }
-                            }.joinToString(" • ")
                         }
                         if (fmtInfo.isNotBlank()) {
                             Text(
@@ -755,6 +820,275 @@ fun EnhancedAudioPlayerViewer(
                     }
                     IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.testTag("audio_queue_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Up Next queue", tint = onBg)
+                    }
+                }
+            }
+        }
+
+        // Fullscreen Synced Lyrics Overlay
+        AnimatedVisibility(
+            visible = showFullscreenLyrics,
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(bgBase)
+            ) {
+                ThemedWallpaperBackdrop(style = style, extraScrimBoost = 0.24f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    deckTop.copy(alpha = 0.90f),
+                                    deckMid.copy(alpha = 0.92f),
+                                    deckBottom.copy(alpha = 0.96f)
+                                )
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    // Fullscreen Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { showFullscreenLyrics = false },
+                            modifier = Modifier.testTag("lyrics_exit_fullscreen_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.FullscreenExit,
+                                contentDescription = "Exit fullscreen lyrics",
+                                tint = onBg,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp)
+                        ) {
+                            Text(
+                                text = displayTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = onBg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = displayArtist,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mutedInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onEditLyrics(current) },
+                            modifier = Modifier.testTag("lyrics_edit_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = "Edit and sync lyrics",
+                                tint = musicAccent
+                            )
+                        }
+                    }
+
+                    // Font Size Control Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = cardDeckBg,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, chipBorder ?: onBg.copy(alpha = 0.12f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { updateLyricsFontSize(lyricsFontSizeSp - 2f) },
+                                    enabled = lyricsFontSizeSp > 12f,
+                                    modifier = Modifier.testTag("lyrics_font_dec_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.TextDecrease,
+                                        contentDescription = "Decrease lyrics font size",
+                                        tint = if (lyricsFontSizeSp > 12f) onBg else mutedInk.copy(alpha = 0.4f)
+                                    )
+                                }
+                                Surface(
+                                    color = musicAccent.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { updateLyricsFontSize(16f) }
+                                        .testTag("lyrics_font_reset_btn")
+                                ) {
+                                    Text(
+                                        text = "${lyricsFontSizeSp.toInt()}sp",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = mono,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = musicAccent,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { updateLyricsFontSize(lyricsFontSizeSp + 2f) },
+                                    enabled = lyricsFontSizeSp < 36f,
+                                    modifier = Modifier.testTag("lyrics_font_inc_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.TextIncrease,
+                                        contentDescription = "Increase lyrics font size",
+                                        tint = if (lyricsFontSizeSp < 36f) onBg else mutedInk.copy(alpha = 0.4f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Spacious Fullscreen Lyrics Canvas
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (parsedLyrics.isEmpty()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Lyrics,
+                                    contentDescription = null,
+                                    tint = mutedInk.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(56.dp)
+                                )
+                                Text(
+                                    text = "No embedded lyrics for this track",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = mutedInk,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = { onEditLyrics(current) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = musicAccent,
+                                        contentColor = onMusicAccent
+                                    )
+                                ) {
+                                    Text("Add & Sync Lyrics")
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = fullscreenLyricsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = 48.dp, horizontal = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy((lyricsFontSizeSp * 0.72f).dp)
+                            ) {
+                                itemsIndexed(parsedLyrics) { idx, line ->
+                                    val isCurrent = idx == activeLyricIndex
+                                    val lineFontSize = if (isCurrent) (lyricsFontSizeSp + 6f).sp else (lyricsFontSizeSp + 1f).sp
+                                    val lineHeight = if (isCurrent) ((lyricsFontSizeSp + 6f) * 1.28f).sp else ((lyricsFontSizeSp + 1f) * 1.35f).sp
+                                    Text(
+                                        text = line.text.ifBlank { "♪" },
+                                        style = (if (isCurrent) {
+                                            MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                        } else {
+                                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+                                        }).copy(fontSize = lineFontSize, lineHeight = lineHeight),
+                                        color = if (isCurrent) musicAccent else onBg.copy(alpha = 0.56f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isCurrent) musicAccent.copy(alpha = 0.12f) else Color.Transparent)
+                                            .clickable(enabled = line.timeMs != null) {
+                                                line.timeMs?.let { AudioPlaybackController.seekTo(it) }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom Mini-Transport Bar
+                    Surface(
+                        color = cardDeckBg,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, chipBorder ?: onBg.copy(alpha = 0.08f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Slider(
+                                value = (state.positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { AudioPlaybackController.seekTo((it * safeDur).toLong()) },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = musicAccent,
+                                    activeTrackColor = ext.progressAccent,
+                                    inactiveTrackColor = onBg.copy(alpha = 0.22f)
+                                )
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    FileClassifier.formatDuration(state.positionMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                    color = mutedInk
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    IconButton(onClick = { AudioPlaybackController.skipPrevious() }) {
+                                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = onBg)
+                                    }
+                                    Surface(shape = CircleShape, color = musicAccent) {
+                                        IconButton(onClick = { AudioPlaybackController.togglePlayPause() }) {
+                                            Icon(
+                                                if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = stringResource(R.string.cd_play_pause),
+                                                tint = onMusicAccent
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { AudioPlaybackController.skipNext() }) {
+                                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = onBg)
+                                    }
+                                }
+                                Text(
+                                    FileClassifier.formatDuration(state.durationMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono),
+                                    color = mutedInk
+                                )
+                            }
+                        }
                     }
                 }
             }

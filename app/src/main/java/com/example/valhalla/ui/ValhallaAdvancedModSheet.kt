@@ -603,14 +603,16 @@ fun ValhallaAdvancedModDialog(
                                     destructive = false,
                                     onCheckedChange = { c -> onUpdateOptions { it.copy(nativeLz4Stream = c) } }
                                 )
-                                AdvOptionCheckRow(
-                                    label = "Read-Only Dry Run",
-                                    subtitle = "Verify transfers without writing bytes to target device",
-                                    checked = state.options.dryRunOnly,
-                                    enabled = !state.isFlashing,
-                                    destructive = false,
-                                    onCheckedChange = { c -> onUpdateOptions { it.copy(dryRunOnly = c) } }
-                                )
+                                if (state.showSimulationTestKits) {
+                                    AdvOptionCheckRow(
+                                        label = "Read-Only Dry Run",
+                                        subtitle = "Verify transfers without writing bytes to target device",
+                                        checked = state.options.dryRunOnly,
+                                        enabled = !state.isFlashing,
+                                        destructive = false,
+                                        onCheckedChange = { c -> onUpdateOptions { it.copy(dryRunOnly = c) } }
+                                    )
+                                }
                             }
                         }
 

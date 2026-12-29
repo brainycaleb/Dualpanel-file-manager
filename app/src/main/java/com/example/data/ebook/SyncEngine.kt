@@ -87,6 +87,12 @@ class SyncEngine(
         }
     }
 
+    companion object {
+        const val MAX_BACKUP_ENTRY_BYTES = 16L * 1024L * 1024L
+        const val MAX_TOTAL_RESTORE_BYTES = 48L * 1024L * 1024L
+        private const val SUPPORTED_MAX_SCHEMA_VERSION = 2
+    }
+
     suspend fun restoreFromBackupZip(zipFile: File, merge: Boolean = true): Result<EbookRestoreSummary> = withContext(Dispatchers.IO) {
         runCatching {
             if (!zipFile.exists() || !zipFile.isFile) {
@@ -103,14 +109,33 @@ class SyncEngine(
                 "reading_states.json",
                 "annotations.json"
             )
+            var totalDecompressedBytes = 0L
 
             ZipInputStream(FileInputStream(zipFile)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
-                    val safeName = entry.name.substringAfterLast('/').replace("..", "")
-                    if (!entry.isDirectory && safeName in allowedNames) {
-                        val bytes = zis.readBytes()
-                        if (bytes.size <= 25_000_000) extracted[safeName] = bytes
+                    val rawName = entry.name
+                    if (rawName.contains('\u0000') ||
+                        rawName.replace('\\', '/').split('/').any { it == ".." } ||
+                        rawName.startsWith("/") ||
+                        rawName.startsWith("\\")
+                    ) {
+                        throw SecurityException("Blocked unsafe path in backup archive: $rawName")
+                    }
+                    if (!entry.isDirectory) {
+                        val normalized = rawName.replace('\\', '/').trim('/')
+                        if (normalized in allowedNames) {
+                            if (extracted.containsKey(normalized)) {
+                                error("Duplicate backup entry rejected: $normalized")
+                            }
+                            val maxForEntry = minOf(
+                                MAX_BACKUP_ENTRY_BYTES,
+                                (MAX_TOTAL_RESTORE_BYTES - totalDecompressedBytes).coerceAtLeast(0L)
+                            )
+                            val bytes = readBoundedEntry(zis, normalized, maxForEntry)
+                            totalDecompressedBytes += bytes.size
+                            extracted[normalized] = bytes
+                        }
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
@@ -119,17 +144,37 @@ class SyncEngine(
 
             if (extracted.isEmpty()) error("Not a valid PaneVault Books backup ZIP.")
 
-            // Verify SHA-256 checksums if manifest present
-            extracted["manifest.json"]?.let { mBytes ->
-                val manifest = JSONObject(String(mBytes, Charsets.UTF_8))
-                val checks = manifest.optJSONObject("checksums")
-                checks?.keys()?.forEach { key ->
-                    val expected = checks.optString(key)
-                    val data = extracted[key]
-                    if (data != null && expected.isNotBlank() && sha256Hex(data) != expected) {
-                        error("Integrity check failed for $key.")
-                    }
+            // Require and strictly verify SHA-256 checksums against manifest.json when present,
+            // and require manifest.json whenever payload files exist.
+            val mBytes = extracted["manifest.json"]
+                ?: error("Backup archive is missing manifest.json integrity metadata.")
+            val manifest = JSONObject(String(mBytes, Charsets.UTF_8))
+            val schemaVersion = manifest.optInt("schemaVersion", 1)
+            if (schemaVersion !in 1..SUPPORTED_MAX_SCHEMA_VERSION) {
+                error("Unsupported backup manifest schemaVersion=$schemaVersion.")
+            }
+            val checks = manifest.optJSONObject("checksums")
+                ?: error("Backup manifest is missing SHA-256 checksums.")
+            val verifiedKeys = HashSet<String>()
+            val checkKeys = checks.keys()
+            while (checkKeys.hasNext()) {
+                val key = checkKeys.next()
+                val expectedHex = checks.optString(key).trim().lowercase(Locale.ROOT)
+                require(expectedHex.length == 64 && expectedHex.all { it in '0'..'9' || it in 'a'..'f' }) {
+                    "Malformed SHA-256 digest for $key in manifest.json."
                 }
+                val data = extracted[key]
+                    ?: error("Backup archive is incomplete: missing $key listed in manifest.json.")
+                val actualDigest = sha256Digest(data)
+                val expectedDigest = hexToBytes(expectedHex)
+                if (!MessageDigest.isEqual(actualDigest, expectedDigest)) {
+                    throw SecurityException("Integrity check failed for $key.")
+                }
+                verifiedKeys.add(key)
+            }
+            val unverifiedPayloads = extracted.keys.filter { it != "manifest.json" && it !in verifiedKeys }
+            if (unverifiedPayloads.isNotEmpty()) {
+                throw SecurityException("Backup contains unverified payload entries: ${unverifiedPayloads.joinToString()}")
             }
 
             val books = extracted["library.json"]?.let {
@@ -164,6 +209,24 @@ class SyncEngine(
         }
     }
 
+    private fun readBoundedEntry(zis: ZipInputStream, entryName: String, maxBytes: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var readTotal = 0L
+        while (true) {
+            val n = zis.read(buf)
+            if (n <= 0) break
+            readTotal += n
+            if (readTotal > maxBytes) {
+                throw SecurityException(
+                    "Backup restore aborted: entry '$entryName' exceeds bounded safety limit ($readTotal > $maxBytes bytes)."
+                )
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     fun listLocalBackups(): List<File> {
         val dir = defaultBackupDir()
         return dir.listFiles()
@@ -172,8 +235,17 @@ class SyncEngine(
             .orEmpty()
     }
 
-    private fun sha256Hex(bytes: ByteArray): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun sha256Digest(bytes: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        sha256Digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        return out
     }
 }

@@ -221,6 +221,17 @@ class MainActivity : ComponentActivity() {
                 OperationLog.action("Intent", "Incoming file picker intent", target = action)
                 viewModel.enterSystemFilePickerMode()
             }
+            intent?.hasExtra(EXTRA_NAVIGATE_PATH) == true -> {
+                val targetPath = intent.getStringExtra(EXTRA_NAVIGATE_PATH).orEmpty()
+                val targetLabel = intent.getStringExtra(EXTRA_NAVIGATE_LABEL).orEmpty().ifBlank { "Folder" }
+                OperationLog.action("Intent", "Cross-module navigate", target = targetPath)
+                viewModel.openPathInActivePane(targetPath, targetLabel)
+            }
+            intent?.hasExtra(EXTRA_OPEN_HEX_PATH) == true -> {
+                val hexPath = intent.getStringExtra(EXTRA_OPEN_HEX_PATH).orEmpty()
+                OperationLog.action("Intent", "Cross-module open hex", target = hexPath)
+                viewModel.openFileInHexEditorByPath(hexPath)
+            }
             (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) && intent?.data != null -> {
                 OperationLog.action("Intent", "Incoming $action intent", target = intent.type ?: "unknown", detail = intent.data?.toString())
                 viewModel.handleExternalMediaIntent(intent)
@@ -229,6 +240,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_NAVIGATE_PATH = "com.example.NAVIGATE_PATH"
+        const val EXTRA_NAVIGATE_LABEL = "com.example.NAVIGATE_LABEL"
+        const val EXTRA_OPEN_HEX_PATH = "com.example.OPEN_HEX_PATH"
+
         @Volatile
         private var coilConfigured = false
     }

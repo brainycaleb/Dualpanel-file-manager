@@ -92,7 +92,55 @@ class FileSystemRepository(
         private const val TRANSFER_BUFFER_SIZE = 256 * 1024 // 256 KB reusable buffer
         private const val ZIP_BUFFER_SIZE = 128 * 1024      // 128 KB ZIP stream buffer
         private const val CHANNEL_CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB zero-copy slices
+
+        inline fun computeStreamDigestsWithSample(
+            input: InputStream,
+            sampleLimit: Int = 128,
+            crossinline onTick: () -> Unit = {}
+        ): Triple<StreamDigestSummary, Int, ByteArray> {
+            val md5Digest = MessageDigest.getInstance("MD5")
+            val sha1Digest = MessageDigest.getInstance("SHA-1")
+            val shaDigest = MessageDigest.getInstance("SHA-256")
+            val crc32 = CRC32()
+            val hexSample = ByteArray(sampleLimit)
+            var hexLen = 0
+            var totalRead = 0L
+            input.use { stream ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    onTick()
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    if (hexLen < hexSample.size) {
+                        val take = (hexSample.size - hexLen).coerceAtMost(read)
+                        System.arraycopy(buf, 0, hexSample, hexLen, take)
+                        hexLen += take
+                    }
+                    md5Digest.update(buf, 0, read)
+                    sha1Digest.update(buf, 0, read)
+                    shaDigest.update(buf, 0, read)
+                    crc32.update(buf, 0, read)
+                    totalRead += read
+                }
+            }
+            val summary = StreamDigestSummary(
+                md5Hex = md5Digest.digest().joinToString("") { "%02x".format(it) },
+                sha1Hex = sha1Digest.digest().joinToString("") { "%02x".format(it) },
+                sha256Hex = shaDigest.digest().joinToString("") { "%02x".format(it) },
+                crc32Hex = String.format(Locale.US, "%08X", crc32.value),
+                totalBytes = totalRead
+            )
+            return Triple(summary, hexLen, hexSample)
+        }
     }
+
+    data class StreamDigestSummary(
+        val md5Hex: String,
+        val sha1Hex: String,
+        val sha256Hex: String,
+        val crc32Hex: String,
+        val totalBytes: Long
+    )
 
     val dpfDir: File
         get() = File(context.filesDir, "DPF").apply { mkdirs() }
@@ -1929,7 +1977,9 @@ class FileSystemRepository(
                     out.write(bytes)
                 } ?: error("Cannot write SAF document")
             } else {
-                File(node.path).writeBytes(bytes)
+                val target = File(node.path)
+                target.parentFile?.takeIf { !it.exists() }?.mkdirs()
+                target.writeBytes(bytes)
             }
         }.recoverCatching { err ->
             if (rootEnabled && node.backend != BackendType.SAF) {
@@ -2555,44 +2605,24 @@ class FileSystemRepository(
                     )
                 }
 
-                val md5Digest = MessageDigest.getInstance("MD5")
-                val sha1Digest = MessageDigest.getInstance("SHA-1")
-                val shaDigest = MessageDigest.getInstance("SHA-256")
-                val crc32 = CRC32()
-                val hexSample = ByteArray(128)
-                var hexLen = 0
                 val localForRead = if (node.isVirtualArchiveEntry || (node.backend == BackendType.ROOT && rootEnabled)) {
                     materializeLocalCacheFile(node, rootEnabled).getOrThrow()
                 } else null
 
                 val stream: InputStream = if (localForRead != null) FileInputStream(localForRead) else openInputStream(node)
-                stream.use { input ->
-                    val buf = ByteArray(TRANSFER_BUFFER_SIZE)
-                    var totalRead = 0L
-                    val maxHashBytes = 50L * 1024L * 1024L // cap hashing at 50 MB for snappy UX
-                    while (totalRead < maxHashBytes) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        if (hexLen < hexSample.size) {
-                            val take = (hexSample.size - hexLen).coerceAtMost(read)
-                            System.arraycopy(buf, 0, hexSample, hexLen, take)
-                            hexLen += take
-                        }
-                        md5Digest.update(buf, 0, read)
-                        sha1Digest.update(buf, 0, read)
-                        shaDigest.update(buf, 0, read)
-                        crc32.update(buf, 0, read)
-                        totalRead += read
-                    }
-                }
+                val (digestResult, hexLen, hexSample) = computeStreamDigestsWithSample(
+                    input = stream,
+                    sampleLimit = 128,
+                    onTick = {}
+                )
 
                 FilePropertiesInfo(
                     node = enrichedNode,
-                    md5 = md5Digest.digest().joinToString("") { "%02x".format(it) },
-                    sha256 = shaDigest.digest().joinToString("") { "%02x".format(it) },
+                    md5 = digestResult.md5Hex,
+                    sha256 = digestResult.sha256Hex,
                     hexPreview = buildHexDump(hexSample, hexLen),
-                    sha1 = sha1Digest.digest().joinToString("") { "%02x".format(it) },
-                    crc32 = String.format(Locale.US, "%08X", crc32.value),
+                    sha1 = digestResult.sha1Hex,
+                    crc32 = digestResult.crc32Hex,
                     magicDescription = WorkspaceToolsEngine.detectMagicDescription(hexSample, hexLen, node.extension),
                     posixMetadata = posixMeta,
                     symlinkTarget = posixMeta?.symlinkTarget.orEmpty(),
@@ -2625,22 +2655,7 @@ class FileSystemRepository(
 
     fun buildShareIntent(node: FileNode): Intent? {
         return runCatching {
-            val uri = when {
-                node.isVirtualArchiveEntry -> {
-                    val container = node.archiveContainerPath ?: error("Missing archive")
-                    val entryRel = node.archiveEntryPath ?: error("Missing entry")
-                    val outDir = File(context.cacheDir, "share_arch_${System.currentTimeMillis()}").apply { mkdirs() }
-                    ArchiveEngine.extract(File(container), outDir, setOf(entryRel))
-                    val f = File(outDir, entryRel.replace('/', File.separatorChar))
-                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
-                }
-                node.backend == BackendType.SAF && node.uri != null -> node.uri
-                else -> FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    File(node.path)
-                )
-            }
+            val uri = resolveExternalShareUri(node, stagingPrefix = "share")
             Intent(Intent.ACTION_SEND).apply {
                 type = node.mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -2651,26 +2666,83 @@ class FileSystemRepository(
 
     fun buildOpenWithIntent(node: FileNode): Intent? {
         return runCatching {
-            val uri = when {
-                node.isVirtualArchiveEntry -> {
-                    val container = node.archiveContainerPath ?: error("Missing archive")
-                    val entryRel = node.archiveEntryPath ?: error("Missing entry")
-                    val outDir = File(context.cacheDir, "open_arch_${System.currentTimeMillis()}").apply { mkdirs() }
-                    ArchiveEngine.extract(File(container), outDir, setOf(entryRel))
-                    val f = File(outDir, entryRel.replace('/', File.separatorChar))
-                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
-                }
-                node.backend == BackendType.SAF && node.uri != null -> node.uri
-                else -> FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    File(node.path)
-                )
-            }
+            val uri = resolveExternalShareUri(node, stagingPrefix = "open")
             Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, node.mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }.getOrNull()
+    }
+
+    private fun resolveExternalShareUri(node: FileNode, stagingPrefix: String): Uri {
+        val authority = "${context.packageName}.fileprovider"
+        if (node.isVirtualArchiveEntry) {
+            val container = node.archiveContainerPath ?: error("Missing archive")
+            val entryRel = node.archiveEntryPath ?: error("Missing entry")
+            val outDir = File(context.cacheDir, "${stagingPrefix}_arch_${System.currentTimeMillis()}").apply { mkdirs() }
+            ArchiveEngine.extract(File(container), outDir, setOf(entryRel))
+            val staged = ArchiveEngine.resolveSafeChild(outDir, entryRel)
+            return FileProvider.getUriForFile(context, authority, staged)
+        }
+        if (node.backend == BackendType.SAF && node.uri != null) {
+            return node.uri
+        }
+        val candidate = File(node.path)
+        assertNotPrivateInternalStore(candidate)
+        if (node.backend == BackendType.ROOT) {
+            val staged = stageRootFileIntoCache(candidate, stagingPrefix)
+            return FileProvider.getUriForFile(context, authority, staged)
+        }
+        return runCatching {
+            FileProvider.getUriForFile(context, authority, candidate)
+        }.getOrElse {
+            // If file sits in an external/custom mount not covered by narrow FileProvider roots,
+            // stage safely into cacheDir rather than exposing broad root-path access.
+            val stagedDir = File(context.cacheDir, "${stagingPrefix}_staged").apply { mkdirs() }
+            val safeName = candidate.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "shared_file" }
+            val stagedFile = File(stagedDir, "${System.currentTimeMillis()}_$safeName")
+            candidate.inputStream().use { inp ->
+                FileOutputStream(stagedFile).use { out -> inp.copyTo(out) }
+            }
+            FileProvider.getUriForFile(context, authority, stagedFile)
+        }
+    }
+
+    private fun assertNotPrivateInternalStore(candidate: File) {
+        val filesRoot = context.filesDir.canonicalFile
+        val canonical = candidate.canonicalFile
+        val insidePrivateFiles = canonical.path == filesRoot.path ||
+            canonical.path.startsWith(filesRoot.path + File.separator)
+        if (insidePrivateFiles) {
+            val dpfDir = File(filesRoot, "DPF").canonicalPath
+            val addonsDir = File(filesRoot, "Addons").canonicalPath
+            val allowedPublicAppSubdir =
+                canonical.path == dpfDir || canonical.path.startsWith(dpfDir + File.separator) ||
+                    canonical.path == addonsDir || canonical.path.startsWith(addonsDir + File.separator)
+            if (!allowedPublicAppSubdir) {
+                throw SecurityException("Blocked external sharing of private app configuration or credential store")
+            }
+        }
+    }
+
+    private fun stageRootFileIntoCache(candidate: File, stagingPrefix: String): File {
+        val outDir = File(context.cacheDir, "${stagingPrefix}_root").apply { mkdirs() }
+        val safeName = candidate.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "root_file" }
+        val outFile = File(outDir, "${System.currentTimeMillis()}_$safeName")
+        val res = kotlinx.coroutines.runBlocking {
+            rootShell.execRoot(
+                "cp -f ${rootShell.escapeArg(candidate.absolutePath)} ${rootShell.escapeArg(outFile.absolutePath)} && chmod 644 ${rootShell.escapeArg(outFile.absolutePath)}"
+            )
+        }
+        if (!res.isSuccess || !outFile.exists()) {
+            if (candidate.exists() && candidate.canRead()) {
+                candidate.inputStream().use { inp ->
+                    FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                }
+            } else {
+                error(res.stderr.ifBlank { "Unable to stage root file for sharing" })
+            }
+        }
+        return outFile
     }
 }

@@ -14,7 +14,7 @@ object PitParser {
     private const val HEADER_SIZE = 28
     private const val ENTRY_SIZE = 132
     private const val NAME_LEN = 32
-    private const val FOTA_LEN = 64
+    private const val FOTA_LEN = 32
 
     fun parse(bytes: ByteArray, sourceLabel: String = "PIT"): Result<PitTable> = runCatching {
         require(bytes.size >= HEADER_SIZE) {

@@ -113,7 +113,8 @@ fun IntroductoryTourDialog(
     initialLayout: LayoutMode,
     onSetMode: (PaneVaultMode) -> Unit,
     onSetLayout: (LayoutMode) -> Unit,
-    onFinishTour: () -> Unit
+    onFinishTour: () -> Unit,
+    onSkipTour: () -> Unit = onFinishTour
 ) {
     val context = LocalContext.current
     val ext = LocalPaneVaultColors.current
@@ -176,11 +177,11 @@ fun IntroductoryTourDialog(
     }
 
     Dialog(
-        onDismissRequest = onFinishTour,
+        onDismissRequest = onSkipTour,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true)
     ) {
         BackHandler {
-            if (currentStep > 0) currentStep-- else onFinishTour()
+            if (currentStep > 0) currentStep-- else onSkipTour()
         }
 
         Surface(
@@ -221,7 +222,7 @@ fun IntroductoryTourDialog(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
-                            onClick = onFinishTour,
+                            onClick = onSkipTour,
                             modifier = Modifier.testTag("tour_skip_btn")
                         ) {
                             Text(

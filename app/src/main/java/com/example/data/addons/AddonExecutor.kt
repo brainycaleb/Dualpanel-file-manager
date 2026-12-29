@@ -7,6 +7,8 @@ import com.example.data.FileNode
 import com.example.data.FileSystemRepository
 import com.example.data.media.MediaMetadataRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -454,14 +456,12 @@ class AddonExecutor(
             val local = fileRepository.materializeLocalCacheFile(node, rootEnabled).getOrThrow()
             val digest = MessageDigest.getInstance("SHA-256")
             local.inputStream().use { input ->
-                val buf = ByteArray(16 * 1024)
-                var total = 0L
-                val cap = 25L * 1024L * 1024L
-                while (total < cap) {
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
                     val read = input.read(buf)
                     if (read <= 0) break
                     digest.update(buf, 0, read)
-                    total += read
                 }
             }
             digest.digest().joinToString("") { "%02x".format(it) }
